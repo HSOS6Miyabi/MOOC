@@ -14,7 +14,7 @@ use futures_util::{Stream, stream};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::Row;
-use std::{convert::Infallible, sync::Arc, time::Duration};
+use std::{convert::Infallible, future::Future, sync::Arc, time::Duration};
 use uuid::Uuid;
 static REQUESTS: crate::runtime_settings::ActiveLimit = crate::runtime_settings::ActiveLimit::new();
 const REFUSAL: &str = "我可以解释相关概念、帮助你理解报错或设计检查步骤。请先描述你的思路和具体困难，我会提供逐步提示，帮助你独立完成。";
@@ -466,6 +466,51 @@ impl Live {
     }
 }
 
+fn stream_disconnected() -> crate::domain::Error {
+    crate::domain::Error(StatusCode::REQUEST_TIMEOUT, "请求连接已关闭".into())
+}
+
+async fn while_receiver_open<T>(
+    events: Option<&tokio::sync::mpsc::Sender<Result<Event>>>,
+    work: impl Future<Output = T>,
+) -> Option<T> {
+    let Some(events) = events else {
+        return Some(work.await);
+    };
+    tokio::select! {
+        biased;
+        _ = events.closed() => None,
+        result = work => Some(result),
+    }
+}
+
+async fn settle_disconnected_request(app: &App, request: Uuid) {
+    let settle = async {
+        let mut tx = app.db.begin().await?;
+        sqlx::query("SET LOCAL lock_timeout = '750ms'")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("SET LOCAL statement_timeout = '1250ms'")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "UPDATE ai_messages SET response_status='failed' WHERE id=$1 AND role='user' AND response_status='pending'",
+        )
+        .bind(request)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await
+    };
+    if !matches!(
+        tokio::time::timeout(Duration::from_secs(2), settle).await,
+        Ok(Ok(_))
+    ) {
+        // Existing stale-pending recovery remains the fallback if the database
+        // is unavailable. Do not retain the user's model slot while settling.
+        tracing::warn!(%request, "could not promptly settle disconnected assistant request");
+    }
+}
+
 async fn process_message(
     app: Arc<App>,
     headers: HeaderMap,
@@ -512,7 +557,7 @@ async fn process_message(
         "code": code
     });
     let runtime = crate::runtime_settings::load(&app).await?;
-    let _permit = REQUESTS
+    let permit = REQUESTS
         .try_acquire(runtime.number("ASSISTANT_CONCURRENCY") as usize)
         .ok_or_else(|| {
             crate::domain::Error(
@@ -555,6 +600,10 @@ async fn process_message(
     let assistant_rate_limit = crate::settings::ai_runtime(&app)
         .await?
         .assistant_rate_limit_per_minute;
+    let events = live.as_ref().map(|stream| stream.events.clone());
+    if events.as_ref().is_some_and(|events| events.is_closed()) {
+        return Err(stream_disconnected());
+    }
     let mut tx = app.db.begin().await?;
     sqlx::query("SELECT id FROM users WHERE id=$1 FOR UPDATE")
         .bind(user.id)
@@ -596,126 +645,144 @@ async fn process_message(
         .await?;
     sqlx::query("UPDATE ai_conversations SET title=CASE WHEN title='' THEN left($2,120) ELSE title END,updated_at=now() WHERE id=$1")
         .bind(id).bind(text).execute(&mut *tx).await?;
+    if events.as_ref().is_some_and(|events| events.is_closed()) {
+        return Err(stream_disconnected());
+    }
+    // Do not cancel the initial COMMIT: its outcome must be observable before
+    // trying to settle this exact pending row from another DB connection.
     tx.commit().await?;
-    let message_id = Uuid::new_v4();
-    if let Some(stream) = &live {
-        let citations: Vec<_> = sources
-            .iter()
-            .map(|source| source_citation(source, text))
-            .collect();
-        stream
-            .event(
-                "meta",
-                json!({"id":message_id,"role":"assistant","sources":citations}),
-            )
-            .await;
-    }
-    let result = maintain_response(
-        &app,
-        request_id,
-        crate::ai_management::scoped(
-            crate::ai_management::Context::new("assistant", Some(user.id), Some(class), courses),
-            tutor(
-                &app,
-                &previous,
-                text,
-                &context,
-                &sources,
-                class,
-                id,
-                effort,
-                live.as_mut(),
-            ),
-        ),
-    )
-    .await;
-    let permission = async {
-        response_permission(&app, &headers, id, user.id, class).await?;
-        let retrieved: Vec<Value> = sources
-            .iter()
-            .filter(|source| source["source_id"].is_string())
-            .cloned()
-            .collect();
-        crate::knowledge::verify_sources(&app, class, &retrieved).await
-    }
-    .await;
-    if let Err(error) = permission {
-        sqlx::query("UPDATE ai_messages SET response_status='failed' WHERE id=$1 AND response_status='pending'")
-            .bind(request_id)
-            .execute(&app.db)
-            .await?;
-        return Err(error);
-    }
-    let (answer, reasoning, external, outcome) = match result {
-        Ok((answer, reasoning, external)) => {
-            let outcome = if answer == REFUSAL {
-                "refused"
-            } else {
-                "answered"
-            };
-            (answer, reasoning, external, outcome)
+    let completed = while_receiver_open(events.as_ref(), async {
+        let message_id = Uuid::new_v4();
+        if let Some(stream) = &live {
+            let citations: Vec<_> = sources
+                .iter()
+                .map(|source| source_citation(source, text))
+                .collect();
+            stream
+                .event(
+                    "meta",
+                    json!({"id":message_id,"role":"assistant","sources":citations}),
+                )
+                .await;
         }
-        Err(error)
-            if matches!(
-                error.0,
-                StatusCode::TOO_MANY_REQUESTS | StatusCode::BAD_REQUEST
-            ) =>
-        {
+        let result = maintain_response(
+            &app,
+            request_id,
+            crate::ai_management::scoped(
+                crate::ai_management::Context::new("assistant", Some(user.id), Some(class), courses),
+                tutor(
+                    &app,
+                    &previous,
+                    text,
+                    &context,
+                    &sources,
+                    class,
+                    id,
+                    effort,
+                    live.as_mut(),
+                ),
+            ),
+        )
+        .await;
+        let permission = async {
+            response_permission(&app, &headers, id, user.id, class).await?;
+            let retrieved: Vec<Value> = sources
+                .iter()
+                .filter(|source| source["source_id"].is_string())
+                .cloned()
+                .collect();
+            crate::knowledge::verify_sources(&app, class, &retrieved).await
+        }
+        .await;
+        if let Err(error) = permission {
             sqlx::query("UPDATE ai_messages SET response_status='failed' WHERE id=$1 AND response_status='pending'")
                 .bind(request_id)
                 .execute(&app.db)
                 .await?;
             return Err(error);
         }
-        Err(_) => (
-            "AI 服务暂不可用，请稍后重新提问。".into(),
-            String::new(),
-            vec![],
-            "failed",
-        ),
-    };
-    let mut citations: Vec<Value> = sources
-        .iter()
-        .map(|source| source_citation(source, text))
-        .collect();
-    citations.extend(external);
-    if answer == REFUSAL || outcome == "failed" {
-        citations.clear();
-    }
-    let mut tx = app.db.begin().await?;
-    sqlx::query("SELECT id FROM ai_conversations WHERE id=$1 AND deleted_at IS NULL FOR UPDATE")
-        .bind(id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or(missing())?;
-    let updated = sqlx::query(
-        "UPDATE ai_messages SET response_status=$2 WHERE id=$1 AND response_status='pending'",
-    )
-    .bind(request_id)
-    .bind(outcome)
-    .execute(&mut *tx)
-    .await?;
-    if updated.rows_affected() != 1 {
-        return Err(crate::domain::Error(
-            StatusCode::CONFLICT,
-            "该问题已结束处理，请重新提问".into(),
-        ));
-    }
-    sqlx::query("INSERT INTO ai_messages(id,conversation_id,role,content,sources,reasoning) VALUES($1,$2,'assistant',$3,$4,$5)").bind(message_id).bind(id).bind(&answer).bind(json!(citations)).bind(&reasoning).execute(&mut *tx).await?;
-    sqlx::query("UPDATE ai_conversations SET updated_at=now() WHERE id=$1")
-        .bind(id)
+        let (answer, reasoning, external, outcome) = match result {
+            Ok((answer, reasoning, external)) => {
+                let outcome = if answer == REFUSAL {
+                    "refused"
+                } else {
+                    "answered"
+                };
+                (answer, reasoning, external, outcome)
+            }
+            Err(error)
+                if matches!(
+                    error.0,
+                    StatusCode::TOO_MANY_REQUESTS | StatusCode::BAD_REQUEST
+                ) =>
+            {
+                sqlx::query("UPDATE ai_messages SET response_status='failed' WHERE id=$1 AND response_status='pending'")
+                    .bind(request_id)
+                    .execute(&app.db)
+                    .await?;
+                return Err(error);
+            }
+            Err(_) => (
+                "AI 服务暂不可用，请稍后重新提问。".into(),
+                String::new(),
+                vec![],
+                "failed",
+            ),
+        };
+        let mut citations: Vec<Value> = sources
+            .iter()
+            .map(|source| source_citation(source, text))
+            .collect();
+        citations.extend(external);
+        if answer == REFUSAL || outcome == "failed" {
+            citations.clear();
+        }
+        let mut tx = app.db.begin().await?;
+        sqlx::query("SELECT id FROM ai_conversations WHERE id=$1 AND deleted_at IS NULL FOR UPDATE")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or(missing())?;
+        let updated = sqlx::query(
+            "UPDATE ai_messages SET response_status=$2 WHERE id=$1 AND response_status='pending'",
+        )
+        .bind(request_id)
+        .bind(outcome)
         .execute(&mut *tx)
         .await?;
-    tx.commit().await?;
-    if let Some(stream) = &mut live {
-        stream.finish(&answer, &reasoning).await;
-        stream
-            .event("done", json!({"id":message_id,"sources":citations}))
-            .await;
+        if updated.rows_affected() != 1 {
+            return Err(crate::domain::Error(
+                StatusCode::CONFLICT,
+                "该问题已结束处理，请重新提问".into(),
+            ));
+        }
+        sqlx::query("INSERT INTO ai_messages(id,conversation_id,role,content,sources,reasoning) VALUES($1,$2,'assistant',$3,$4,$5)").bind(message_id).bind(id).bind(&answer).bind(json!(citations)).bind(&reasoning).execute(&mut *tx).await?;
+        sqlx::query("UPDATE ai_conversations SET updated_at=now() WHERE id=$1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        if let Some(stream) = &mut live {
+            stream.finish(&answer, &reasoning).await;
+            stream
+                .event("done", json!({"id":message_id,"sources":citations}))
+                .await;
+        }
+        Ok(Json(
+            json!({"id":message_id,"role":"assistant","content":answer,"reasoning":reasoning,"sources":citations}),
+        ))
+    })
+    .await;
+    match completed {
+        Some(result) => result,
+        None => {
+            // Dropping the work drops retrieval/chat HTTP, forwarding and the
+            // pending heartbeat. A terminal result already committed wins.
+            drop(permit);
+            settle_disconnected_request(&app, request_id).await;
+            Err(stream_disconnected())
+        }
     }
-    Ok(Json(
-        json!({"id":message_id,"role":"assistant","content":answer,"reasoning":reasoning,"sources":citations}),
-    ))
 }
 async fn stream_message(
     State(app): State<Arc<App>>,
@@ -924,4 +991,63 @@ fn history_with_context(previous: &[Value], limit: usize) -> Vec<Value> {
 
 fn history_for_dify(previous: &[Value]) -> Vec<Value> {
     history_with_context(previous, 8)
+}
+
+#[cfg(test)]
+mod stream_disconnect_tests {
+    use super::*;
+    use std::{
+        future::{pending, ready},
+        sync::atomic::{AtomicBool, Ordering},
+    };
+    use tokio::sync::{mpsc, oneshot};
+
+    struct DropFlag(Arc<AtomicBool>);
+
+    impl Drop for DropFlag {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    #[tokio::test]
+    async fn closing_a_live_receiver_drops_the_in_flight_work() {
+        let (sender, receiver) = mpsc::channel(1);
+        let (started, observed) = oneshot::channel();
+        let dropped = Arc::new(AtomicBool::new(false));
+        let flag = DropFlag(dropped.clone());
+        let close = tokio::spawn(async move {
+            observed.await.unwrap();
+            drop(receiver);
+        });
+        let work = async move {
+            let _flag = flag;
+            started.send(()).unwrap();
+            pending::<()>().await;
+        };
+        let result = tokio::time::timeout(
+            Duration::from_secs(1),
+            while_receiver_open(Some(&sender), work),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result, None);
+        assert!(dropped.load(Ordering::SeqCst));
+        close.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn closed_receiver_does_not_start_work_and_other_requests_finish() {
+        let (sender, receiver) = mpsc::channel(1);
+        assert_eq!(while_receiver_open(Some(&sender), ready(3)).await, Some(3));
+        assert_eq!(while_receiver_open(None, ready(4)).await, Some(4));
+        drop(receiver);
+        assert_eq!(
+            while_receiver_open(Some(&sender), async {
+                panic!("closed stream started work")
+            })
+            .await,
+            None::<()>
+        );
+    }
 }
