@@ -112,6 +112,9 @@ async function checkTeacher(browser,base,w){
   });
   await page.goto(base+'/tests/java_run_layout_mock.html?mode=junit');
   const bar=page.locator('.java-files-toolbar').first(),inside=bar.getByRole('button',{name:'运行 JUnit 测试',exact:true});
+  const main=page.locator('.java-primary-run');
+  assert.equal((await main.innerText()).trim(),'运行');
+  assert.equal((await inside.locator('.java-toolbar-button-text').textContent()).trim(),'运行');
   await bar.getByRole('button',{name:'全屏编辑',exact:true}).click();
   await inside.press('Enter');await currentPhase(page,'queued');
   phase='running';await currentPhase(page,'worker_claimed');assert(!/正在编译/.test(await inside.getAttribute('title')));

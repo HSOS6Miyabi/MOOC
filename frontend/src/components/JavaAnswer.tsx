@@ -119,7 +119,7 @@ export default memo(function JavaAnswer({navigationView,attemptId,semanticEnable
   phase==='queued'?Clock3:phase==='idle'?Play:LoaderCircle;
  const toolbarRun=allowRun&&<><button type="button" ref={toolbarRunButton} className="java-toolbar-run" aria-label={runLabel} title={runLabel+(phaseLabel?' · '+phaseLabel:'')}
   aria-describedby={progressId} aria-busy={busy||!!job} data-run-phase={phase} disabled={disabledRun} onClick={()=>void run(stdin,null,'editor')}>
-  <Icon size={18} aria-hidden="true"/><span className="java-toolbar-button-text">{trialJUnit?'运行 JUnit':'运行'}</span>
+  <Icon size={18} aria-hidden="true"/><span className="java-toolbar-button-text">运行</span>
  </button><span id={progressId} className="java-toolbar-run-status" role="status">{phaseLabel}</span></>;
  const outputNote=result?.output_hidden?'教师私有测试的原始输出不显示。':
   result?.output_unavailable?'此旧记录的原始输出不可用，可以重新运行。':'';
@@ -141,8 +141,8 @@ export default memo(function JavaAnswer({navigationView,attemptId,semanticEnable
  return <div className="java-answer"><JavaFileWorkspace navigationView={navigationView} history={history} historyDisabled={busy||importing} scope={semanticEnabled?{kind:trialRevision===undefined?'attempts':'assessments',id:attemptId,question:question.id}:undefined} language={lang} key={importRevision} files={files} onChange={updateFiles} readOnly={readOnly} toolbarActions={!readOnly?toolbarRun:undefined} editorFeedback={!readOnly?feedback:undefined} editorFeedbackRequireVisible={!editorInitiated} extraActions={allowImport?<label className="file-button"><Upload size={15}/>导入 {runtime.ext} / ZIP<input type="file" multiple accept={runtime.ext+',.zip'} disabled={busy||importing} onChange={e=>{const selected=Array.from(e.currentTarget.files||[]);e.currentTarget.value='';void importFiles(selected);}}/></label>:undefined}/>
  {!readOnly&&<>{!allowRun&&<p className="muted">本题暂不支持在线运行。</p>}{!trialJUnit&&<label>运行输入<textarea rows={3} value={stdin} onChange={e=>setStdin(e.target.value)} placeholder="输入公开样例或自己的调试数据"/></label>}<div className="section-actions"><span className="muted">{exam?'提交后统一评分。':question.judge_mode==='junit'?'提交后通过教师提供的 JUnit 测试判分。':'提交后通过教师提供的测试用例判分。'}</span><button type="button" className="java-primary-run" aria-label={runLabel} title={runLabel+(phaseLabel?' · '+phaseLabel:'')}
   aria-busy={busy||!!job} data-compact-label={!job&&!busy||undefined} disabled={disabledRun} onClick={()=>void run()}>
-  <Icon size={15} aria-hidden="true"/><span className="java-run-label">{runLabel}</span>
-  {!job&&!busy&&<span className="java-run-short-label" aria-hidden="true">{trialJUnit?'运行 JUnit':'运行'}</span>}
+  <Icon size={15} aria-hidden="true"/><span className="java-run-label">运行</span>
+  {!job&&!busy&&<span className="java-run-short-label" aria-hidden="true">运行</span>}
  </button></div></>}
  {previous&&!busy&&<button type="button" className="text-button" disabled={resumeBusy} aria-busy={resumeBusy} onClick={()=>void resumeTrial()}>{resumeBusy?'读取中…':'查看上次试运行结果'}</button>}
  {phaseLabel&&(busy||job)&&<small className="muted run-progress" role="status">{phaseLabel}</small>}
