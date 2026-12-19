@@ -18,11 +18,14 @@ FROM base AS statictypes
 COPY --from=runtime /requirements-cp315-win64.lock ./runtime.lock
 COPY scientific-stubs.lock static_types.py ./
 RUN pip download --only-binary=:all: --no-deps --require-hashes --platform win_amd64 --python-version 3.15 --implementation cp --abi cp315 -r runtime.lock -r scientific-stubs.lock -d /tmp/wheels && python static_types.py /tmp/wheels /opt/sc-types
+# Optional context containing the official, SHA-locked compiler archive.
+FROM scratch AS sc_kotlin_assets
+
 FROM base AS ktbuild
 COPY --from=j25 /opt/java/openjdk /opt/jdk25
 COPY --from=runtime /runtime-lock.json ./
 COPY analysis-artifacts.json fetch_kotlin.py KotlinHints.kt KotlinSemanticTokens.kt ./
-RUN --mount=type=secret,id=sc_kotlin_compiler python fetch_kotlin.py /opt/kt /srv/editor && CP="$(find /opt/kt/analysis -name '*.jar' | sort | paste -sd : -)" && /opt/jdk25/bin/java -cp '/opt/kt/compiler/*' org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -jvm-target 21 -cp "$CP" -d /opt/kt/hints.jar KotlinHints.kt KotlinSemanticTokens.kt
+RUN --mount=type=bind,from=sc_kotlin_assets,target=/opt/sc-kotlin-build-input,ro python fetch_kotlin.py /opt/kt /srv/editor && CP="$(find /opt/kt/analysis -name '*.jar' | sort | paste -sd : -)" && /opt/jdk25/bin/java -cp '/opt/kt/compiler/*' org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -jvm-target 21 -cp "$CP" -d /opt/kt/hints.jar KotlinHints.kt KotlinSemanticTokens.kt
 FROM base AS javasources
 COPY --from=runtime /runtime-lock.json ./
 COPY fetch_jdk_sources.py ./
