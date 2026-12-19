@@ -59,6 +59,15 @@ async function main(){
   await target.waitFor({state:'visible',timeout:30000});
   return {engine,target};
  }
+ async function addJunitSource(workspace,expectedName){
+  await workspace.getByRole('button',{name:'添加 JUnit 文件',exact:true}).click();
+  const dialog=workspace.getByRole('dialog',{name:'创建 Java 文件',exact:true});
+  const name=dialog.getByRole('textbox',{name:'新文件名',exact:true});
+  await name.waitFor({state:'visible'});
+  assert.equal(await name.inputValue(),expectedName,'new JUnit file should have a stable suggested name');
+  await dialog.getByRole('button',{name:'创建',exact:true}).click();
+  await workspace.getByRole('button',{name:expectedName,exact:true}).waitFor();
+ }
  async function focusSource(page,code){
   const {engine,target}=await waitSource(code);
   if(engine==='codemirror')await target.focus();
@@ -297,8 +306,8 @@ async function main(){
   check('entrypoint can be cleared before entering a replacement',await entrypoint.inputValue()==='');
   await entrypoint.fill('Main');
   const opened=performance.now();
-  await question.getByRole('button',{name:'添加 JUnit 文件'}).click();
   const junit=question.locator('[data-source-kind="junit"]');
+  await addJunitSource(junit,'MainTest.java');
   const source=junit.locator('.shared-code-editor');
   await waitSource(source);
   editorPerformance.desktopFirstEditorMs=Math.round(performance.now()-opened);
@@ -310,7 +319,7 @@ async function main(){
   check('desktop accepts the full long Java source through a clipboard paste',await readSource(teacher,source)===junitSource);
   check('desktop long source is accepted and stored by the question API',(await saveQuestion(teacher)).junit[0].content===junitSource);
   const switches=performance.now();
-  for(let i=1;i<12;i++)await junit.getByRole('button',{name:'添加 JUnit 文件'}).click();
+  for(let i=2;i<=12;i++)await addJunitSource(junit,`MainTest${i}.java`);
   await waitSource(source);
   editorPerformance.addElevenFilesMs=Math.round(performance.now()-switches);
   check('twelve Java files share one editor instance',await junit.locator('.code-tabs>div').count()===12&&await question.locator('.monaco-editor').count()===1&&await question.locator('.shared-code-editor').count()===1);
