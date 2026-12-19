@@ -4,15 +4,24 @@ use crate::{
 };
 use axum::http::StatusCode;
 use serde_json::{Value, json};
-use std::{cmp::Ordering, collections::BinaryHeap, sync::OnceLock};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, HashMap},
+    sync::{
+        OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 use tokio::sync::{mpsc, oneshot};
 
 enum GateCommand {
     Acquire {
+        id: u64,
         priority: i32,
         limit: usize,
         grant: oneshot::Sender<ModelPermit>,
     },
+    Cancel(u64),
     Release,
 }
 
@@ -35,28 +44,54 @@ impl Drop for ModelPermit {
     }
 }
 
-struct Waiter {
-    priority: i32,
+type WaiterKey = (Reverse<i32>, u64);
+
+#[derive(Default)]
+struct Waiters {
     sequence: u64,
-    grant: oneshot::Sender<ModelPermit>,
+    by_priority: BTreeMap<WaiterKey, (u64, oneshot::Sender<ModelPermit>)>,
+    by_id: HashMap<u64, WaiterKey>,
 }
 
-impl PartialEq for Waiter {
-    fn eq(&self, other: &Self) -> bool {
-        self.priority == other.priority && self.sequence == other.sequence
+impl Waiters {
+    fn push(&mut self, id: u64, priority: i32, grant: oneshot::Sender<ModelPermit>) {
+        if grant.is_closed() {
+            return;
+        }
+        let key = (Reverse(priority), self.sequence);
+        self.sequence = self.sequence.wrapping_add(1);
+        self.by_priority.insert(key, (id, grant));
+        self.by_id.insert(id, key);
+    }
+
+    fn cancel(&mut self, id: u64) {
+        if let Some(key) = self.by_id.remove(&id) {
+            self.by_priority.remove(&key);
+        }
+    }
+
+    fn pop(&mut self) -> Option<oneshot::Sender<ModelPermit>> {
+        let (_, (id, grant)) = self.by_priority.pop_first()?;
+        self.by_id.remove(&id);
+        Some(grant)
     }
 }
-impl Eq for Waiter {}
-impl PartialOrd for Waiter {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
+
+struct WaitingPermit {
+    sender: mpsc::UnboundedSender<GateCommand>,
+    receiver: oneshot::Receiver<ModelPermit>,
+    id: u64,
+    granted: bool,
 }
-impl Ord for Waiter {
-    fn cmp(&self, other: &Self) -> Ordering {
-        self.priority
-            .cmp(&other.priority)
-            .then_with(|| other.sequence.cmp(&self.sequence))
+
+impl Drop for WaitingPermit {
+    fn drop(&mut self) {
+        if !self.granted {
+            // Close before enqueueing cancellation. If a grant raced with it,
+            // the receiver drops that permit and releases the slot in turn.
+            self.receiver.close();
+            let _ = self.sender.send(GateCommand::Cancel(self.id));
+        }
     }
 }
 
@@ -70,29 +105,25 @@ fn model_gate() -> mpsc::UnboundedSender<GateCommand> {
             tokio::spawn(async move {
                 let mut active = 0usize;
                 let mut limit = 1usize;
-                let mut sequence = 0u64;
-                let mut waiting = BinaryHeap::<Waiter>::new();
+                let mut waiting = Waiters::default();
                 while let Some(command) = receiver.recv().await {
                     match command {
                         GateCommand::Acquire {
+                            id,
                             priority,
                             limit: configured_limit,
                             grant,
                         } => {
                             limit = configured_limit;
-                            waiting.push(Waiter {
-                                priority,
-                                sequence,
-                                grant,
-                            });
-                            sequence = sequence.wrapping_add(1);
+                            waiting.push(id, priority, grant);
                         }
+                        GateCommand::Cancel(id) => waiting.cancel(id),
                         GateCommand::Release => {
                             active = active.saturating_sub(1);
                         }
                     }
                     while active < limit {
-                        let Some(waiter) = waiting.pop() else {
+                        let Some(grant) = waiting.pop() else {
                             break;
                         };
                         active += 1;
@@ -100,7 +131,7 @@ fn model_gate() -> mpsc::UnboundedSender<GateCommand> {
                             sender: scheduler_sender.clone(),
                             armed: true,
                         };
-                        if let Err(mut rejected) = waiter.grant.send(permit) {
+                        if let Err(mut rejected) = grant.send(permit) {
                             rejected.disarm();
                             active = active.saturating_sub(1);
                         }
@@ -113,16 +144,75 @@ fn model_gate() -> mpsc::UnboundedSender<GateCommand> {
 }
 
 async fn model_permit(priority: i32, limit: usize) -> Result<ModelPermit> {
+    static NEXT_WAITER: AtomicU64 = AtomicU64::new(0);
+    let id = NEXT_WAITER.fetch_add(1, Ordering::Relaxed);
     let sender = model_gate();
     let (grant, receiver) = oneshot::channel();
     sender
         .send(GateCommand::Acquire {
+            id,
             priority: priority.clamp(-100, 100),
             limit,
             grant,
         })
         .map_err(|_| unavailable())?;
-    receiver.await.map_err(|_| unavailable())
+    let mut waiting = WaitingPermit {
+        sender,
+        receiver,
+        id,
+        granted: false,
+    };
+    let permit = (&mut waiting.receiver).await.map_err(|_| unavailable())?;
+    waiting.granted = true;
+    Ok(permit)
+}
+
+#[cfg(test)]
+mod waiter_cleanup_tests {
+    use super::*;
+
+    #[test]
+    fn abandonment_removes_one_waiting_entry_without_reordering_other_waiters() {
+        let mut waiters = Waiters::default();
+        let (blocked, gone) = oneshot::channel();
+        let (urgent, _urgent_rx) = oneshot::channel();
+        let (first, _first_rx) = oneshot::channel();
+        let (second, _second_rx) = oneshot::channel();
+        let (low, _low_rx) = oneshot::channel();
+        waiters.push(0, 15, first);
+        waiters.push(1, 15, blocked);
+        waiters.push(2, 15, second);
+        waiters.push(3, 40, urgent);
+        waiters.push(4, 0, low);
+        drop(gone);
+        waiters.cancel(1);
+        assert_eq!(waiters.by_priority.len(), 4);
+        assert_eq!(waiters.by_id.len(), 4);
+        for id in [3, 0, 2, 4] {
+            assert!(waiters.by_id.contains_key(&id));
+            assert!(waiters.pop().is_some());
+            assert!(!waiters.by_id.contains_key(&id));
+        }
+        assert!(waiters.by_id.is_empty());
+        assert!(waiters.by_priority.is_empty());
+    }
+
+    #[test]
+    fn dropping_waiter_closes_receiver_before_sending_cancel() {
+        let (sender, mut commands) = mpsc::unbounded_channel();
+        let (grant, receiver) = oneshot::channel();
+        drop(WaitingPermit {
+            sender,
+            receiver,
+            id: 17,
+            granted: false,
+        });
+        assert!(grant.is_closed());
+        assert!(matches!(
+            commands.try_recv().unwrap(),
+            GateCommand::Cancel(17)
+        ));
+    }
 }
 
 pub async fn configured(app: &App) -> bool {
