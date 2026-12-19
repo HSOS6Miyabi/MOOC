@@ -3,17 +3,20 @@ use axum::{
     body::Body,
     extract::{DefaultBodyLimit, Path, Query, State},
     http::{HeaderMap, StatusCode, header},
-    response::{IntoResponse, Response},
+    response::{
+        IntoResponse, Response,
+        sse::{Event, KeepAlive, Sse},
+    },
     routing::{get, post},
 };
-use futures_util::{StreamExt, TryStreamExt};
+use futures_util::{StreamExt, TryStreamExt, stream};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     path::PathBuf,
     sync::{
-        Arc,
+        Arc, Weak,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
@@ -22,10 +25,16 @@ use subtle::ConstantTimeEq;
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader, BufWriter},
     process::Command,
-    sync::{Mutex, Notify, OwnedSemaphorePermit, RwLock, Semaphore},
+    sync::{Notify, OwnedSemaphorePermit, RwLock, Semaphore, watch},
 };
 use tokio_util::io::ReaderStream;
 use uuid::Uuid;
+
+const MAX_EVENT_BYTES: usize = 16 * 1024;
+const MAX_JOB_SUBSCRIBERS: usize = 4;
+const EVENT_PING: Duration = Duration::from_secs(10);
+const EVENT_READ_DEADLINE: Duration = Duration::from_secs(35);
+const MAX_EVENT_RECONNECTS: usize = 2;
 
 type ApiResult<T> = Result<T, (StatusCode, Json<Value>)>;
 
@@ -67,32 +76,125 @@ struct JobView {
     encoding: Value,
 }
 
+#[derive(Serialize, Deserialize)]
+struct JobEvent {
+    id: Uuid,
+    status: String,
+    progress: f32,
+    error: Option<String>,
+}
+
+impl JobEvent {
+    fn from_view(view: &JobView, cancelled: bool) -> JobEvent {
+        let mut event = JobEvent {
+            id: view.id,
+            status: view.status.clone(),
+            progress: view.progress,
+            error: view
+                .error
+                .as_ref()
+                .map(|error| error.chars().take(1600).collect()),
+        };
+        if cancelled && !event.terminal() {
+            event.status = "cancelled".into();
+            event.error = Some("编码任务已取消或已过期".into());
+        }
+        event
+    }
+
+    fn terminal(&self) -> bool {
+        matches!(self.status.as_str(), "completed" | "failed" | "cancelled")
+    }
+}
+
+#[derive(Default)]
+struct JobCancellation {
+    flag: AtomicBool,
+    notify: Notify,
+}
+
+impl JobCancellation {
+    fn set(&self) {
+        self.flag.store(true, Ordering::Release);
+        self.notify.notify_waiters();
+    }
+
+    fn is_set(&self) -> bool {
+        self.flag.load(Ordering::Acquire)
+    }
+
+    async fn wait(&self) {
+        let notification = self.notify.notified();
+        tokio::pin!(notification);
+        notification.as_mut().enable();
+        if !self.is_set() {
+            notification.await;
+        }
+    }
+}
+
+struct JobInterest {
+    last_seen: Instant,
+    subscribers: usize,
+}
+
 struct Job {
-    view: Mutex<JobView>,
+    view: watch::Sender<JobView>,
     directory: PathBuf,
     created: Instant,
-    last_seen: std::sync::Mutex<Instant>,
-    cancelled: AtomicBool,
-    notify: Notify,
+    interest: std::sync::Mutex<JobInterest>,
+    expiry_changed: Notify,
+    cancelled: Arc<JobCancellation>,
     _admission: OwnedSemaphorePermit,
 }
 
 impl Job {
     fn touch(&self) {
-        *self
-            .last_seen
+        self.interest
             .lock()
-            .unwrap_or_else(|error| error.into_inner()) = Instant::now();
+            .unwrap_or_else(|error| error.into_inner())
+            .last_seen = Instant::now();
     }
+
+    fn subscribe(self: &Arc<Self>, capacity: OwnedSemaphorePermit) -> ApiResult<Subscription> {
+        let mut interest = self
+            .interest
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if interest.subscribers >= MAX_JOB_SUBSCRIBERS {
+            return Err(failure(
+                StatusCode::TOO_MANY_REQUESTS,
+                "此编码任务的事件连接已满",
+            ));
+        }
+        interest.subscribers += 1;
+        self.expiry_changed.notify_one();
+        Ok(Subscription {
+            job: Arc::downgrade(self),
+            cancelled: self.cancelled.clone(),
+            _capacity: capacity,
+        })
+    }
+
+    fn collect_at(&self, ttl: Duration, idle_timeout: Duration) -> Instant {
+        let interest = self
+            .interest
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let hard_stop = self.created + ttl;
+        if interest.subscribers > 0 {
+            hard_stop
+        } else {
+            hard_stop.min(interest.last_seen + idle_timeout)
+        }
+    }
+
     fn cancel(&self) {
-        self.cancelled.store(true, Ordering::Release);
-        self.notify.notify_one();
+        self.cancelled.set();
     }
 
     async fn cancellation(&self) {
-        if !self.cancelled.load(Ordering::Acquire) {
-            self.notify.notified().await;
-        }
+        self.cancelled.wait().await;
     }
 
     fn output(&self, options: &Value) -> PathBuf {
@@ -103,6 +205,32 @@ impl Job {
                 "output.mp4"
             },
         )
+    }
+}
+
+// An unpolled response body must not retain the job, its files, or its admission
+// permit after hard expiry. Only the bounded SSE permit and lightweight signal survive.
+struct Subscription {
+    job: Weak<Job>,
+    cancelled: Arc<JobCancellation>,
+    _capacity: OwnedSemaphorePermit,
+}
+
+impl Drop for Subscription {
+    fn drop(&mut self) {
+        let Some(job) = self.job.upgrade() else {
+            return;
+        };
+        let mut interest = job
+            .interest
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        interest.subscribers -= 1;
+        if interest.subscribers == 0 {
+            // Leave grace for reconnection or for the result GET after the completed event.
+            interest.last_seen = Instant::now();
+            job.expiry_changed.notify_one();
+        }
     }
 }
 
@@ -145,12 +273,54 @@ struct Encoder {
     root: PathBuf,
     jobs: RwLock<HashMap<Uuid, Arc<Job>>>,
     admission: Arc<Semaphore>,
+    event_admission: Arc<Semaphore>,
     execution: Arc<Semaphore>,
     gpu_count: usize,
     next_gpu: AtomicUsize,
     maximum_bytes: u64,
     ttl: Duration,
     idle_timeout: Duration,
+}
+
+async fn expire_job(state: Weak<Encoder>, id: Uuid, job: Weak<Job>) {
+    loop {
+        let Some(job) = job.upgrade() else { return };
+        let deadline = {
+            let Some(state) = state.upgrade() else { return };
+            job.collect_at(state.ttl, state.idle_timeout)
+        };
+        tokio::select! {
+            _ = job.cancellation() => return,
+            _ = job.expiry_changed.notified() => continue,
+            _ = tokio::time::sleep_until(deadline.into()) => {},
+        }
+        let Some(state) = state.upgrade() else { return };
+        let mut jobs = state.jobs.write().await;
+        if !jobs
+            .get(&id)
+            .is_some_and(|current| Arc::ptr_eq(current, &job))
+        {
+            return;
+        }
+        // A fresh authenticated stream or GET can have renewed the grace while we waited.
+        if Instant::now() >= job.collect_at(state.ttl, state.idle_timeout) {
+            jobs.remove(&id);
+            drop(jobs);
+            job.cancel();
+            return;
+        }
+    }
+}
+
+fn encoder_router(state: Arc<Encoder>) -> Router {
+    Router::new()
+        .route("/health", get(|| async { Json(json!({"status":"ok"})) }))
+        .route("/v1/capabilities", get(capabilities))
+        .route("/v1/jobs/{id}", post(upload).get(status).delete(cancel))
+        .route("/v1/jobs/{id}/events", get(events))
+        .route("/v1/jobs/{id}/result", get(download))
+        .layer(DefaultBodyLimit::disable())
+        .with_state(state)
 }
 
 fn authorize(state: &Encoder, headers: &HeaderMap) -> ApiResult<()> {
@@ -201,11 +371,13 @@ pub async fn serve() -> anyhow::Result<()> {
                 .count()
         })
         .unwrap_or(0);
+    let queue_capacity = setting("ENCODER_QUEUE_CAPACITY", 64, 1024);
     let state = Arc::new(Encoder {
         token,
         root,
         jobs: RwLock::new(HashMap::new()),
-        admission: Arc::new(Semaphore::new(setting("ENCODER_QUEUE_CAPACITY", 64, 1024))),
+        admission: Arc::new(Semaphore::new(queue_capacity)),
+        event_admission: Arc::new(Semaphore::new(queue_capacity * MAX_JOB_SUBSCRIBERS)),
         execution: Arc::new(Semaphore::new(setting("ENCODER_CONCURRENCY", 8, 256))),
         gpu_count,
         next_gpu: AtomicUsize::new(0),
@@ -213,36 +385,8 @@ pub async fn serve() -> anyhow::Result<()> {
         ttl: Duration::from_secs(setting("ENCODER_JOB_TTL_SECONDS", 10800, 86400) as u64),
         idle_timeout: Duration::from_secs(setting("ENCODER_IDLE_TIMEOUT_SECONDS", 120, 3600) as u64),
     });
-    let cleanup = Arc::downgrade(&state);
-    tokio::spawn(async move {
-        loop {
-            tokio::time::sleep(Duration::from_secs(5)).await;
-            let Some(state) = cleanup.upgrade() else {
-                break;
-            };
-            state.jobs.write().await.retain(|_, job| {
-                let idle = job
-                    .last_seen
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner())
-                    .elapsed();
-                if job.created.elapsed() > state.ttl || idle > state.idle_timeout {
-                    job.cancel();
-                    false
-                } else {
-                    true
-                }
-            });
-        }
-    });
     let shutdown = state.clone();
-    let router = Router::new()
-        .route("/health", get(|| async { Json(json!({"status":"ok"})) }))
-        .route("/v1/capabilities", get(capabilities))
-        .route("/v1/jobs/{id}", post(upload).get(status).delete(cancel))
-        .route("/v1/jobs/{id}/result", get(download))
-        .layer(DefaultBodyLimit::disable())
-        .with_state(state);
+    let router = encoder_router(state);
     let address = std::env::var("ENCODER_BIND_ADDRESS").unwrap_or("0.0.0.0:18330".into());
     let listener = tokio::net::TcpListener::bind(&address).await?;
     tracing::info!(%address, "HTTP encoder started");
@@ -276,6 +420,7 @@ async fn capabilities(
 ) -> ApiResult<Json<Value>> {
     authorize(&state, &headers)?;
     let mut value = crate::worker::capabilities().await;
+    value["job_events"] = json!(true);
     value["gpu_count"] = json!(state.gpu_count);
     value["concurrency"] = json!(state.execution.available_permits());
     Ok(Json(value))
@@ -333,7 +478,7 @@ async fn upload(
             .map_err(internal)?;
     }
     let job = Arc::new(Job {
-        view: Mutex::new(JobView {
+        view: watch::Sender::new(JobView {
             id,
             status: "uploading".into(),
             progress: 0.0,
@@ -343,13 +488,17 @@ async fn upload(
         }),
         directory,
         created: Instant::now(),
-        last_seen: std::sync::Mutex::new(Instant::now()),
-        cancelled: AtomicBool::new(false),
-        notify: Notify::new(),
+        interest: std::sync::Mutex::new(JobInterest {
+            last_seen: Instant::now(),
+            subscribers: 0,
+        }),
+        expiry_changed: Notify::new(),
+        cancelled: Arc::new(JobCancellation::default()),
         _admission: admission,
     });
     jobs.insert(id, job.clone());
     drop(jobs);
+    tokio::spawn(expire_job(Arc::downgrade(&state), id, Arc::downgrade(&job)));
     let receive = async {
         let file = tokio::fs::File::create(job.directory.join("input"))
             .await
@@ -379,25 +528,32 @@ async fn upload(
         _=job.cancellation()=>Err(failure(StatusCode::CONFLICT,"编码任务已取消")),
     };
     if let Err(error) = received {
-        state.jobs.write().await.remove(&id);
+        let mut jobs = state.jobs.write().await;
+        if jobs
+            .get(&id)
+            .is_some_and(|current| Arc::ptr_eq(current, &job))
+        {
+            jobs.remove(&id);
+        }
+        drop(jobs);
+        job.cancel();
         return Err(error);
     }
-    job.view.lock().await.status = "queued".into();
-    let view = job.view.lock().await.clone();
+    job.view.send_modify(|view| view.status = "queued".into());
+    let view = job.view.borrow().clone();
     tokio::spawn(async move {
         let result = tokio::select! {
             result=tokio::time::timeout(Duration::from_secs(7200),encode(&state,&job,&options))=>result.unwrap_or_else(|_|Err(anyhow::anyhow!("编码执行超时"))),
             _=job.cancellation()=>Err(anyhow::anyhow!("编码任务已取消")),
         };
-        let mut view = job.view.lock().await;
-        match result {
+        job.view.send_modify(|view| match result {
             Ok(size) => {
                 view.status = "completed".into();
                 view.progress = 1.0;
                 view.size = Some(size);
             }
             Err(error) => {
-                view.status = if job.cancelled.load(Ordering::Acquire) {
+                view.status = if job.cancelled.is_set() {
                     "cancelled"
                 } else {
                     "failed"
@@ -405,14 +561,14 @@ async fn upload(
                 .into();
                 view.error = Some(error.to_string());
             }
-        }
+        });
     });
     Ok((StatusCode::ACCEPTED, Json(view)))
 }
 
 async fn encode(state: &Encoder, job: &Job, options: &Value) -> anyhow::Result<u64> {
     let _permit = state.execution.acquire().await?;
-    job.view.lock().await.status = "running".into();
+    job.view.send_modify(|view| view.status = "running".into());
     let metadata = crate::worker::video_metadata(&job.directory.join("input")).await?;
     let duration = metadata["duration"].as_f64().unwrap_or(0.0);
     let duration = options["sample_seconds"]
@@ -474,8 +630,14 @@ async fn encode(state: &Encoder, job: &Job, options: &Value) -> anyhow::Result<u
             .and_then(|value| value.parse::<f64>().ok())
             .filter(|value| value.is_finite())
         {
-            job.view.lock().await.progress =
-                (time / 1_000_000.0 / duration).clamp(0.0, 0.99) as f32;
+            let progress = (time / 1_000_000.0 / duration).clamp(0.0, 0.99) as f32;
+            job.view.send_if_modified(|view| {
+                if progress <= view.progress {
+                    return false;
+                }
+                view.progress = progress;
+                true
+            });
         }
     }
     let status = child.wait().await?;
@@ -488,10 +650,8 @@ async fn encode(state: &Encoder, job: &Job, options: &Value) -> anyhow::Result<u
 }
 
 async fn lookup(state: &Encoder, id: Uuid) -> ApiResult<Arc<Job>> {
-    let job = state
-        .jobs
-        .read()
-        .await
+    let jobs = state.jobs.read().await;
+    let job = jobs
         .get(&id)
         .cloned()
         .ok_or_else(|| failure(StatusCode::NOT_FOUND, "编码任务不存在或已过期"))?;
@@ -506,8 +666,60 @@ async fn status(
 ) -> ApiResult<Json<JobView>> {
     authorize(&state, &headers)?;
     let job = lookup(&state, id).await?;
-    let view = job.view.lock().await.clone();
+    let view = job.view.borrow().clone();
     Ok(Json(view))
+}
+
+async fn events(
+    State(state): State<Arc<Encoder>>,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    authorize(&state, &headers)?;
+    let jobs = state.jobs.read().await;
+    let job = jobs
+        .get(&id)
+        .ok_or_else(|| failure(StatusCode::NOT_FOUND, "编码任务不存在或已过期"))?;
+    // Register the stream while the same roster entry is protected from expiry.
+    let capacity = state
+        .event_admission
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| failure(StatusCode::TOO_MANY_REQUESTS, "编码节点实时连接已满"))?;
+    let subscription = job.subscribe(capacity)?;
+    let updates = job.view.subscribe();
+    drop(jobs);
+    let stream = stream::unfold(
+        (subscription, updates, true, false),
+        |(subscription, mut updates, initial, done)| async move {
+            if done {
+                return None;
+            }
+            if !initial {
+                tokio::select! {
+                    change = updates.changed() => if change.is_err() && !subscription.cancelled.is_set() { return None; },
+                    _ = subscription.cancelled.wait() => {},
+                }
+            }
+            let status = JobEvent::from_view(
+                &updates.borrow_and_update(),
+                subscription.cancelled.is_set(),
+            );
+            let done = status.terminal();
+            Some((
+                Event::default().json_data(status),
+                (subscription, updates, false, done),
+            ))
+        },
+    );
+    Ok((
+        [
+            (header::CACHE_CONTROL.as_str(), "no-store"),
+            ("x-accel-buffering", "no"),
+        ],
+        Sse::new(stream).keep_alive(KeepAlive::new().interval(EVENT_PING)),
+    )
+        .into_response())
 }
 
 async fn cancel(
@@ -529,7 +741,7 @@ async fn download(
 ) -> ApiResult<Response> {
     authorize(&state, &headers)?;
     let job = lookup(&state, id).await?;
-    let view = job.view.lock().await.clone();
+    let view = job.view.borrow().clone();
     if view.status != "completed" {
         return Err(failure(StatusCode::CONFLICT, "编码结果尚未就绪"));
     }
@@ -554,6 +766,41 @@ async fn download(
         Body::from_stream(stream),
     )
         .into_response())
+}
+
+#[derive(Default)]
+struct EventDecoder {
+    line: Vec<u8>,
+    data: Vec<u8>,
+}
+
+impl EventDecoder {
+    fn push(&mut self, byte: u8) -> anyhow::Result<Option<JobEvent>> {
+        if byte != b'\n' {
+            anyhow::ensure!(self.line.len() < MAX_EVENT_BYTES, "编码节点事件行过长");
+            self.line.push(byte);
+            return Ok(None);
+        }
+        let line = self.line.strip_suffix(b"\r").unwrap_or(&self.line);
+        let event = if line.is_empty() && !self.data.is_empty() {
+            let event = serde_json::from_slice(&self.data)?;
+            self.data.clear();
+            Some(event)
+        } else {
+            if let Some(data) = line.strip_prefix(b"data:") {
+                let data = data.strip_prefix(b" ").unwrap_or(data);
+                anyhow::ensure!(
+                    self.data.len() + data.len() < MAX_EVENT_BYTES,
+                    "编码节点事件过长"
+                );
+                self.data.extend_from_slice(data);
+                self.data.push(b'\n');
+            }
+            None
+        };
+        self.line.clear();
+        Ok(event)
+    }
 }
 
 #[derive(Clone)]
@@ -608,6 +855,89 @@ impl Remote {
             response.status()
         );
         Ok(response.json().await?)
+    }
+
+    async fn wait_for_result<F, O>(
+        &self,
+        client: &reqwest::Client,
+        endpoint: &str,
+        id: Uuid,
+        mut on_progress: F,
+    ) -> anyhow::Result<()>
+    where
+        F: FnMut(f32) -> O,
+        O: std::future::Future<Output = anyhow::Result<()>>,
+    {
+        let events = format!("{endpoint}/events");
+        let mut last = None;
+        for attempt in 0..=MAX_EVENT_RECONNECTS {
+            if attempt > 0 {
+                // Retry only a broken transport; never fall back to periodic status GETs.
+                tokio::time::sleep(Duration::from_millis(200 * attempt as u64)).await;
+            }
+            let request = client
+                .get(&events)
+                .bearer_auth(&self.token)
+                .header(header::ACCEPT, "text/event-stream")
+                .timeout(Duration::from_secs(7200));
+            let mut response =
+                match tokio::time::timeout(Duration::from_secs(20), request.send()).await {
+                    Ok(Ok(response)) => response,
+                    Ok(Err(_)) | Err(_) if attempt < MAX_EVENT_RECONNECTS => continue,
+                    Ok(Err(error)) => return Err(error.into()),
+                    Err(_) => anyhow::bail!("编码节点事件连接超时"),
+                };
+            let code = response.status();
+            if code.is_server_error() && attempt < MAX_EVENT_RECONNECTS {
+                continue;
+            }
+            anyhow::ensure!(
+                code != StatusCode::NOT_FOUND && code != StatusCode::METHOD_NOT_ALLOWED,
+                "编码节点不支持实时事件，或任务已过期；请确认远程编码节点已升级"
+            );
+            anyhow::ensure!(code == StatusCode::OK, "编码节点事件连接失败：{code}");
+            anyhow::ensure!(
+                response
+                    .headers()
+                    .get(header::CONTENT_TYPE)
+                    .and_then(|value| value.to_str().ok())
+                    .is_some_and(|value| value
+                        .split(';')
+                        .next()
+                        .unwrap_or("")
+                        .trim()
+                        .eq_ignore_ascii_case("text/event-stream")),
+                "编码节点未返回实时事件；请确认远程编码节点已升级"
+            );
+            let mut decoder = EventDecoder::default();
+            loop {
+                let chunk = match tokio::time::timeout(EVENT_READ_DEADLINE, response.chunk()).await
+                {
+                    Ok(Ok(Some(chunk))) => chunk,
+                    _ => break,
+                };
+                for byte in chunk.iter().copied() {
+                    let Some(event) = decoder.push(byte)? else {
+                        continue;
+                    };
+                    anyhow::ensure!(event.id == id, "编码节点事件编号不匹配");
+                    match event.status.as_str() {
+                        "completed" => return Ok(()),
+                        "failed" | "cancelled" => {
+                            anyhow::bail!("{}", event.error.as_deref().unwrap_or("远程编码失败"))
+                        }
+                        "uploading" | "queued" | "running" => {}
+                        _ => anyhow::bail!("编码节点返回了无效任务状态"),
+                    }
+                    let progress = event.progress.clamp(0.0, 0.99);
+                    if last.is_none_or(|prior| progress > prior) {
+                        on_progress(progress).await?;
+                        last = Some(progress);
+                    }
+                }
+            }
+        }
+        anyhow::bail!("编码节点事件流已断开，未收到终态")
     }
 
     pub async fn encode(
@@ -665,37 +995,11 @@ impl Remote {
             "编码节点拒绝任务：{}",
             response.status()
         );
-        loop {
-            let response = app
-                .http
-                .get(&endpoint)
-                .bearer_auth(&self.token)
-                .timeout(Duration::from_secs(20))
-                .send()
-                .await?;
-            anyhow::ensure!(
-                response.status().is_success(),
-                "编码节点任务查询失败：{}",
-                response.status()
-            );
-            let view: Value = response.json().await?;
-            match view["status"].as_str() {
-                Some("completed") => break,
-                Some("failed" | "cancelled") => {
-                    anyhow::bail!("{}", view["error"].as_str().unwrap_or("远程编码失败"))
-                }
-                Some("queued" | "running") => {}
-                _ => anyhow::bail!("编码节点返回了无效任务状态"),
-            }
-            let progress = view["progress"]
-                .as_f64()
-                .filter(|value| value.is_finite())
-                .unwrap_or(0.0)
-                .clamp(0.0, 0.99) as f32;
+        self.wait_for_result(&app.http, &endpoint, lease, |progress| async move {
             let updated=sqlx::query("UPDATE jobs SET progress=$3,updated_at=now() WHERE id=$1 AND lease_id=$2 AND status='running'").bind(job).bind(lease).bind(progress).execute(&app.db).await?;
             anyhow::ensure!(updated.rows_affected() == 1, "编码任务已取消或租约已失效");
-            tokio::time::sleep(Duration::from_secs(1)).await;
-        }
+            Ok(())
+        }).await?;
         let mut response = app
             .http
             .get(format!("{endpoint}/result"))
