@@ -1,7 +1,8 @@
 import {useEffect,useId,useState,type ReactNode} from 'react';
 import Markdown,{defaultUrlTransform} from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import AdaptiveVideo from './AdaptiveVideo';
+import CourseVideoPlayer from './CourseVideoPlayer';
+import CourseWorksheetPreview from './CourseWorksheetPreview';
 import CourseDocumentViewer from './CourseDocumentViewer';
 import PublishedCourseCodeBlock from './PublishedCourseCodeBlock';
 import type {JavaFile} from './JavaFileWorkspace';
@@ -57,19 +58,16 @@ function MediaUnavailable({retry}:{retry:()=>void}){
  return <div className="published-media-state"><p role="status">暂时无法查看此文件。</p><button type="button" className="secondary" onClick={retry}>重试</button></div>;
 }
 
-function UploadedVideo({id,subtitleId,title,allowDownload}:{id:string;subtitleId?:string|null;title:string;allowDownload:boolean}){
+function UploadedVideo({id,subtitleId,title,allowDownload,allowCompatibility}:{
+ id:string;subtitleId?:string|null;title:string;allowDownload:boolean;allowCompatibility:boolean;
+}){
  const {value,retry}=useAssetMetadata(id);
- const [failed,setFailed]=useState(false),[revision,setRevision]=useState(0);
- const mediaUrl=assetPath(id),subtitleUrl=assetPath(subtitleId);
+ const mediaUrl=assetPath(id),verifiedSubtitle=assetPath(subtitleId)?subtitleId:null;
  if(value.state==='loading')return <p className="muted" role="status">正在读取视频状态…</p>;
  if(!mediaUrl||value.state!=='ready'||value.asset.state!=='ready'||!value.asset.media_type?.startsWith('video/'))return <MediaUnavailable retry={retry}/>;
  return <>
-  <AdaptiveVideo className="course-video" src={mediaUrl} revision={revision} codec={value.asset.metadata?.codec} controls playsInline
-   aria-label={title} preload="none" crossOrigin="anonymous" onLoadedMetadata={()=>setFailed(false)} onPlaybackError={()=>setFailed(true)}>
-   {subtitleUrl&&<track kind="subtitles" srcLang="zh" label="课程字幕" src={subtitleUrl} onError={event=>retryAssetMedia(event.currentTarget)} default/>}
-  </AdaptiveVideo>
-  {failed&&<div className="published-media-state"><p role="status">当前无法播放此视频。</p><button type="button" className="secondary"
-   onClick={()=>{setFailed(false);setRevision(n=>n+1);}}>重新加载视频</button></div>}
+  <CourseVideoPlayer key={id} assetId={id} subtitleId={verifiedSubtitle} title={title} codec={value.asset.metadata?.codec}
+   allowCompatibility={allowCompatibility} showReload/>
   {allowDownload&&<a className="text-button" href={mediaUrl} target="_blank" rel="noopener noreferrer">查看视频原文件</a>}
  </>;
 }
@@ -103,13 +101,16 @@ function UploadedDocument({id,title,allowDownload}:{id:string;title:string;allow
  </div>;
  const kind=value.asset.media_type==='application/pdf'?'pdf':/powerpoint|presentation/.test(value.asset.media_type)?'ppt':'office';
  const previewUrl=value.asset.preview_ready?mediaUrl+'/preview':null;
- return <CourseDocumentViewer src={kind==='pdf'?(previewUrl??''):mediaUrl} title={title} kind={kind}
-  previewSrc={previewUrl} downloadUrl={allowDownload?mediaUrl:null}/>;
+ return <>
+  <CourseWorksheetPreview key={id} previews={value.asset.metadata?.worksheet_previews}/>
+  <CourseDocumentViewer src={kind==='pdf'?(previewUrl??''):mediaUrl} title={title} kind={kind}
+   previewSrc={previewUrl} downloadUrl={allowDownload?mediaUrl:null}/>
+ </>;
 }
 
 type Props={
  blocks:readonly PublishedCourseBlock[];userId?:string|null;courseId:string;contentRevision:number;
- allowDownload:boolean;allowExternalImages?:boolean;legacyVideo?:ReactNode;
+ allowDownload:boolean;allowExternalImages?:boolean;allowCompatibility?:boolean;legacyVideo?:ReactNode;
 };
 
 function CourseBlockSection({block,title,children}:{block:PublishedCourseBlock;title:string;children:ReactNode}){
@@ -119,7 +120,7 @@ function CourseBlockSection({block,title,children}:{block:PublishedCourseBlock;t
  </section>;
 }
 
-export default function PublishedCourseReader({blocks,userId,courseId,contentRevision,allowDownload,allowExternalImages=false,legacyVideo}:Props){
+export default function PublishedCourseReader({blocks,userId,courseId,contentRevision,allowDownload,allowExternalImages=false,allowCompatibility=false,legacyVideo}:Props){
  if(blocks.length===0)return <p className="muted">这一节暂未添加内容。</p>;
  const seen=new Set<string>();
  return <div className="published-course-reader">{blocks.map(block=>{
@@ -129,7 +130,7 @@ export default function PublishedCourseReader({blocks,userId,courseId,contentRev
   let contents:ReactNode;
   switch(block.kind){
    case 'markdown': contents=<PublishedMarkdown markdown={block.markdown} allowExternalImages={allowExternalImages}/>;break;
-   case 'video': contents=legacyVideo??(block.asset_id?<UploadedVideo key={block.asset_id} id={block.asset_id} subtitleId={block.subtitle_asset_id} title={title} allowDownload={allowDownload}/>:<LinkedVideo key={block.url} href={block.url} title={title}/>);break;
+   case 'video': contents=legacyVideo??(block.asset_id?<UploadedVideo key={block.asset_id} id={block.asset_id} subtitleId={block.subtitle_asset_id} title={title} allowDownload={allowDownload} allowCompatibility={allowCompatibility}/>:<LinkedVideo key={block.url} href={block.url} title={title}/>);break;
    case 'document': contents=<UploadedDocument key={block.asset_id} id={block.asset_id} title={title} allowDownload={allowDownload}/>;break;
    case 'code': contents=Array.isArray(block.files)&&block.files.length>0?<PublishedCourseCodeBlock
     identity={{userId,courseId,contentRevision,blockId:block.id}} original={block.files} language={block.language} title={title}
