@@ -5,7 +5,7 @@ use crate::{
 use axum::{
     Json, Router,
     extract::{Path, State},
-    http::{HeaderMap, HeaderValue, Method, StatusCode},
+    http::{HeaderMap, Method, StatusCode},
     routing::{delete, get, post},
 };
 use base64::{
@@ -493,21 +493,24 @@ async fn promote(
             .execute(&mut *connection)
             .await?;
         let new_token = URL_SAFE_NO_PAD.encode(random::<32>()?);
-        let remaining: i64 = sqlx::query_scalar(
-            "UPDATE sessions SET token=$2,mfa_verified_at=now() WHERE token=$1 AND user_id=$3 RETURNING GREATEST(0,floor(extract(epoch FROM expires_at-clock_timestamp())))::bigint",
+        let (remaining, remember_login): (i64, Option<bool>) = sqlx::query_as(
+            "UPDATE sessions SET token=$2,mfa_verified_at=now() WHERE token=$1 AND user_id=$3 RETURNING GREATEST(0,floor(extract(epoch FROM expires_at-clock_timestamp())))::bigint,remember_login",
         )
         .bind(token)
         .bind(&new_token)
         .bind(user)
         .fetch_one(&mut *connection)
         .await?;
-        let secure = if app.allowed_origins.secure_request(request_headers) {
-            "; Secure"
-        } else {
-            ""
-        };
-        headers.insert("set-cookie",HeaderValue::from_str(&format!("smartcourse_session={new_token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={remaining}{secure}"))
-            .map_err(|_| bad("会话创建失败"))?);
+        // A verified local browser session may persist only for the remaining
+        // original lifetime; verification must not extend expiry.
+        headers.insert(
+            "set-cookie",
+            crate::identity::session_cookie(
+                &new_token,
+                (remember_login != Some(false)).then_some(remaining),
+                app.allowed_origins.secure_request(request_headers),
+            )?,
+        );
     } else {
         sqlx::query("UPDATE sessions SET mfa_verified_at=now() WHERE token=$1 AND user_id=$2")
             .bind(token)

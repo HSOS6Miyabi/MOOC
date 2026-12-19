@@ -262,10 +262,36 @@ pub async fn session(
         request_headers,
         &mut connection,
         policy.session_hours,
+        None,
     )
     .await?;
     connection.commit().await?;
     Ok(result)
+}
+
+pub(crate) fn session_cookie(
+    token: &str,
+    max_age: Option<i64>,
+    secure: bool,
+) -> Result<HeaderValue> {
+    let secure = if secure { "; Secure" } else { "" };
+    let expiry = max_age.map_or_else(String::new, |seconds| format!("; Max-Age={seconds}"));
+    HeaderValue::from_str(&format!(
+        "smartcourse_session={token}; Path=/; HttpOnly; SameSite=Lax{expiry}{secure}"
+    ))
+    .map_err(|_| bad("会话创建失败"))
+}
+
+fn local_session_max_age(
+    normal_seconds: i64,
+    remember_login: Option<bool>,
+    mfa_pending: bool,
+) -> Option<i64> {
+    match (remember_login, mfa_pending) {
+        // Existing integration and non-local callers retain their exact policy.
+        (None, _) | (Some(true), false) => Some(normal_seconds),
+        (Some(_), _) => None,
+    }
 }
 
 pub(crate) async fn session_on(
@@ -274,6 +300,7 @@ pub(crate) async fn session_on(
     request_headers: &HeaderMap,
     connection: &mut sqlx::PgConnection,
     session_hours: i32,
+    remember_login: Option<bool>,
 ) -> Result<(HeaderMap, Json<Value>)> {
     tracing::debug!(user_id=%user.id, stage="session_token", "creating authentication session");
     let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
@@ -286,9 +313,20 @@ pub(crate) async fn session_on(
     if !enabled {
         return Err(forbidden());
     }
+    let mfa_pending = if remember_login == Some(true) {
+        (user.platform_role == "admin" && crate::mfa::admin_required(app))
+            || sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT 1 FROM mfa_factors WHERE user_id=$1)",
+            )
+            .bind(user.id)
+            .fetch_one(&mut *connection)
+            .await?
+    } else {
+        false
+    };
     tracing::debug!(user_id=%user.id, stage="session_insert", "persisting authentication session");
-    sqlx::query(
-        "INSERT INTO sessions(token,user_id,expires_at,ip,user_agent,login_method,primary_authenticated_at) VALUES($1,$2,now()+make_interval(hours=>$3),$4,$5,$6,now())",
+    let remaining: i64 = sqlx::query_scalar(
+        "INSERT INTO sessions(token,user_id,expires_at,ip,user_agent,login_method,primary_authenticated_at,remember_login) VALUES($1,$2,now()+make_interval(hours=>$3),$4,$5,$6,now(),$7) RETURNING GREATEST(0,floor(extract(epoch FROM expires_at-clock_timestamp())))::bigint",
     )
     .bind(&token)
     .bind(user.id)
@@ -296,22 +334,23 @@ pub(crate) async fn session_on(
     .bind(crate::security::session_ip(request_headers))
     .bind(crate::security::session_agent(request_headers))
     .bind(crate::security::session_method(request_headers))
-    .execute(&mut *connection)
+    .bind(remember_login)
+    .fetch_one(&mut *connection)
     .await?;
     tracing::debug!(user_id=%user.id, stage="session_cookie", "issuing authentication cookie");
-    let secure = if app.allowed_origins.secure_request(request_headers) {
-        "; Secure"
+    let cookie_lifetime = if remember_login.is_some() {
+        remaining
     } else {
-        ""
+        i64::from(session_hours) * 3600
     };
     let mut headers = HeaderMap::new();
     headers.insert(
         "set-cookie",
-        HeaderValue::from_str(&format!(
-            "smartcourse_session={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={}{secure}",
-            session_hours * 3600
-        ))
-        .map_err(|_| bad("会话创建失败"))?,
+        session_cookie(
+            &token,
+            local_session_max_age(cookie_lifetime, remember_login, mfa_pending),
+            app.allowed_origins.secure_request(request_headers),
+        )?,
     );
     headers.insert("cache-control", HeaderValue::from_static("no-store"));
     Ok((headers, Json(json!({"user":user}))))
@@ -966,6 +1005,45 @@ pub(crate) async fn test_cas(app: &App, config: &RuntimeSettings, source_id: Opt
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn remember_login_cookie_respects_the_existing_security_lifetime() {
+        let ordinary = 8 * 3600;
+        let cookie = |choice, pending| {
+            super::session_cookie(
+                "example-token",
+                super::local_session_max_age(ordinary, choice, pending),
+                true,
+            )
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_owned()
+        };
+        for value in [cookie(Some(false), false), cookie(Some(true), true)] {
+            assert_eq!(
+                value,
+                "smartcourse_session=example-token; Path=/; HttpOnly; SameSite=Lax; Secure"
+            );
+        }
+        for value in [
+            cookie(Some(true), false),
+            cookie(None, false),
+            cookie(None, true),
+        ] {
+            assert_eq!(
+                value,
+                "smartcourse_session=example-token; Path=/; HttpOnly; SameSite=Lax; Max-Age=28800; Secure"
+            );
+        }
+        assert_eq!(
+            super::session_cookie("example-token", None, false)
+                .unwrap()
+                .to_str()
+                .unwrap(),
+            "smartcourse_session=example-token; Path=/; HttpOnly; SameSite=Lax"
+        );
+    }
+
     use super::*;
 
     #[test]

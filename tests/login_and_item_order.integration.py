@@ -1,5 +1,6 @@
 """Check login errors and collection ordering against an isolated SmartCourse API."""
 
+from http.cookies import SimpleCookie
 import json
 import os
 import secrets
@@ -30,7 +31,7 @@ def main():
         checks += 1
         print("PASS", label, flush=True)
 
-    def call(method, path, expected=200, *, cookie=None, body=None):
+    def call(method, path, expected=200, *, cookie=None, body=None, set_cookie=None):
         headers = {"Origin": "http://localhost:5173", "Accept": "application/json"}
         if cookie:
             headers["Cookie"] = "smartcourse_session=" + cookie
@@ -48,6 +49,8 @@ def main():
             raw = response.read()
             result = json.loads(raw) if raw else None
             cookie_header = response.headers.get("Set-Cookie", "")
+            if set_cookie is not None:
+                set_cookie.load(cookie_header)
             session = next((part.strip().split("=", 1)[1] for part in cookie_header.split(";")
                             if part.strip().startswith("smartcourse_session=")), None)
             return result, session
@@ -66,8 +69,36 @@ def main():
     bad_login("/auth/local", {"username": username, "password": "incorrect"})
     bad_login("/auth/local", {"username": "absent-" + suffix, "password": password})
     bad_login("/auth/local", {"username": username, "password": ""})
-    _, teacher = call("POST", "/auth/local", body={"username": username, "password": password})
+    base_cookie = SimpleCookie()
+    _, teacher = call("POST", "/auth/local", body={"username": username, "password": password},
+                      set_cookie=base_cookie)
     check(bool(teacher), "correct local credentials create a session")
+    previous_age = int(base_cookie["smartcourse_session"]["max-age"])
+    check(previous_age > 0, "legacy local API without explicit preference is unchanged")
+    for remember_login in (False, True):
+        browser_cookie = SimpleCookie()
+        _, browser_session = call("POST", "/auth/local",
+                                  body={"username": username, "password": password,
+                                        "remember_login": remember_login},
+                                  set_cookie=browser_cookie)
+        signed_in = browser_cookie["smartcourse_session"]
+        check(signed_in["httponly"] and signed_in["samesite"].lower() == "lax"
+              and signed_in["path"] == "/", "cookie security attributes are unchanged")
+        if remember_login:
+            actual_age = int(signed_in["max-age"])
+            check(0 < actual_age <= previous_age and previous_age - actual_age <= 30,
+                  "remembered cookie expires at or before the configured deadline")
+        else:
+            check(not signed_in["max-age"] and not signed_in["expires"],
+                  "unchecked browser uses a non-persistent cookie")
+        result, _ = call("GET", "/me", cookie=browser_session)
+        check(result["user"]["username"] == "local:" + username,
+              "both explicit cookie choices authenticate the local account")
+        logout_cookie = SimpleCookie()
+        call("POST", "/auth/logout", cookie=browser_session, set_cookie=logout_cookie)
+        check(logout_cookie["smartcourse_session"]["max-age"] == "0",
+              "logout clears either cookie")
+        call("GET", "/me", 401, cookie=browser_session)
 
     collection, _ = call("POST", "/collections", cookie=teacher,
                          body={"kind": "course", "name": "Ordering " + suffix})

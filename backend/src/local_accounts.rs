@@ -205,6 +205,10 @@ async fn login(
     if password.is_empty() || password.len() > 1024 {
         return Err(crate::domain::invalid_login());
     }
+    let remember_login = body
+        .get("remember_login")
+        .map(|value| value.as_bool().ok_or_else(|| bad("保持登录选项无效")))
+        .transpose()?;
     let permit = password_permit()?;
     let policy = crate::security::load(&app).await?;
     let mut tx = app.db.begin().await?;
@@ -249,8 +253,15 @@ async fn login(
     .await?;
     let user: auth::User = sqlx::query_as("SELECT id,username,display_name,email,student_no,department,platform_role,avatar_asset_id FROM users WHERE id=$1")
         .bind(user_id).fetch_one(&mut *tx).await?;
-    let response =
-        crate::identity::session_on(&app, user, &headers, &mut tx, policy.session_hours).await?;
+    let response = crate::identity::session_on(
+        &app,
+        user,
+        &headers,
+        &mut tx,
+        policy.session_hours,
+        remember_login,
+    )
+    .await?;
     tx.commit().await?;
     Ok(response)
 }

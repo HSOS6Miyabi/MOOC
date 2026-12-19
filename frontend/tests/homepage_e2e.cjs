@@ -224,14 +224,34 @@ async function run(engine,name,viewport,reducedMotion='no-preference'){
   await page.getByRole('button',{name:'使用本地账号登录'}).click();
   assert.equal(await page.getByRole('button',{name:'使用本地账号登录'}).getAttribute('aria-pressed'),'true');
   assert.equal(await page.getByLabel('密码',{exact:true}).inputValue(),'');
+  const remember=page.getByRole('checkbox',{name:'保持登录',exact:true});
+  assert.equal(await remember.isChecked(),false,'Remember login is opt-in');
+  assert.equal(await page.getByText('仅在自己的设备上使用。',{exact:true}).isVisible(),true);
+  const [passwordBox,rememberBox,submitBox]=await Promise.all([
+   page.getByLabel('密码',{exact:true}).boundingBox(),remember.boundingBox(),
+   page.getByRole('button',{name:'进入教学空间'}).boundingBox()
+  ]);
+  assert.ok(passwordBox&&rememberBox&&submitBox&&passwordBox.y+passwordBox.height<rememberBox.y&&rememberBox.y+rememberBox.height<submitBox.y,
+   'Remember login sits between the password and submit controls');
   await page.getByLabel('本地账号',{exact:true}).fill('student');
   await page.getByLabel('密码',{exact:true}).fill('invalid-local-password');
   const localResponse=page.waitForResponse(r=>r.url().endsWith('/api/v1/auth/local')&&r.request().method()==='POST');
   await page.getByRole('button',{name:'进入教学空间'}).click();
   await localResponse;
   await page.getByText('账号或密码错误',{exact:true}).waitFor();
-  assert.deepEqual(localBody,{username:'student',password:'invalid-local-password'});
+  assert.deepEqual(localBody,{username:'student',password:'invalid-local-password',remember_login:false});
+  await remember.focus();
+  await page.keyboard.press('Space');
+  assert.equal(await remember.isChecked(),true,'Remember login is keyboard accessible');
+  await page.getByLabel('密码',{exact:true}).fill('invalid-local-password');
+  const rememberedResponse=page.waitForResponse(r=>r.url().endsWith('/api/v1/auth/local')&&r.request().method()==='POST');
+  await page.getByRole('button',{name:'进入教学空间'}).click();
+  await rememberedResponse;
+  assert.deepEqual(localBody,{username:'student',password:'invalid-local-password',remember_login:true});
+  assert.equal(await page.evaluate(()=>Object.values(localStorage).concat(Object.values(sessionStorage)).some(v=>v.includes('invalid-local-password'))),false);
+
   await page.getByLabel('本地账号',{exact:true}).fill('admin');
+  assert.equal(await remember.count(),0,'Emergency admin token login never offers persistence');
   await page.getByLabel('密码',{exact:true}).fill('invalid-admin-password');
   const adminResponse=page.waitForResponse(r=>r.url().endsWith('/api/v1/auth/admin')&&r.request().method()==='POST');
   await page.getByRole('button',{name:'进入教学空间'}).click();
@@ -239,6 +259,7 @@ async function run(engine,name,viewport,reducedMotion='no-preference'){
   await page.getByText('账号或密码错误',{exact:true}).waitFor();
   assert.deepEqual(adminBody,{token:'invalid-admin-password'});
   await page.getByRole('button',{name:'使用机构账号登录'}).click();
+  assert.equal(await remember.count(),0,'LDAP sign-in is unchanged');
   await page.goto(origin+'/#login');
   await page.waitForURL(origin+'/login');
   await page.getByLabel('机构账号').waitFor();

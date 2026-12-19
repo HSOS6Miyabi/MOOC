@@ -37,6 +37,45 @@ async function login(page,context){
 }
 async function cookie(context){return (await context.cookies(origin)).find(c=>c.name==='smartcourse_session')?.value;}
 async function state(context){const r=await api(context,'/me/mfa');assert.equal(r.status(),200);return r.json();}
+async function verifyLocalRememberMfa(browser, adminContext) {
+ const username='remember-'+randomUUID().slice(0,10),password=randomBytes(24).toString('hex');
+ await expectStatus(await api(adminContext,'/admin/local-accounts','POST',{username,password,role:'student',display_name:'Remember login test'}),200,'create isolated local login fixture');
+ const local=await browser.newContext();
+ try{
+  const session=async()=>(await local.cookies(origin)).find(c=>c.name==='smartcourse_session');
+  await expectStatus(await api(local,'/auth/local','POST',{username,password,remember_login:false}),200,'local login before enrolling a factor');
+  await expectStatus(await api(local,'/me'),200,'local account is authenticated');
+  const setup=await api(local,'/me/mfa/totp/start','POST',{name:'Remember login test'});
+  await expectStatus(setup,200,'start local MFA enrollment');
+  const {challenge_id,secret}=await setup.json();
+  const code=totp(secret,Math.floor(Date.now()/30000));
+  await expectStatus(await api(local,'/me/mfa/totp/finish','POST',{challenge_id,code}),200,'complete local MFA enrollment');
+  const recovery=await api(local,'/me/mfa/recovery','POST',{});
+  await expectStatus(recovery,200,'generate test-only recovery codes');
+  const {codes:recoveryCodes}=await recovery.json();
+  assert.ok(recoveryCodes?.length>=2);
+  await expectStatus(await api(local,'/auth/logout','POST',{}),200,'close local enrollment session');
+  for(const [index,remember_login] of [false,true].entries()){
+   await expectStatus(await api(local,'/auth/local','POST',{username,password,remember_login}),200,'local password step with explicit remember preference');
+   const pending=await session();
+   check('unverified local cookie is non-persistent even if remembered',pending.expires===-1&&pending.httpOnly&&pending.sameSite==='Lax');
+   const expiry=sql("SELECT expires_at::text FROM sessions WHERE token="+quoted(pending.value));
+   await expectStatus(await api(local,'/classes'),428,'unverified local session still cannot access the workspace');
+   await expectStatus(await api(local,'/me/mfa/verify/recovery','POST',{code:recoveryCodes[index]}),200,'verify independent second factor');
+   const verified=await session();
+   check('local MFA rotates the cookie without changing expiry',verified.value!==pending.value&&sql("SELECT expires_at::text FROM sessions WHERE token="+quoted(verified.value))===expiry);
+   const browserExpires=Number(sql("SELECT floor(extract(epoch FROM expires_at)) FROM sessions WHERE token="+quoted(verified.value)));
+   check('only checked local MFA session receives persistence',remember_login?verified.expires>0&&verified.expires<=browserExpires+1:verified.expires===-1);
+   await expectStatus(await api(local,'/classes'),200,'verified local session can access the workspace');
+   if(remember_login){
+    sql("UPDATE sessions SET expires_at=now()-interval '1 second' WHERE token="+quoted(verified.value));
+    await expectStatus(await api(local,'/me'),401,'remembered cookie does not survive server-side expiration');
+   }else{
+    await expectStatus(await api(local,'/auth/logout','POST',{}),200,'local sign-out clears session');
+   }
+  }
+ }finally{await local.close();}
+}
 (async()=>{
  sql(`INSERT INTO system_settings(key,value) VALUES('security','{"session_hours":2}'::jsonb) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`);
  const browser=await chromium.launch({headless:true});
@@ -72,6 +111,7 @@ async function state(context){const r=await api(context,'/me/mfa');assert.equal(
   check('initial verification rotates session',await cookie(context)!==oldSession);
   check('session rotation preserves device identity and original expiry',sql("SELECT id::text||':'||expires_at::text||':'||login_method FROM sessions WHERE token="+quoted(await cookie(context)))===originalDevice);
   check('rotated cookie respects configured session duration',(await context.cookies(origin)).find(c=>c.name==='smartcourse_session').expires-Math.floor(Date.now()/1000)<=7201);
+  await verifyLocalRememberMfa(browser,context);
   const loginRecords=await (await api(context,'/admin/security/records/logins?search=admin')).json();
   check('security center records first factor and verified passkey separately',loginRecords.items.some(x=>x.method==='admin'&&x.outcome==='success')&&loginRecords.items.some(x=>x.method==='mfa_passkey'&&x.outcome==='success'));
   const old=await fetch(origin+'/api/v1/me',{headers:{Cookie:'smartcourse_session='+oldSession}});
