@@ -4,7 +4,7 @@ import {kotlinLanguage} from '@codincod/codemirror-lang-kotlin';
 
 export type CodeLanguage='java'|'kotlin'|'python'|'plaintext';
 export const codeRoles=[
- 'class','interface','enum','record','type','type-parameter','annotation','namespace',
+ 'class','interface','enum','record','type','primitive','type-parameter','annotation','namespace',
  'function','method','static-method','constructor','variable','parameter','field',
  'property','constant','overloaded-operator',
 ] as const;
@@ -44,7 +44,12 @@ function kthScope(n:SyntaxNode):'property'|'local'|'top'{
  return 'local';
 }
 function javaRole(n:SyntaxNode,emit:(node:SyntaxNode|null,role:CodeRole)=>void){
- if(n.name==='MethodDeclaration'){
+ if(n.name==='PrimitiveType'||(n.name==='void'&&n.parent?.name==='MethodDeclaration')){
+  // A Java array still has separate element-type, bracket and name nodes.
+  emit(n,'primitive');
+ }else if(n.name==='TypeParameter'){
+  emit(n.getChild('Definition'),'type-parameter');
+ }else if(n.name==='MethodDeclaration'){
   emit(n.getChild('Definition'),modifiers(n,'static')?'static-method':'method');
  }else if(n.name==='VariableDeclarator'){
   const owner=n.parent;
@@ -151,7 +156,7 @@ function disjoint(tokens:CodeToken[]):CodeToken[]{
 }
 const wireRoles:Record<string,CodeRole|undefined>={
  class:'class',interface:'interface',enum:'enum',record:'record',type:'type',struct:'type',
- typeParameter:'type-parameter',annotation:'annotation',decorator:'annotation',namespace:'namespace',
+ primitive:'primitive',typeParameter:'type-parameter',annotation:'annotation',decorator:'annotation',namespace:'namespace',
  function:'function',method:'method',staticMethod:'static-method',constructor:'constructor' as const,
  variable:'variable',parameter:'parameter',field:'field',property:'property',enumMember:'constant',
  constant:'constant',overloadedOperator:'overloaded-operator',

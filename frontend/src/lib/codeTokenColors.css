@@ -11,6 +11,7 @@
   --sc-interface: #673696;
   --sc-enum: #9d400b; --sc-record: #3e4f75;
   --sc-type: #006480;
+  --sc-primitive: #0051a1;
   --sc-type-parameter: #565716;
   --sc-annotation: #88323e;
   --sc-namespace: #5c475e;
@@ -38,6 +39,7 @@
   --sc-interface: #d4b9ff;
   --sc-enum: #ffc998; --sc-record: #a5c8f5;
   --sc-type: #78cef6;
+  --sc-primitive: #75cfff;
   --sc-type-parameter: #e3d698;
   --sc-annotation: #f6a9be;
   --sc-namespace: #b9b9e3;
@@ -57,6 +59,7 @@
 .sc-code-palette .sc-code-enum { color: var(--sc-enum) !important; }
 .sc-code-palette .sc-code-record { color: var(--sc-record) !important; }
 .sc-code-palette .sc-code-type { color: var(--sc-type) !important; }
+.sc-code-palette .sc-code-primitive { color: var(--sc-primitive) !important; font-weight: 600; }
 .sc-code-palette .sc-code-type-parameter { color: var(--sc-type-parameter) !important; }
 .sc-code-palette .sc-code-annotation { color: var(--sc-annotation) !important; }
 .sc-code-palette .sc-code-namespace { color: var(--sc-namespace) !important; }
