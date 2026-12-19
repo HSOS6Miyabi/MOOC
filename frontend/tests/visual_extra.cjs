@@ -543,7 +543,13 @@ async function main(){
   const originalVideoUrl=await player.getAttribute('src');
   let releaseCompatibility,compatibilityPosts=0,compatibilityReads=0;
   const holdCompatibility=new Promise(resolve=>{releaseCompatibility=resolve;});
-  const compatibilityPath='**/assets/*/compatibility';
+  const originalAsset=new URL(originalVideoUrl,config.origin);
+  const proxyAsset=new URL(originalAsset);
+  proxyAsset.searchParams.set('proxy','1');
+  const isProxyAsset=url=>url.href===proxyAsset.href;
+  const compatibilityPath=url=>url.href===originalAsset.origin+originalAsset.pathname+'/compatibility';
+  // Only the exact proxy retry should fail decoding; the original and ready source stay healthy.
+  const brokenProxy=route=>route.fulfill({status:200,contentType:'video/mp4',body:'Invalid video bytes in the proxy retry fixture.'});
   const compatibilityRoute=async route=>{
    if(route.request().method()==='POST'){
     compatibilityPosts++;
@@ -565,13 +571,20 @@ async function main(){
    await student.setViewportSize({width:1440,height:900});
   }
   await student.route(compatibilityPath,compatibilityRoute);
+  await student.route(isProxyAsset,brokenProxy);
   try{
+   const badProxyResponse=student.waitForResponse(r=>isProxyAsset(new URL(r.url()))&&r.ok());
    await player.evaluate(v=>{v.pause();v.dispatchEvent(new Event('error'));});
-   await student.waitForFunction(()=>document.querySelector('[data-course-block="video"] video.course-video')?.getAttribute('src')?.includes('proxy=1'));
-   await player.evaluate(v=>v.dispatchEvent(new Event('error')));
-   const startedCompatibility=student.waitForRequest(r=>r.method()==='POST'&&new URL(r.url()).pathname.endsWith('/compatibility'));
-   await student.getByRole('button',{name:'生成兼容版本',exact:true}).click();
-   await startedCompatibility;
+   await student.waitForFunction(href=>document.querySelector('[data-course-block="video"] video.course-video')?.src===href,proxyAsset.href);
+   // preload=none: ask the real decoder to read the failed retry.
+   await player.evaluate(v=>{void v.play().catch(()=>{});});
+   await badProxyResponse;
+   const generate=studentVideoBlock.getByRole('button',{name:'生成兼容版本',exact:true});
+   await generate.waitFor({state:'visible'});
+   await Promise.all([
+    student.waitForRequest(r=>r.method()==='POST'&&compatibilityPath(new URL(r.url()))),
+    generate.click()
+   ]);
    const creating=student.getByRole('button',{name:'正在创建兼容任务…',exact:true});
    await creating.waitFor();
    check('compatibility request creation prevents duplicate requests',await creating.isDisabled()&&await creating.getAttribute('aria-busy')==='true');
@@ -582,13 +595,17 @@ async function main(){
    await retry.waitFor();
    check('missing compatibility task exits the processing state',await retry.isEnabled()&&await studentVideoBlock.getByRole('alert').filter({hasText:'兼容视频任务已停止，请重新生成。'}).isVisible());
    await captureCompatibility('18b-compatibility-retry',retry);
-   const completedCompatibility=student.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname.endsWith('/compatibility')&&r.ok());
+   const completedCompatibility=student.waitForResponse(r=>r.request().method()==='POST'&&compatibilityPath(new URL(r.url()))&&r.ok());
    await retry.click();
    await completedCompatibility;
    await student.waitForFunction(src=>document.querySelector('[data-course-block="video"] video.course-video')?.getAttribute('src')===src,originalVideoUrl);
    check('retry switches to the ready compatible video',compatibilityPosts===2&&await player.getAttribute('src')===originalVideoUrl);
    check('compatibility error is cleared on recovery',await studentVideoBlock.getByRole('alert').filter({hasText:'兼容视频任务已停止，请重新生成。'}).count()===0);
-  }finally{releaseCompatibility();await student.unroute(compatibilityPath,compatibilityRoute);}
+  }finally{
+   releaseCompatibility();
+   await student.unroute(isProxyAsset,brokenProxy);
+   await student.unroute(compatibilityPath,compatibilityRoute);
+  }
   await teacher.context().close();await student.context().close();
   });
   await section('office-previews',async()=>{
