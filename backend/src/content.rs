@@ -240,16 +240,44 @@ struct Context {
     page_size: Option<i64>,
     offset: Option<i64>,
 }
+#[derive(Deserialize)]
+struct ItemContext {
+    class_id: Option<Uuid>,
+    include_deleted: Option<bool>,
+    item_id: Option<Uuid>,
+    // Keep previous list query parsing behavior without changing pagination semantics.
+    #[serde(rename = "page_size")]
+    _page_size: Option<i64>,
+    #[serde(rename = "offset")]
+    _offset: Option<i64>,
+}
 async fn items(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Path(id): Path<Uuid>,
-    Query(context): Query<Context>,
+    Query(context): Query<ItemContext>,
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     read(&app, &user, id, context.class_id).await?;
     let trash = context.include_deleted.unwrap_or(false) && manage(&app, &user, id).await.is_ok();
-    let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(i) FROM items i WHERE collection_id=$1 AND purged_at IS NULL AND (NOT deleted OR $2) ORDER BY position,id").bind(id).bind(trash).fetch_all(&app.db).await?;
+    let rows: Vec<Value> = if let Some(item) = context.item_id {
+        sqlx::query_scalar(
+            "SELECT to_jsonb(i) FROM items i WHERE collection_id=$1 AND purged_at IS NULL AND (NOT deleted OR $2) AND id=$3",
+        )
+        .bind(id)
+        .bind(trash)
+        .bind(item)
+        .fetch_all(&app.db)
+        .await?
+    } else {
+        sqlx::query_scalar(
+            "SELECT to_jsonb(i) FROM items i WHERE collection_id=$1 AND purged_at IS NULL AND (NOT deleted OR $2) ORDER BY position,id",
+        )
+        .bind(id)
+        .bind(trash)
+        .fetch_all(&app.db)
+        .await?
+    };
     let rows: Vec<Value> = rows
         .into_iter()
         .map(|mut row| {

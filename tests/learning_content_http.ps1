@@ -371,6 +371,21 @@ INSERT INTO assets(id,owner_id,name,path,media_type,size) VALUES
     Assert-Status (Invoke-Api -Method GET -Path $mp -Cookie $studentACookie) 403 'draft secondary asset is not public'
     Assert-Status (Invoke-Api -Method PATCH -Path $bp -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{published=$true}) 200 'teacher publishes the structured course'
     Assert-Status (Invoke-Api -Method GET -Path $studentItems -Cookie $studentACookie) 200 'eligible student reads published content'
+    $selectedItems = "$studentItems&item_id=$blockItemId"
+    $onlyOne = Invoke-Api -Method GET -Path $selectedItems -Cookie $studentACookie
+    Assert-Status $onlyOne 200 'eligible student can selectively reauthorize one current item'
+    Assert-True (@($onlyOne.Json.items).Count -eq 1 -and $onlyOne.Json.items[0].id -eq $blockItemId) 'selector returns exactly the requested item while old list still works'
+    $otherItem = [string]$downloadItem.Json.id
+    $wrongCollection = Invoke-Api -Method GET -Path "$studentItems&item_id=$otherItem" -Cookie $studentACookie
+    Assert-Status $wrongCollection 200 'selector is scoped to the already authorized collection'
+    Assert-True (@($wrongCollection.Json.items).Count -eq 0) 'cross-collection ID does not leak item metadata'
+    Assert-Status (Invoke-Api -Method GET -Path "$bp/items?class_id=$discussionClassId&item_id=$blockItemId" -Cookie $studentBCookie) 403 'membership in a different class cannot authorize a known item ID'
+    Assert-Status (Invoke-Api -Method GET -Path $selectedItems -Cookie $outsiderCookie) 403 'outsider cannot bypass class access by supplying item ID'
+    Assert-Status (Invoke-Api -Method PATCH -Path $bi -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{deleted=$true}) 200 'current item removed for selective-read authorization test'
+    $hidden = Invoke-Api -Method GET -Path "$selectedItems&include_deleted=true" -Cookie $studentACookie
+    Assert-Status $hidden 200 'student cannot request a trashed item'
+    Assert-True (@($hidden.Json.items).Count -eq 0) 'selector does not grant trash access or expose attachment data'
+    Assert-Status (Invoke-Api -Method PATCH -Path $bi -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{deleted=$false}) 200 'teacher restores item for revision tests'
     Assert-Status (Invoke-Api -Method GET -Path $mp -Cookie $studentACookie) 200 'eligible student reads non-primary asset metadata'
     Assert-Status (Invoke-Api -Method GET -Path $mp -Cookie $outsiderCookie) 403 'outsider cannot read a published secondary attachment'
     Assert-Status (Invoke-Api -Method PATCH -Path $bi -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{expected_content_revision=$got.content_revision;blocks=@($bc,$m2,$bv,$m1)}) 200 'teacher reorders and removes a document'
