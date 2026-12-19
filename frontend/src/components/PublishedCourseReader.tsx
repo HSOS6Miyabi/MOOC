@@ -7,6 +7,7 @@ import PublishedCourseCodeBlock from './PublishedCourseCodeBlock';
 import type {JavaFile} from './JavaFileWorkspace';
 import {request,type Asset} from '../lib/api';
 import {retryAssetMedia} from '../lib/assetMedia';
+import {markdownImageUrl} from '../lib/markdownImageUrl';
 import './published-course-reader.css';
 
 type BlockBase={id:string;title?:string|null};
@@ -23,11 +24,16 @@ function assetPath(id?:string|null){
  return id&&/^[a-z0-9_-]{1,96}$/i.test(id)?`/api/v1/assets/${id}`:null;
 }
 
-function PublishedMarkdown({markdown}:{markdown:string}){
+function PublishedMarkdown({markdown,allowExternalImages}:{markdown:string;allowExternalImages:boolean}){
  return <div className="markdown-body"><Markdown skipHtml remarkPlugins={[remarkGfm]}
-  urlTransform={(url,key)=>key==='src'?(/^\/api\/v1\/assets\/[a-z0-9_-]+(?:\?proxy=1)?$/i.test(url)?url:''):defaultUrlTransform(url)}
+  urlTransform={(url,key)=>key==='src'?(markdownImageUrl(url,allowExternalImages)??''):defaultUrlTransform(url)}
   components={{
-   img:({node,src,alt})=>src?<img src={src} alt={alt??''} crossOrigin="anonymous" loading="lazy" onError={event=>retryAssetMedia(event.currentTarget)}/>:<span>{alt}</span>,
+   img:({node,src,alt})=>{
+    if(typeof src!=='string'||!src)return <span>{alt}</span>;
+    const owned=src.startsWith('/api/v1/assets/');
+    return <img src={src} alt={alt??''} loading="lazy" crossOrigin={owned?'anonymous':undefined}
+     referrerPolicy={owned?undefined:'no-referrer'} onError={owned?event=>retryAssetMedia(event.currentTarget):undefined}/>;
+   },
    a:({node,href,children})=>href?<a href={href} rel="noopener noreferrer">{children}</a>:<span>{children}</span>,
   }}>{markdown}</Markdown></div>;
 }
@@ -103,7 +109,7 @@ function UploadedDocument({id,title,allowDownload}:{id:string;title:string;allow
 
 type Props={
  blocks:readonly PublishedCourseBlock[];userId?:string|null;courseId:string;contentRevision:number;
- allowDownload:boolean;legacyVideo?:ReactNode;
+ allowDownload:boolean;allowExternalImages?:boolean;legacyVideo?:ReactNode;
 };
 
 function CourseBlockSection({block,title,children}:{block:PublishedCourseBlock;title:string;children:ReactNode}){
@@ -113,7 +119,7 @@ function CourseBlockSection({block,title,children}:{block:PublishedCourseBlock;t
  </section>;
 }
 
-export default function PublishedCourseReader({blocks,userId,courseId,contentRevision,allowDownload,legacyVideo}:Props){
+export default function PublishedCourseReader({blocks,userId,courseId,contentRevision,allowDownload,allowExternalImages=false,legacyVideo}:Props){
  if(blocks.length===0)return <p className="muted">这一节暂未添加内容。</p>;
  const seen=new Set<string>();
  return <div className="published-course-reader">{blocks.map(block=>{
@@ -122,7 +128,7 @@ export default function PublishedCourseReader({blocks,userId,courseId,contentRev
   const title=block.title?.trim()||blockTitles[block.kind];
   let contents:ReactNode;
   switch(block.kind){
-   case 'markdown': contents=<PublishedMarkdown markdown={block.markdown}/>;break;
+   case 'markdown': contents=<PublishedMarkdown markdown={block.markdown} allowExternalImages={allowExternalImages}/>;break;
    case 'video': contents=legacyVideo??(block.asset_id?<UploadedVideo key={block.asset_id} id={block.asset_id} subtitleId={block.subtitle_asset_id} title={title} allowDownload={allowDownload}/>:<LinkedVideo key={block.url} href={block.url} title={title}/>);break;
    case 'document': contents=<UploadedDocument key={block.asset_id} id={block.asset_id} title={title} allowDownload={allowDownload}/>;break;
    case 'code': contents=Array.isArray(block.files)&&block.files.length>0?<PublishedCourseCodeBlock

@@ -4,6 +4,7 @@ import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
 import {useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import Classroom from '../src/screens/Classroom';
+import PublishedCourseReader,{type PublishedCourseBlock} from '../src/components/PublishedCourseReader';
 import {CurrentAvatarContext} from '../src/components/UserAvatar';
 import '../src/style.css';
 import '../src/workspace-theme.css';
@@ -17,4 +18,14 @@ function Fixture(){
    userId={userId} admin={false} onBack={()=>{}} initialTab="content"/></main>
  </CurrentAvatarContext.Provider></QueryClientProvider>;
 }
-createRoot(document.getElementById('root')!).render(<Fixture/>);
+const linkedImages:PublishedCourseBlock[]=[{id:'images',kind:'markdown',title:'图片限制',markdown:
+ '![本地附件](/api/v1/assets/f9a9dfd0-a001-4000-8000-000000000009)\n\n'+
+ '![外链教学图](https://static.example.org/course.png)\n\n'+
+ '![拒绝内网图](https://192.168.0.2/image.png)\n\n'+
+ '![拒绝 SVG](https://static.example.org/image.svg)\n\n'+
+ '![拒绝明文图](http://static.example.org/plain.png)\n\n'+
+ '[教材链接](https://static.example.org/reference)'}];
+const flags=new URLSearchParams(window.location.search);
+createRoot(document.getElementById('root')!).render(flags.has('images')?
+ <PublishedCourseReader blocks={linkedImages} courseId="reader-image-test" contentRevision={1} allowDownload={false}
+  {...(flags.get('images')==='allowed'?{allowExternalImages:true}:{})}/>:<Fixture/>);

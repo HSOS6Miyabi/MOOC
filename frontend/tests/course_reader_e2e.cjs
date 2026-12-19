@@ -213,7 +213,42 @@ async function run(browser,mobile){
  await ctx.close();
 }
 
+async function checkImages(browser){
+ const ctx=await browser.newContext(),page=await ctx.newPage(),requests=[];
+ const pixel=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+lNo0AAAAASUVORK5CYII=','base64');
+ const localAsset=origin+'/api/v1/assets/f9a9dfd0-a001-4000-8000-000000000009';
+ const allowedAsset='https://static.example.org/course.png';
+ await page.route('**/*',async route=>{
+  const req=route.request(),url=req.url();
+  if(req.resourceType()==='image'){
+   requests.push([url,(await req.allHeaders()).referer]);
+   if(url!==localAsset&&url!==allowedAsset)return route.abort();
+   return route.fulfill({status:200,contentType:'image/png',body:pixel,headers:{'cross-origin-resource-policy':'cross-origin'}});
+  }
+  return url.startsWith(origin+'/')?route.continue():route.abort();
+ });
+ const fixture=origin+'/tests/course_reader_fixture.html?images=';
+ await page.goto(fixture+'default');
+ await page.getByRole('img',{name:'本地附件'}).waitFor();
+ await page.getByText('外链教学图',{exact:true}).waitFor();
+ assert.equal(await page.getByRole('img',{name:'外链教学图'}).count(),0);
+ assert.equal(requests.filter(([url])=>url===allowedAsset).length,0);
+ await page.goto(fixture+'allowed');
+ const image=page.getByRole('img',{name:'外链教学图'});
+ await image.waitFor();
+ assert.equal(await image.getAttribute('referrerpolicy'),'no-referrer');
+ await page.waitForFunction(()=>[...document.images].some(item=>item.alt==='外链教学图'&&item.complete&&item.naturalWidth>0));
+ assert.ok(requests.some(([url,referer])=>url===allowedAsset&&!referer));
+ for(const name of ['拒绝内网图','拒绝 SVG','拒绝明文图']){
+  await page.getByText(name,{exact:true}).waitFor();
+  assert.equal(await page.getByRole('img',{name}).count(),0);
+ }
+ assert.ok(requests.every(([url])=>url===allowedAsset||url===localAsset));
+ assert.equal(await page.getByRole('link',{name:'教材链接'}).getAttribute('href'),'https://static.example.org/reference');
+ console.log('Published Markdown: same-origin image, explicit HTTPS opt-in plus no-referrer, private/HTTP/SVG rejection, and ordinary links passed');
+ await ctx.close();
+}
 (async()=>{
  const browser=await chromium.launch({headless:true,executablePath:process.env.SMARTCOURSE_CHROMIUM||undefined});
- try{await run(browser,false);await run(browser,true);}finally{await browser.close();}
+ try{await run(browser,false);await run(browser,true);await checkImages(browser);}finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});
