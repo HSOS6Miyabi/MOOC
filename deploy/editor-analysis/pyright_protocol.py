@@ -9,7 +9,11 @@ class Analyzer:
     self.next=1;self.pending={};self.reader=asyncio.create_task(self._read())
  @classmethod
  async def start(cls,argv,root,settings):
-    p=await asyncio.create_subprocess_exec(*argv,cwd=root,stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL,limit=128*1024)
+    # Pyright can query its configured Python for library paths using the workspace
+    # cwd. Do not let environment discovery import files from that workspace.
+    env={key:value for key,value in os.environ.items() if not key.upper().startswith("PYTHON")}
+    env.update(PYTHONSAFEPATH="1",PYTHONNOUSERSITE="1",PYTHONUTF8="1")
+    p=await asyncio.create_subprocess_exec(*argv,cwd=root,env=env,stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL,limit=128*1024)
     self=cls(p,root,settings)
     try:
         diagnostics=os.getenv("LSP_STATIC_DIAGNOSTICS","0")=="1"

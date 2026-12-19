@@ -1,4 +1,5 @@
 """Private one-tenant static-analysis container. No API cookies, student command lines or project files."""
+import sys
 import asyncio,contextlib,hmac,json,os,re,secrets,tempfile,time
 from pathlib import Path
 from aiohttp import web
@@ -80,7 +81,7 @@ class Slot:
     try:
         if language=="python":
             extra=os.environ["LSP_PY_TYPES"].split(os.pathsep)
-            cfg={"python":{"analysis":{"extraPaths":extra,"autoSearchPaths":False,"autoImportCompletions":False,"useLibraryCodeForTypes":True}}}
+            cfg={"python":{"pythonPath":str(Path(sys.executable).resolve()),"analysis":{"extraPaths":extra,"autoSearchPaths":False,"autoImportCompletions":False,"useLibraryCodeForTypes":True}}}
             (root/"pyrightconfig.json").write_text(json.dumps({"pythonVersion":"3.15","pythonPlatform":"Windows","extraPaths":extra,"useLibraryCodeForTypes":True}))
             self.a=await Analyzer.start(["node",os.environ["PYRIGHT_CLI"],"--stdio"],root,cfg)
     except BaseException:await self.reset();raise
