@@ -297,69 +297,133 @@ async fn access_events(
     HeaderMap,
     Sse<impl Stream<Item = std::result::Result<Event, Infallible>>>,
 )> {
+    use crate::job_events::SiteSignal;
+    enum Wake {
+        Access,
+        Site(SiteSignal),
+    }
     let user = auth::current(&app, &headers).await?;
     // Subscribe before the first snapshot so a concurrent session or exam change
     // cannot fall in the gap between the database read and the subscription.
     let signals = app.job_events.subscribe_access(user.id);
     signals.ensure_connected()?;
+    let site_signals = app
+        .job_events
+        .subscribe_site(user.id, user.platform_role == "admin");
+    site_signals.ensure_connected()?;
     let updates = stream::unfold(
         (
             app,
             headers,
             user.id,
             signals,
+            site_signals,
             None::<chrono::DateTime<chrono::Utc>>,
             true,
             false,
         ),
-        |(app, headers, user_id, mut signals, deadline, initial, finished)| async move {
+        |(
+            app,
+            headers,
+            user_id,
+            mut signals,
+            mut site_signals,
+            mut deadline,
+            initial,
+            finished,
+        )| async move {
             if finished {
                 return None;
             }
-            if !initial {
-                let wake = if let Some(at) = deadline {
-                    let delay = (at - chrono::Utc::now()).to_std().unwrap_or_default();
-                    tokio::select! {
-                        result = signals.changed() => result,
-                        _ = tokio::time::sleep(delay) => Ok(()),
-                    }
+            let mut next = initial.then_some(Wake::Access);
+            loop {
+                let wake = if let Some(wake) = next.take() {
+                    wake
                 } else {
-                    signals.changed().await
+                    let result = tokio::select! {
+                        biased;
+                        result = signals.changed() => result.map(|_| Wake::Access),
+                        _ = async {
+                            if let Some(at) = deadline {
+                                let delay = (at - chrono::Utc::now()).to_std().unwrap_or_default();
+                                tokio::time::sleep(delay).await;
+                            } else {
+                                std::future::pending::<()>().await;
+                            }
+                        } => Ok(Wake::Access),
+                        result = site_signals.changed() => result.map(Wake::Site),
+                    };
+                    // A lost listener can miss a committed change. Close the stream
+                    // so the client reconnects and receives an authoritative snapshot.
+                    match result {
+                        Ok(wake) => wake,
+                        Err(_) => return None,
+                    }
                 };
-                // A lost listener can miss a committed change. Close the stream
-                // so the client reconnects and receives an authoritative snapshot.
-                if wake.is_err() {
-                    return None;
-                }
-            }
-            let result = async {
-                let exam = auth::session_exam(&app, &headers).await?;
-                let deadline = crate::job_events::access_deadline(&app, &headers, user_id).await?;
-                Ok::<_, crate::domain::Error>((exam, deadline))
-            }
-            .await;
-            match result {
-                Ok((exam, deadline)) => {
-                    let event = Event::default().event("access").data(
-                        json!({
-                            "access_mode": if exam.is_some() { "exam" } else { "normal" },
-                            "required_exam_id": exam,
-                        })
-                        .to_string(),
-                    );
-                    Some((
-                        Ok(event),
-                        (app, headers, user_id, signals, deadline, false, false),
-                    ))
-                }
-                Err(error) if error.0 == StatusCode::UNAUTHORIZED => {
-                    let event = Event::default().event("session").data("{}");
-                    Some((
-                        Ok(event),
-                        (app, headers, user_id, signals, None, false, true),
-                    ))
-                }
-                Err(_) => None,
+                let result = match wake {
+                    Wake::Access => async {
+                        let exam = auth::session_exam(&app, &headers).await?;
+                        let at =
+                            crate::job_events::access_deadline(&app, &headers, user_id).await?;
+                        deadline = at;
+                        Ok::<_, crate::domain::Error>(Some(
+                            Event::default().event("access").data(
+                                json!({
+                                    "access_mode": if exam.is_some() { "exam" } else { "normal" },
+                                    "required_exam_id": exam,
+                                })
+                                .to_string(),
+                            ),
+                        ))
+                    }
+                    .await,
+                    Wake::Site(signal) => {
+                        async {
+                            let identity = auth::current_with_exam(&app, &headers).await?;
+                            if identity.user.id != user_id || identity.exam.is_some() {
+                                return Ok(None);
+                            }
+                            let topic = match signal {
+                                SiteSignal::Notifications => "notifications",
+                                SiteSignal::AdminAlerts
+                                    if identity.user.platform_role == "admin" =>
+                                {
+                                    "admin_alerts"
+                                }
+                                SiteSignal::AdminAlerts => return Ok(None),
+                                SiteSignal::Branding => "branding",
+                                SiteSignal::Features => "features",
+                            };
+                            Ok(Some(
+                                Event::default()
+                                    .event("site")
+                                    .data(json!({"topic":topic}).to_string()),
+                            ))
+                        }
+                        .await
+                    }
+                };
+                let (event, finished) = match result {
+                    Ok(Some(event)) => (event, false),
+                    Ok(None) => continue,
+                    Err(error) if error.0 == StatusCode::UNAUTHORIZED => {
+                        (Event::default().event("session").data("{}"), true)
+                    }
+                    Err(_) => return None,
+                };
+                return Some((
+                    Ok(event),
+                    (
+                        app,
+                        headers,
+                        user_id,
+                        signals,
+                        site_signals,
+                        deadline,
+                        false,
+                        finished,
+                    ),
+                ));
             }
         },
     );
