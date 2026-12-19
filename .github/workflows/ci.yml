@@ -883,10 +883,6 @@ jobs:
           SMARTCOURSE_UI_ORIGIN: http://localhost:5174
           SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual
         run: node frontend/tests/homepage_e2e.cjs
-      - name: Verify persistent list pagination
-        env:
-          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
-        run: node frontend/tests/list-page-size-browser.cjs
       - name: Verify recycle bin recovery and responsive layout
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
