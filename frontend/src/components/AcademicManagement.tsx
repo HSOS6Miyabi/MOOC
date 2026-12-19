@@ -125,7 +125,7 @@ export function ClassAcademicSettings({classroom,owner,onChange,onBack}:{classro
  useNavigationProtection(false,'教学班设置正在保存，请稍候。',busy);
  return <Panel title="组织机构、教学周期与教学班管理">
   <form onSubmit={e=>{e.preventDefault();if(busy)return;void metadata.submit('/classes/'+classroom.id+'/academic' as ApiRequestPath,{organization_id:organization||null,period_id:period||null});}}>
-   <div className="form-grid"><SelectEntry title="所属组织机构" items={catalog.data.organizations} value={organization} onChange={setOrganization} disabled={busy}/><SelectEntry title="学期" items={catalog.data.periods.filter(x=>x.kind==='term')} allItems={catalog.data.periods} value={period} onChange={setPeriod} disabled={busy}/></div>
+   <div className="form-grid class-settings-academic-fields"><SelectEntry title="所属组织机构" items={catalog.data.organizations} value={organization} onChange={setOrganization} disabled={busy}/><SelectEntry title="学期" items={catalog.data.periods.filter(x=>x.kind==='term')} allItems={catalog.data.periods} value={period} onChange={setPeriod} disabled={busy}/></div>
    <button type="submit" disabled={busy||catalog.loading}>保存教学周期及组织机构</button>
   </form><ErrorMessage message={catalog.error||metadata.error||(!dialog?lifecycle.error:'')}/>{notice&&<p className="notice" role="status">{notice}</p>}
   <div className="section-actions"><p className="muted">复制教学班时保留共享集合的关联、题库、活动草稿及教学配置。</p><div className="actions"><button className="secondary" disabled={busy} onClick={()=>{lifecycle.clearError();setName(classroom.name+'（副本）');setCopyPeriod('');setDialog('copy');}}>复制教学班</button>{owner&&<button className="secondary" disabled={busy} onClick={()=>{lifecycle.clearError();setUsername('');setDialog('transfer');}}>转移所有权</button>}</div></div>

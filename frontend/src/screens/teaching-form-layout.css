@@ -1,0 +1,53 @@
+/* Local authoring grids are sized by their content area, not the viewport. */
+.assessment-author-form .assessment-compact-fields,
+.class-settings-form .class-settings-quick-fields,
+.form-grid.class-settings-academic-fields {
+  --teaching-field-min: 15.5rem;
+  --teaching-track-share: calc((100% - 2rem) / 3);
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(var(--teaching-field-min), var(--teaching-track-share))), 1fr));
+  align-items: start;
+  gap: .875rem 1rem;
+  min-inline-size: 0;
+}
+
+.assessment-author-form .assessment-compact-fields.assessment-compact-pair,
+.class-settings-form .class-settings-quick-fields,
+.form-grid.class-settings-academic-fields {
+  --teaching-track-share: calc((100% - 1rem) / 2);
+}
+
+.assessment-author-form .assessment-compact-fields > *,
+.class-settings-form .class-settings-quick-fields > *,
+.form-grid.class-settings-academic-fields > * {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.assessment-author-form .assessment-compact-fields :is(input:not([type='checkbox']):not([type='radio']), select),
+.class-settings-form .class-settings-quick-fields input[type='number'],
+.form-grid.class-settings-academic-fields select {
+  inline-size: 100%;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.class-settings-form .class-settings-limit > label,
+.class-settings-form .class-settings-state > label {
+  margin: 0;
+}
+
+.class-settings-form .class-settings-limit > .attachment-limit-hint {
+  margin-block: .375rem 0;
+}
+
+.class-settings-form .class-settings-quick-fields {
+  margin-block: .875rem;
+}
+
+.class-settings-form .class-settings-state > span {
+  display: block;
+  font-size: .875rem;
+  font-weight: 600;
+  margin-block-end: .5rem;
+}
