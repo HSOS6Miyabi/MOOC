@@ -39,8 +39,22 @@ COPY --from=j25 /opt/java/openjdk /opt/jdk25
 COPY --from=javasources /opt/jdk-src/jdk21.zip /opt/jdk21/lib/src.zip
 COPY --from=javasources /opt/jdk-src/jdk25.zip /opt/jdk25/lib/src.zip
 COPY --from=statictypes /opt/sc-types /opt/sc-types
-COPY JdkHints.java JavaSemanticTokens.java worker.py java_semantic.py kotlin_semantic.py python_semantic.py pyright_protocol.py ./
-RUN mkdir /opt/editor-classes && /opt/jdk21/bin/javac -d /opt/editor-classes JdkHints.java JavaSemanticTokens.java && /opt/jdk21/bin/java --add-modules ALL-SYSTEM -cp /opt/editor-classes JdkHints --index /opt/editor-classes/jdk21-symbols.tsv && /opt/jdk25/bin/java --add-modules ALL-SYSTEM -cp /opt/editor-classes JdkHints --index /opt/editor-classes/jdk25-symbols.tsv
-ENV JDK21_HOME=/opt/jdk21 JDK25_HOME=/opt/jdk25 ANALYSIS_JAVA=/opt/jdk25/bin/java KOTLIN_ANALYSIS_CP=/opt/kt/hints.jar:/opt/kt/analysis/* KOTLIN_STDLIB=/opt/kt/kotlin-stdlib.jar PYRIGHT_CLI=/opt/lsp/node_modules/pyright/langserver.index.js LSP_PY_TYPES=/opt/sc-types JDK21_JAVA=/opt/jdk21/bin/java JDK25_JAVA=/opt/jdk25/bin/java JDK_HINTS_CLASSES=/opt/editor-classes PYTHONPATH=/srv/editor
+COPY JdkHints.java JavaSemanticTokens.java worker.py java_semantic.py kotlin_semantic.py python_semantic.py pyright_protocol.py prewarm.py ./
+RUN mkdir -p /opt/editor-classes /tmp/editor-java-classes \
+ && /opt/jdk21/bin/javac -d /tmp/editor-java-classes JdkHints.java JavaSemanticTokens.java \
+ && /opt/jdk21/bin/jar --create --file /opt/editor-classes/editor-hints.jar -C /tmp/editor-java-classes . \
+ && /opt/jdk21/bin/java --add-modules ALL-SYSTEM -cp /opt/editor-classes/editor-hints.jar JdkHints --index /opt/editor-classes/jdk21-symbols.tsv \
+ && /opt/jdk25/bin/java --add-modules ALL-SYSTEM -cp /opt/editor-classes/editor-hints.jar JdkHints --index /opt/editor-classes/jdk25-symbols.tsv \
+ && rm -r /tmp/editor-java-classes
+ENV JDK21_HOME=/opt/jdk21 JDK25_HOME=/opt/jdk25 ANALYSIS_JAVA=/opt/jdk25/bin/java KOTLIN_ANALYSIS_CP=/opt/kt/hints.jar:/opt/kt/analysis/* KOTLIN_STDLIB=/opt/kt/kotlin-stdlib.jar PYRIGHT_CLI=/opt/lsp/node_modules/pyright/langserver.index.js LSP_PY_TYPES=/opt/sc-types JDK21_JAVA=/opt/jdk21/bin/java JDK25_JAVA=/opt/jdk25/bin/java JDK_HINTS_CLASSES=/opt/editor-classes/editor-hints.jar PYTHONPATH=/srv/editor
+ENV SC_PREWARM_DIR=/opt/editor-prewarm NODE_COMPILE_CACHE=/opt/editor-prewarm/node-cache
+# Node's compiled-module cache is UID-scoped. Bake it as the same non-root
+# account that consumes it, then make all prewarm artifacts immutable.
+RUN install -d -m 0755 -o 10004 -g 10004 /opt/editor-prewarm /opt/editor-prewarm/node-cache \
+ && python -m compileall -q /srv/editor
+USER 10004:10004
+RUN --network=none python prewarm.py
+USER 0:0
+RUN chown -R 0:0 /opt/editor-prewarm && chmod -R a+rX,a-w /opt/editor-prewarm
 USER 10004:10004
 CMD ["python","worker.py"]

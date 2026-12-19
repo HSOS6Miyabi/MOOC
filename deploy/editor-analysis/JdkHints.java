@@ -102,7 +102,7 @@ public final class JdkHints {
   Files.write(out,known,StandardCharsets.UTF_8);
  }
  static List<String> indices(){
-  try{Path here=Paths.get(JdkHints.class.getProtectionDomain().getCodeSource().getLocation().toURI());return Files.readAllLines(here.resolve("jdk"+Runtime.version().feature()+"-symbols.tsv"));}catch(Exception absent){return List.of();}
+  try{Path here=Paths.get(JdkHints.class.getProtectionDomain().getCodeSource().getLocation().toURI());return Files.readAllLines((Files.isDirectory(here)?here:here.getParent()).resolve("jdk"+Runtime.version().feature()+"-symbols.tsv"));}catch(Exception absent){return List.of();}
  }
  static void packages(Set<Hint> hits,String pkg,String prefix){
   String begin=pkg.isEmpty()?"":pkg+".";

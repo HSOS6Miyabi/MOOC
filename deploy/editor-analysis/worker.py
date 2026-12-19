@@ -6,6 +6,7 @@ from pyright_protocol import Analyzer
 from java_semantic import JavaSemantic
 from kotlin_semantic import KotlinSemantic
 from python_semantic import PythonSemantic
+from prewarm import archive_options,kotlin_classpath,read_ahead
 
 def lf_text(text):
     return text.replace("\r\n","\n").replace("\r","\n")
@@ -137,7 +138,7 @@ class Slot:
         source=root/name;source.parent.mkdir(parents=True,exist_ok=True)
         source.write_text(text[:start]+"__ScName"+text[end:],encoding="utf8")
         runtime=os.environ["ANALYSIS_JAVA"];target=os.environ["JDK"+str(self.target)+"_HOME"]
-        args=[runtime,"-Xmx768m","-cp",os.environ["KOTLIN_ANALYSIS_CP"],"KotlinHintsKt",str(root),str(source.relative_to(root).as_posix()),str(len(text[:start].encode("utf-16-le"))//2),pref,target,os.environ["KOTLIN_STDLIB"]]
+        args=[runtime,"-Xmx768m",*archive_options("kotlin"),"-cp",kotlin_classpath(),"KotlinHintsKt",str(root),str(source.relative_to(root).as_posix()),str(len(text[:start].encode("utf-16-le"))//2),pref,target,os.environ["KOTLIN_STDLIB"]]
         proc=await asyncio.create_subprocess_exec(*args,cwd=root,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL)
         try:raw,_=await asyncio.wait_for(proc.communicate(),12)
         finally:
@@ -174,7 +175,7 @@ class Slot:
             lookup,_,pos,active=call;mode="signature"
         else:pos=len(before)
         java=os.environ["JDK"+str(self.target)+"_JAVA"]
-        proc=await asyncio.create_subprocess_exec(java,"--add-modules","ALL-SYSTEM","-Xmx256m","-cp",os.environ["JDK_HINTS_CLASSES"],"JdkHints",str(len(full[:pos].encode("utf-16-le"))//2),mode,name,*sorted(set(paths)-{name}),cwd=root,stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL)
+        proc=await asyncio.create_subprocess_exec(java,"--add-modules","ALL-SYSTEM","-Xmx256m",*archive_options("java"+str(self.target)),"-cp",os.environ["JDK_HINTS_CLASSES"],"JdkHints",str(len(full[:pos].encode("utf-16-le"))//2),mode,name,*sorted(set(paths)-{name}),cwd=root,stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL)
         try:raw,_=await asyncio.wait_for(proc.communicate(full.encode("utf8")),12)
         finally:
             if proc.returncode is None:proc.kill();await proc.wait()
@@ -304,8 +305,12 @@ async def watchdog(app):
             if slot.id and time.monotonic()-slot.last>65:await slot.reset()
             if slot.java_semantic is not None:await slot.java_semantic.reap()
  t=asyncio.create_task(expire())
+ warm=asyncio.create_task(asyncio.to_thread(read_ahead))
  try:yield
- finally:t.cancel();await slot.reset()
+ finally:
+     t.cancel();warm.cancel()
+     with contextlib.suppress(asyncio.CancelledError):await warm
+     await slot.reset()
 def app():
  if len(os.environ.get("LSP_WORKER_SECRET",""))<32:raise ValueError("missing worker credential")
  a=web.Application(client_max_size=400000,handler_args={"handler_cancellation":True});a.cleanup_ctx.append(watchdog);a.router.add_post("/{op}",handler);return a
