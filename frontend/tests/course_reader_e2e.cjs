@@ -3,8 +3,9 @@
 // rendering, media playback, and browser storage use the real application.
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
+const {fixtureHttpOrigin}=require('./fixture-loopback.cjs');
+const origin=fixtureHttpOrigin(process.env.SMARTCOURSE_READER_ORIGIN||'http://127.0.0.1:5279','SMARTCOURSE_READER_ORIGIN');
 const {chromium}=require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE||'playwright');
-const origin=process.env.SMARTCOURSE_READER_ORIGIN||'http://127.0.0.1:5279';
 const recording=process.env.SMARTCOURSE_READER_VIDEO;
 const video=recording?fs.readFileSync(recording):null;
 const ids={video:'f9a9dfd0-a001-4000-8000-000000000001',pdf:'f9a9dfd0-a001-4000-8000-000000000002',
@@ -53,7 +54,7 @@ async function insertText(page,block,mobile,value){
  await page.keyboard.insertText(value);
 }
 async function run(browser,mobile){
- const ctx=await browser.newContext({viewport:{width:mobile?390:1390,height:mobile?829:950},hasTouch:mobile,isMobile:mobile});
+ const ctx=await browser.newContext({viewport:{width:mobile?390:1390,height:mobile?829:950},hasTouch:mobile,isMobile:mobile,serviceWorkers:'block'});
  const page=await ctx.newPage(),requests=[],unexpected=[],errors=[];
  let allowed=true,contentRevision=1;
  const finish=(route,json,status=200)=>route.fulfill({status,json,headers:{'cache-control':'no-store'}});
@@ -216,7 +217,7 @@ async function run(browser,mobile){
 }
 
 async function checkImages(browser){
- const ctx=await browser.newContext(),page=await ctx.newPage(),requests=[];
+ const ctx=await browser.newContext({serviceWorkers:'block'}),page=await ctx.newPage(),requests=[];
  const pixel=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+lNo0AAAAASUVORK5CYII=','base64');
  const localAsset=origin+'/api/v1/assets/f9a9dfd0-a001-4000-8000-000000000009';
  const allowedAsset='https://static.example.org/course.png';

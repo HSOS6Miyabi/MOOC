@@ -5,8 +5,11 @@ const os=require('node:os');
 const http=require('node:http');
 const {spawn}=require('node:child_process');
 const path=require('node:path');
+const {fixtureHttpOrigin}=require('./fixture-loopback.cjs');
+const origin=fixtureHttpOrigin(process.env.SMARTCOURSE_UI_ORIGIN||'http://127.0.0.1:5193','SMARTCOURSE_UI_ORIGIN');
+const fixtureUrl=new URL(origin);
+const bindHost=fixtureUrl.hostname==='[::1]'?'::1':fixtureUrl.hostname;
 const {chromium}=require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE||'playwright');
-const origin=process.env.SMARTCOURSE_UI_ORIGIN||'http://127.0.0.1:5193';
 const executablePath=process.env.SMARTCOURSE_CHROMIUM;
 const output=process.env.SMARTCOURSE_VISUAL_DIR||'.local/markdown-images';
 const fixtures=fs.mkdtempSync(path.join(os.tmpdir(),'smartcourse-md-image-'));
@@ -35,7 +38,7 @@ async function main(){
  await new Promise(resolve=>api.listen(0,'127.0.0.1',resolve));
  // Run the real Vite proxy → disposable HTTP receiver, not route.fulfill for XHR.
  // This is needed for genuine XMLHttpRequestUpload progress events before response.
- const vite=spawn(process.execPath,[path.join(__dirname,'../node_modules/vite/bin/vite.js'),'--host','127.0.0.1','--port',new URL(origin).port,'--strictPort'],{
+ const vite=spawn(process.execPath,[path.join(__dirname,'../node_modules/vite/bin/vite.js'),'--host',bindHost,'--port',fixtureUrl.port||'80','--strictPort'],{
   cwd:path.join(__dirname,'..'),stdio:['ignore','pipe','inherit'],
   env:{...process.env,SMARTCOURSE_API_TARGET:'http://127.0.0.1:'+api.address().port},
  });
@@ -48,7 +51,8 @@ async function main(){
   });
   browser=await chromium.launch({headless:true,executablePath,args:['--no-sandbox']});
   for(const width of [320,390,1440]){
-   const context=await browser.newContext({viewport:{width,height:width===320?600:850},permissions:['clipboard-read','clipboard-write']});
+   const context=await browser.newContext({viewport:{width,height:width===320?600:850},serviceWorkers:'block'});
+   await context.grantPermissions(['clipboard-read','clipboard-write'],{origin});
    const page=await context.newPage();
    page.setDefaultTimeout(12000);
    const errors=[];page.on('pageerror',e=>errors.push(String(e)));page.on('console',msg=>{if(msg.type()==='error')console.log('browser:',msg.text());});
@@ -57,7 +61,13 @@ async function main(){
    const observed=[];
    let releaseWasm;
    const wasmGate=new Promise(done=>{releaseWasm=done;});
-   await page.route('**/*avif_enc*.wasm*',async route=>{await wasmGate;await route.continue();});
+   // Playwright visits most recently registered page routes first. The
+   // named image fixture is fulfilled in memory; all other HTTP requests
+   // must reach this strictly same-origin guard before reaching the network.
+   await page.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+   await page.route(url=>url.origin===origin&&/avif_enc[^/]*\.wasm$/.test(url.pathname),async route=>{
+    await wasmGate;await route.fallback();
+   });
    await page.route('https://images.example.com/**',route=>{
     observed.push({url:route.request().url(),headers:route.request().headers()});
     return route.fulfill({contentType:'image/png',headers:{'Cross-Origin-Resource-Policy':'cross-origin'},body:tiny});
