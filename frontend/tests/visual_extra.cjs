@@ -426,9 +426,11 @@ async function main(){
   await teacher.getByRole('button',{name:'集合设置',exact:true}).click();
   await teacher.getByRole('button',{name:'添加内容'}).click();
   await teacher.getByLabel('标题',{exact:true}).fill('Java 基础：视频课程');
-  await teacher.getByLabel('主要内容').selectOption('video');
+  await teacher.getByRole('button',{name:'添加视频',exact:true}).click();
+  const videoBlock=teacher.locator('.course-block-card[data-block-kind="video"]');
+  await videoBlock.getByRole('button',{name:'选择视频文件',exact:true}).click();
   execFileSync('ffmpeg',['-hide_banner','-loglevel','error','-y','-f','lavfi','-i','testsrc2=size=320x180:rate=24','-f','lavfi','-i','sine=frequency=440:sample_rate=44100','-t','3','-c:v','libx264','-pix_fmt','yuv420p','-c:a','aac',video]);
-  const upload=teacher.locator('.video-upload');
+  const upload=videoBlock.locator('.video-upload');
   const videoInput=upload.getByLabel('视频文件');
   await videoInput.setInputFiles({name:'unsupported.mkv',mimeType:'video/x-matroska',buffer:Buffer.from('invalid source')});
   await upload.getByText('请选择 MP4、WebM 或 MOV 格式的视频文件。',{exact:true}).waitFor();
@@ -499,20 +501,27 @@ async function main(){
   await snap(teacher,'16-trial-comparison',upload.locator('.trial-comparison'));
   await upload.getByLabel('优化视频编码').uncheck();
   await upload.getByRole('button',{name:'上传视频',exact:true}).click();
-  await teacher.getByText('视频已就绪，可以保存课程。',{exact:true}).waitFor({timeout:120000});
-  await teacher.locator('input[accept=".vtt,text/vtt"]').setInputFiles({name:'lesson.vtt',mimeType:'text/vtt',buffer:Buffer.from('WEBVTT\n\n00:00:00.000 --> 00:00:02.500\nJava 视频教学示例\n')});
-  await teacher.getByText('字幕已配置',{exact:true}).waitFor();
+  await videoBlock.locator('.course-block-asset').getByRole('status').filter({hasText:/视频文件：.*已就绪/}).waitFor({timeout:120000});
+  await videoBlock.getByText('字幕（可选）',{exact:true}).click();
+  await videoBlock.getByLabel('上传 WebVTT 字幕',{exact:true}).setInputFiles({name:'lesson.vtt',mimeType:'text/vtt',buffer:Buffer.from('WEBVTT\n\n00:00:00.000 --> 00:00:02.500\nJava 视频教学示例\n')});
+  await videoBlock.locator('.course-block-asset').getByRole('status').filter({hasText:/字幕：.*已就绪/}).waitFor();
   await teacher.locator('[aria-label="editable markdown"]').fill('Java 视频课程，包含播放、倍速和字幕。');
+  await teacher.locator('.course-author-conditions summary').click();
   check('video completion uses percentage',await teacher.getByLabel('完成观看比例（%）').inputValue()==='90');
   await snap(teacher,'17-video-course-save',teacher.getByRole('button',{name:'保存内容'}));
   const saved=teacher.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname==='/api/v1/collections/'+ids.collectionId+'/items');
-  await teacher.getByRole('button',{name:'保存内容'}).click();check('video course saves', (await saved).ok());
+  await teacher.getByRole('button',{name:'保存内容'}).click();
+  const savedVideo=await saved;
+  const savedVideoBlocks=savedVideo.request().postDataJSON().blocks;
+  check('video course saves',savedVideo.ok()&&savedVideoBlocks.some(block=>block.kind==='video'&&block.asset_id&&block.subtitle_asset_id)&&
+   savedVideoBlocks.some(block=>block.kind==='markdown'&&block.markdown.includes('Java 视频课程')));
   await openClass(student);
   await student.locator('.class-card').filter({hasText:names.collectionName}).click();
   await student.getByRole('button',{name:'Java 基础：视频课程',exact:true}).click();
-  const player=student.locator('video.course-video');
+  const studentVideoBlock=student.locator('[data-course-block="video"]');
+  const player=studentVideoBlock.locator('video.course-video');
   await player.waitFor();await player.evaluate(async v=>{v.muted=true;await v.play();});
-  await student.getByLabel('播放速度').selectOption('1.5');
+  await studentVideoBlock.getByLabel('播放速度',{exact:true}).selectOption('1.5');
   check('playback rate is applied',await player.evaluate(v=>v.playbackRate===1.5));
   await snap(student,'18-video-learning',player);
   const originalVideoUrl=await player.getAttribute('src');
@@ -542,7 +551,7 @@ async function main(){
   await student.route(compatibilityPath,compatibilityRoute);
   try{
    await player.evaluate(v=>{v.pause();v.dispatchEvent(new Event('error'));});
-   await student.waitForFunction(()=>document.querySelector('video.course-video')?.getAttribute('src')?.includes('proxy=1'));
+   await student.waitForFunction(()=>document.querySelector('[data-course-block="video"] video.course-video')?.getAttribute('src')?.includes('proxy=1'));
    await player.evaluate(v=>v.dispatchEvent(new Event('error')));
    const startedCompatibility=student.waitForRequest(r=>r.method()==='POST'&&new URL(r.url()).pathname.endsWith('/compatibility'));
    await student.getByRole('button',{name:'生成兼容版本',exact:true}).click();
@@ -560,7 +569,7 @@ async function main(){
    const completedCompatibility=student.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname.endsWith('/compatibility')&&r.ok());
    await retry.click();
    await completedCompatibility;
-   await student.waitForFunction(src=>document.querySelector('video.course-video')?.getAttribute('src')===src,originalVideoUrl);
+   await student.waitForFunction(src=>document.querySelector('[data-course-block="video"] video.course-video')?.getAttribute('src')===src,originalVideoUrl);
    check('retry switches to the ready compatible video',compatibilityPosts===2&&await player.getAttribute('src')===originalVideoUrl);
    check('compatibility error is cleared on recovery',await student.getByText('兼容视频任务已停止，请重新生成。',{exact:true}).count()===0);
   }finally{releaseCompatibility();await student.unroute(compatibilityPath,compatibilityRoute);}
@@ -571,42 +580,45 @@ async function main(){
    await teacher.getByRole('button',{name:'共享内容库'}).click();
    await teacher.locator('.class-card').filter({hasText:names.collectionName}).click();
    const docs=[['docx','文档讲义'],['pptx','课堂演示'],['xlsx','实验工作表']];
-   let spreadsheetMetadataUrl;
+   let spreadsheetMetadataUrl,spreadsheetAssetId;
    for(const [ext,title] of docs){
     await teacher.getByRole('button',{name:'添加内容'}).click();
     await teacher.getByLabel('标题',{exact:true}).fill(title);
-    await teacher.getByLabel('主要内容').selectOption('document');
-    await teacher.getByLabel('上传主要文件').setInputFiles(path.join(process.env.SMARTCOURSE_OFFICE_FIXTURES,`sample.${ext}`));
-    await teacher.locator('.asset-status').filter({hasText:'已就绪'}).waitFor({timeout:120000});
+    await teacher.getByRole('button',{name:'添加文档',exact:true}).click();
+    const documentBlock=teacher.locator('.course-block-card[data-block-kind="document"]');
+    await documentBlock.getByLabel('上传文档',{exact:true}).setInputFiles(path.join(process.env.SMARTCOURSE_OFFICE_FIXTURES,`sample.${ext}`));
+    await documentBlock.locator('.course-block-asset').getByRole('status').filter({hasText:'已就绪'}).waitFor({timeout:120000});
     await teacher.locator('[aria-label="editable markdown"]').fill('课程资料在线预览。');
     const saved=teacher.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname==='/api/v1/collections/'+ids.collectionId+'/items');
     await teacher.getByRole('button',{name:'保存内容'}).click();
     const savedItem=await saved;
     check(ext+' course saves',savedItem.ok());
     if(ext==='xlsx'){
-     const {asset_id}=savedItem.request().postDataJSON();
+     const {asset_id}=savedItem.request().postDataJSON().blocks.find(block=>block.kind==='document')??{};
      assert.ok(asset_id,'Spreadsheet course has an asset ID');
+     spreadsheetAssetId=asset_id;
      spreadsheetMetadataUrl=new URL('/api/v1/assets/'+asset_id+'/metadata',config.origin).href;
     }
    }
    await openClass(student);await student.locator('.class-card').filter({hasText:names.collectionName}).click();
    for(const [ext,title] of docs){
     if(ext==='xlsx')await student.route(spreadsheetMetadataUrl,route=>route.fulfill({
-     json:{state:'processing',preview_ready:false,metadata:{worksheet_previews:[]}}
+     json:{id:spreadsheetAssetId,state:'processing',preview_ready:false,metadata:{worksheet_previews:[]}}
     }));
     const processingResponse=ext==='xlsx'?student.waitForResponse(spreadsheetMetadataUrl):null;
     await student.getByRole('button',{name:title,exact:true}).click();
+    const studentDocBlock=student.locator('[data-course-block="document"]');
     if(processingResponse){
      await processingResponse;
-     const refresh=student.getByRole('button',{name:'刷新状态',exact:true,disabled:false});
+     const refresh=studentDocBlock.getByRole('button',{name:'刷新状态',exact:true,disabled:false});
      await refresh.waitFor();
-     check('initial spreadsheet metadata is processing',await student.getByText('正在准备文档预览…',{exact:true}).isVisible());
+     check('initial spreadsheet metadata is processing',await studentDocBlock.getByText('正在准备文档预览。',{exact:true}).isVisible());
      await student.unroute(spreadsheetMetadataUrl);
      await refresh.click();
      await student.locator('.worksheet-preview .table-scroll').waitFor();
      check('first worksheet is selected automatically after refresh',await student.locator('.worksheet-preview .table-scroll').count()===1);
     }
-    const canvas=student.locator('.pdf-viewer canvas').first();await canvas.waitFor({timeout:30000});
+    const canvas=studentDocBlock.locator('.pdf-viewer canvas').first();await canvas.waitFor({timeout:30000});
     await snap(student,'21-'+ext+'-preview',canvas);
     if(ext==='xlsx'){
      await student.getByRole('button',{name:'实验数据',exact:true}).click();

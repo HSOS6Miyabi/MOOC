@@ -214,6 +214,7 @@ async (sourcePage, capture = async () => {}) => {
     { previewText });
   await markdownEditor.getByRole('button', { name: '编辑', exact: true }).click();
   await teacher.locator('[aria-label="editable markdown"]').waitFor({ state: 'visible' });
+  await teacher.locator('.course-author-conditions summary').click();
   await teacher.getByLabel('最低阅读秒数').fill('0');
   const itemResponsePromise = teacher.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/collections/${result.ids.collectionId}/items`);
   await teacher.getByRole('button', { name: '保存内容' }).click();
@@ -221,6 +222,15 @@ async (sourcePage, capture = async () => {}) => {
   result.ids.itemId = (await itemResponse.json()).id;
   await teacher.waitForFunction(title => document.body.innerText.includes(title), lessonName);
 
+  const draftMenu=teacher.locator('.course-author-save .course-draft-actions');
+  const openCourseDraftMenu=async()=>{
+    if(!await draftMenu.evaluate(menu=>menu.open))await draftMenu.locator('summary').click();
+    return draftMenu;
+  };
+  const discardCourseDraft=async()=>{
+    await (await openCourseDraftMenu()).getByRole('button',{name:'放弃草稿',exact:true}).click();
+    await teacher.getByRole('dialog',{name:'放弃当前草稿'}).getByRole('button',{name:'确认放弃',exact:true}).click();
+  };
   const lessonRow = () => teacher.locator('.content-row').filter({ hasText: lessonName });
   await lessonRow().getByRole('button', { name: '编辑' }).click();
   await teacher.locator('[aria-label="editable markdown"]').fill('This synthetic lesson is the second revision and still explains why explicit types help reviewers understand a program.');
@@ -267,16 +277,16 @@ async (sourcePage, capture = async () => {}) => {
   check('revision one can be restored into the editor without overwriting the current revision',
     normalizedRestoredRevisionText.includes('This synthetic lesson explains why explicit types help reviewers understand a program.'),
     { restoredRevisionText });
-  await teacher.getByRole('button', { name: '取消', exact: true }).click();
+  await discardCourseDraft();
 
   const localDraftText = `Local autosave draft ${suffix}: keep this only in the browser.`;
   await lessonRow().getByRole('button', { name: '编辑' }).click();
   await teacher.locator('[aria-label="editable markdown"]').waitFor({ state: 'visible' });
   await teacher.locator('[aria-label="editable markdown"]').fill(localDraftText);
-  await teacher.waitForFunction(() => document.body.innerText.includes('草稿已自动保存至本机'), null, { timeout: 5000 });
+  await teacher.locator('.course-author-draft-status').filter({hasText:'本机草稿已保存'}).waitFor({timeout:5000});
   const teacherId=await teacher.evaluate(async()=>{const response=await fetch('/api/v1/me');return (await response.json()).user.id;});
   check('local course drafts are scoped to the signed-in account',await teacher.evaluate(id=>Object.keys(localStorage).some(key=>key.startsWith('smartcourse-course-draft:'+id+':')),teacherId));
-  await teacher.getByRole('button', { name: '取消', exact: true }).click();
+  await teacher.getByRole('button',{name:'退出编辑',exact:true}).click();
   teacher.once('dialog', dialog => { void dialog.accept(); });
   await lessonRow().getByRole('button', { name: '编辑' }).click();
   await teacher.locator('[aria-label="editable markdown"]').waitFor({ state: 'visible' });
@@ -287,32 +297,29 @@ async (sourcePage, capture = async () => {}) => {
   check('course editor autosaves and restores an unsaved local draft',
     recoveredLocalDraft.includes(localDraftText),
     { recoveredLocalDraft });
-  await teacher.getByRole('button', { name: '放弃草稿' }).click();
-  await teacher.getByRole('dialog',{name:'放弃当前草稿'}).getByRole('button',{name:'确认放弃'}).click();
+  await discardCourseDraft();
 
   const archivedDraft = `Archived draft ${suffix}`;
   await lessonRow().getByRole('button',{name:'编辑'}).click();
   await teacher.locator('[aria-label="editable markdown"]').fill(archivedDraft);
-  await teacher.getByRole('button',{name:'取消',exact:true}).click();
+  await teacher.getByRole('button',{name:'退出编辑',exact:true}).click();
   teacher.once('dialog',dialog=>dialog.dismiss());
   await lessonRow().getByRole('button',{name:'编辑'}).click();
-  await teacher.getByRole('button',{name:'草稿历史',exact:true}).click();
+  await (await openCourseDraftMenu()).getByRole('button',{name:'草稿历史',exact:true}).click();
   await teacher.getByRole('dialog',{name:'本地草稿历史'}).getByRole('button',{name:'恢复',exact:true}).first().click();
   check('declining draft restoration retains the draft in history',(await teacher.locator('[aria-label="editable markdown"]').innerText()).includes(archivedDraft));
-  await teacher.getByRole('button',{name:'放弃草稿'}).click();
-  await teacher.getByRole('dialog',{name:'放弃当前草稿'}).getByRole('button',{name:'确认放弃'}).click();
+  await discardCourseDraft();
 
   const quickDraft = `Immediate local draft ${suffix}`;
   await lessonRow().getByRole('button', { name: '编辑' }).click();
   await teacher.locator('[aria-label="editable markdown"]').fill(quickDraft);
-  await teacher.getByRole('button', { name: '取消', exact: true }).click();
+  await teacher.getByRole('button',{name:'退出编辑',exact:true}).click();
   teacher.once('dialog', dialog => { void dialog.accept(); });
   await lessonRow().getByRole('button', { name: '编辑' }).click();
   await teacher.locator('[aria-label="editable markdown"]').waitFor({ state: 'visible' });
   check('leaving the editor immediately preserves the latest local draft',
     (await teacher.locator('[aria-label="editable markdown"]').innerText()).includes(quickDraft));
-  await teacher.getByRole('button', { name: '放弃草稿' }).click();
-  await teacher.getByRole('dialog',{name:'放弃当前草稿'}).getByRole('button',{name:'确认放弃'}).click();
+  await discardCourseDraft();
 
   const restoredAssetId='00000000-0000-4000-8000-000000000125';
   const restoredAssetPath='**/api/v1/assets/'+restoredAssetId+'/metadata';
@@ -325,18 +332,20 @@ async (sourcePage, capture = async () => {}) => {
       if(!response.ok)throw new Error('Cannot read course fixture');
       const item=(await response.json()).items.find(value=>value.id===itemId);
       localStorage.setItem('smartcourse-course-draft:'+teacherId+':'+collectionId+':'+itemId,
-        JSON.stringify({updated_at:new Date().toISOString(),base_revision:item.content_revision,value:{...item,kind:'document',asset_id:assetId}}));
+        JSON.stringify({updated_at:new Date().toISOString(),base_revision:item.content_revision,
+          value:{...item,blocks:[...item.blocks,{id:crypto.randomUUID(),kind:'document',asset_id:assetId}]}}));
     },{teacherId,collectionId:result.ids.collectionId,itemId:result.ids.itemId,assetId:restoredAssetId});
     teacher.once('dialog',dialog=>dialog.accept());
     await lessonRow().getByRole('button',{name:'编辑'}).click();
-    const assetStatus=teacher.locator('.asset-status');
-    await assetStatus.filter({hasText:'正在处理'}).waitFor();
+    const restoredDoc=teacher.locator('.course-block-card[data-block-kind="document"]');
+    await restoredDoc.getByRole('button',{name:/^\d+\. 文档$/}).click();
+    const assetStatus=restoredDoc.locator('.course-block-asset').getByRole('status');
+    await assetStatus.filter({hasText:'正在准备'}).waitFor();
     check('restored course draft cannot be saved before its attachment is ready',await teacher.getByRole('button',{name:'保存内容'}).isDisabled());
     restoredAssetState='ready';
     await assetStatus.filter({hasText:'已就绪'}).waitFor();
     check('restored course draft becomes saveable after attachment processing',await teacher.getByRole('button',{name:'保存内容'}).isEnabled());
-    await teacher.getByRole('button',{name:'放弃草稿'}).click();
-    await teacher.getByRole('dialog',{name:'放弃当前草稿'}).getByRole('button',{name:'确认放弃'}).click();
+    await discardCourseDraft();
   }finally{await teacher.unroute(restoredAssetPath,restoredAssetMetadata);}
 
   await lessonRow().getByRole('button', { name: '编辑' }).click();
@@ -346,8 +355,7 @@ async (sourcePage, capture = async () => {}) => {
   await teacher.getByText('浏览器无法保存本地草稿。请保存课程内容，或明确放弃草稿后退出编辑。',{exact:true}).waitFor();
   check('workspace navigation preserves the editor when local storage fails',await teacher.locator('[aria-label="editable markdown"]').isVisible());
   await teacher.evaluate(()=>window.__restoreDraftStorage());
-  await teacher.getByRole('button',{name:'放弃草稿'}).click();
-  await teacher.getByRole('dialog',{name:'放弃当前草稿'}).getByRole('button',{name:'确认放弃'}).click();
+  await discardCourseDraft();
 
   const publishResponsePromise = teacher.waitForResponse(response => response.request().method() === 'PATCH' && new URL(response.url()).pathname === `/api/v1/collections/${result.ids.collectionId}`);
   await teacher.getByRole('button', { name: '发布集合' }).click();
@@ -379,6 +387,7 @@ async (sourcePage, capture = async () => {}) => {
   await teacher.locator('[aria-label="editable markdown"]').waitFor({ state: 'visible' });
   await teacher.getByLabel('标题').fill(resourceItemName);
   await teacher.locator('[aria-label="editable markdown"]').fill('This resource note is used to verify resource discussion access.');
+  await teacher.locator('.course-author-conditions summary').click();
   await teacher.getByLabel('最低阅读秒数').fill('0');
   const resourceItemPromise = teacher.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/collections/${result.ids.resourceCollectionId}/items`);
   await teacher.getByRole('button', { name: '保存内容' }).click();
@@ -388,22 +397,27 @@ async (sourcePage, capture = async () => {}) => {
   if (!config.pdfFixturePath) throw new Error('UI configuration is missing pdfFixturePath.');
   await teacher.getByRole('button', { name: '添加内容' }).click();
   await teacher.getByLabel('标题').fill(pdfTitle);
-  await teacher.getByLabel('主要内容').selectOption('document');
+  await teacher.getByRole('button',{name:'添加文档',exact:true}).click();
+  const pdfBlock=teacher.locator('.course-block-card[data-block-kind="document"]');
   const pdfUploadPromise = teacher.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/assets');
-  await teacher.locator('.upload-box input[type="file"]').setInputFiles(config.pdfFixturePath);
+  await pdfBlock.getByLabel('上传文档',{exact:true}).setInputFiles(config.pdfFixturePath);
   const pdfUploadResponse = await pdfUploadPromise;
   const pdfUpload = await pdfUploadResponse.json();
   result.ids.pdfAssetId = pdfUpload.id;
+  await pdfBlock.locator('.course-block-asset').getByRole('status').filter({hasText:'已就绪'}).waitFor();
   await teacher.locator('[aria-label="editable markdown"]').fill('Synthetic PDF document used for repeatable PDF.js rendering checks.');
+  await teacher.locator('.course-author-conditions summary').click();
   await teacher.getByLabel('最低阅读秒数').fill('0');
   await capture(teacher, '10-document-upload');
   const pdfItemPromise = teacher.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/collections/${result.ids.resourceCollectionId}/items`);
   await teacher.getByRole('button', { name: '保存内容' }).click();
   const pdfItemResponse = await pdfItemPromise;
   result.ids.pdfItemId = (await pdfItemResponse.json()).id;
+  const savedPdfBlocks=pdfItemResponse.request().postDataJSON().blocks;
   check('teacher uploads a ready PDF and adds it to the resource collection',
     pdfUploadResponse.status() === 200 && pdfUpload.media_type === 'application/pdf' && pdfUpload.state === 'ready' &&
-    pdfItemResponse.status() === 200 && Boolean(result.ids.pdfItemId),
+    pdfItemResponse.status() === 200 && Boolean(result.ids.pdfItemId) &&
+    savedPdfBlocks.some(block=>block.kind==='document'&&block.asset_id===pdfUpload.id),
     { uploadStatus: pdfUploadResponse.status(), pdfUpload, itemStatus: pdfItemResponse.status() });
 
   const resourcePublishPromise = teacher.waitForResponse(response => response.request().method() === 'PATCH' && new URL(response.url()).pathname === `/api/v1/collections/${result.ids.resourceCollectionId}`);
@@ -726,7 +740,7 @@ async (sourcePage, capture = async () => {}) => {
   const pdfBodyText = await student.locator('body').innerText();
   check('PDF.js exposes selectable page text and honors the disabled original-file download setting',
     pdfBodyText.includes('SmartCourse PDF.js Preview Check') &&
-    await student.getByRole('link', { name: '查看原文件' }).count() === 0,
+    await student.getByRole('link', { name: /^(查看|打开)原文件$/ }).count() === 0,
     { hasExpectedText: pdfBodyText.includes('SmartCourse PDF.js Preview Check') });
   await student.getByLabel('全文搜索').fill('SmartCourse PDF.js Preview Check');
   await student.getByRole('button', { name: '搜索', exact: true }).click();
