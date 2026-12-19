@@ -736,10 +736,12 @@ async (sourcePage, capture = async () => {}) => {
   await student.getByRole('button', { name: '上一页' }).click();
   await student.waitForFunction(() => document.querySelector('input[aria-label="文档页码"]')?.value === '1');
   await pdfPageInput.fill('2');
+  await pdfPageInput.press('Enter');
   await student.waitForFunction(() => document.querySelector('.pdf-text p')?.textContent?.includes('SmartCourse PDF.js Second Page Check'));
   check('PDF.js direct page-number navigation selects page 2',
     await pdfPageInput.inputValue() === '2');
   await pdfPageInput.fill('1');
+  await pdfPageInput.press('Tab');
   await student.waitForFunction(() => document.querySelector('.pdf-text p')?.textContent?.includes('SmartCourse PDF.js Preview Check'));
   await pdfPageInput.fill('1.5');
   await pdfPageInput.press('Enter');
