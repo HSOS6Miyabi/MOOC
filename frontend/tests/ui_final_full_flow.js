@@ -218,8 +218,24 @@ async (sourcePage, capture = async () => {}) => {
     }
     return { response, payload: await response.json() };
   };
-  await richEditor.getByText('This synthetic lesson explains why explicit types help reviewers understand a program.', { exact: true }).click();
-  await teacher.keyboard.press('End');
+  const pasteSentence = 'This synthetic lesson explains why explicit types help reviewers understand a program.';
+  const pasteParagraph = richEditor.getByText(pasteSentence, { exact: true });
+  await pasteParagraph.click();
+  await pasteParagraph.evaluate(paragraph => {
+    const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
+    let node, tail;
+    while ((node = walker.nextNode())) if (node.textContent.length) tail = node;
+    if (!tail) throw new Error('Markdown paste paragraph has no text');
+    const caret = document.createRange(), selection = getSelection();
+    caret.setStart(tail, tail.textContent.length);
+    caret.collapse(true);
+    selection.removeAllRanges();
+    selection.addRange(caret);
+  });
+  await teacher.waitForFunction(sentence => {
+    const selection = getSelection(), anchor = selection?.anchorNode;
+    return selection?.isCollapsed && anchor?.textContent === sentence && selection.anchorOffset === sentence.length;
+  }, pasteSentence);
   const pastedMarkdownImage = await dispatchMarkdownImage('paste', 'markdown-paste.png');
   const droppedMarkdownImage = await dispatchMarkdownImage('drop', 'markdown-drop.png');
   await markdownEditor.locator('img').nth(1).waitFor({ state: 'visible', timeout: 10000 });
@@ -242,7 +258,7 @@ async (sourcePage, capture = async () => {}) => {
   const previewText = await markdownEditor.locator('[aria-label="Markdown 预览"]').innerText();
   await capture(teacher, '06-markdown-preview');
   check('Markdown editor provides an independent preview mode',
-    previewText.includes('Markdown source mode marker') && previewText.includes('Synthetic lesson'),
+    previewText.includes('Markdown source mode marker') && previewText.includes('Synthetic lesson') && previewText.replace(/\s+/g, ' ').includes(pasteSentence),
     { previewText });
   await markdownEditor.getByRole('button', { name: '编辑', exact: true }).click();
   await teacher.locator('[aria-label="editable markdown"]').waitFor({ state: 'visible' });
