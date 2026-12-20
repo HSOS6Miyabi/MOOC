@@ -15,9 +15,14 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10
       - uses: actions/setup-node@v6
         with:
           node-version: '22'
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
       - uses: docker/setup-buildx-action@v3
       - name: Build exact isolated editor worker image
         shell: bash
@@ -34,7 +39,7 @@ jobs:
         shell: bash
         run: |
           python -m pip install --require-hashes -r deploy/editor-analysis/gateway-linux.lock
-          npm ci --prefix frontend --ignore-scripts --no-audit
+          pnpm --dir frontend install --frozen-lockfile --ignore-scripts --prefer-offline
           npm install --prefix "$RUNNER_TEMP/sc-browser" --ignore-scripts --no-audit playwright@1.65.2
           "$RUNNER_TEMP/sc-browser/node_modules/.bin/playwright" install --with-deps chromium
           node frontend/node_modules/typescript/bin/tsc frontend/src/lib/editorSession.ts \
