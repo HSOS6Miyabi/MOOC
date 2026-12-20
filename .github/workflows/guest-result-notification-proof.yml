@@ -1,0 +1,18 @@
+name: Isolated Windows judge result notification
+on:
+  push:
+    branches: [dot/verify-sc-guest-result-notify-18729ae]
+permissions:
+  contents: read
+jobs:
+  test-notification:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify native result publication and watcher lifecycle
+        run: |
+          python -m py_compile deploy/windows-judge/guest.py tests/java-judge/guest_result_notification.py
+          python tests/java-judge/guest_result_notification.py

@@ -23,6 +23,54 @@ def system(*args):
                    stderr=subprocess.DEVNULL, timeout=15)
 
 
+def wait_for_controller_result(result, launch, timeout=105.0):
+    """Wait for an atomic publication without probing the filesystem on a timer."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    first = kernel.FindFirstChangeNotificationW
+    first.argtypes = (wintypes.LPCWSTR, wintypes.BOOL, wintypes.DWORD)
+    first.restype = wintypes.HANDLE
+    renew = kernel.FindNextChangeNotification
+    renew.argtypes = (wintypes.HANDLE,)
+    renew.restype = wintypes.BOOL
+    close = kernel.FindCloseChangeNotification
+    close.argtypes = (wintypes.HANDLE,)
+    close.restype = wintypes.BOOL
+    wait = kernel.WaitForSingleObject
+    wait.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    wait.restype = wintypes.DWORD
+
+    # Watch direct name changes only. The controller publishes an atomic rename
+    # in this dedicated directory; unrelated activity is not completion.
+    handle = first(str(result.parent.resolve()), False, 0x00000001)
+    if handle in (None, ctypes.c_void_p(-1).value):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        if result.exists():
+            raise RuntimeError("Unexpected existing controller result")
+        launch()
+        deadline = time.monotonic() + timeout
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("Controller timeout")
+            if result.is_file():
+                return result.read_text("utf8")
+            state = wait(handle, max(1, int(remaining * 1000 + 0.999999)))
+            if state == 0x00000102:  # WAIT_TIMEOUT
+                raise TimeoutError("Controller timeout")
+            if state != 0:  # WAIT_OBJECT_0
+                raise ctypes.WinError(ctypes.get_last_error())
+            # Rearm before checking the final name so a second rename cannot be
+            # lost between reading result state and re-establishing the watch.
+            if not renew(handle):
+                raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        close(handle)
+
+
 def bootstrap():
     global request, work, sandbox, groups, root
     request = json.load(sys.stdin.buffer)
@@ -52,13 +100,10 @@ def bootstrap():
         raise RuntimeError("No interactive Windows desktop")
     action = f'{sys.executable} -I {root}\\controller.py'
     system("schtasks", "/create", "/tn", task, "/sc", "ONCE", "/st", "00:00", "/it", "/ru", "ScStudent", "/tr", action)
-    system("schtasks", "/run", "/tn", task)
-    for _ in range(420):
-        if Path("private/result.json").is_file():
-            print(Path("private/result.json").read_text("utf8"))
-            return
-        time.sleep(0.25)
-    raise TimeoutError("Controller timeout")
+    print(wait_for_controller_result(
+        Path("private/result.json"),
+        lambda: system("schtasks", "/run", "/tn", task),
+    ))
 
 
 def selected_jdk():
