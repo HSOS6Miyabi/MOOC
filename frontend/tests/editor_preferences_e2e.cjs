@@ -48,7 +48,7 @@ async function hintBehavior(browser,base,width,variant,auto){
     send({type:'result',id:m.id,rev:revision,data});
    }
   }));
-  const {input,errors}=await actualAttempt(page,base,variant,current,'light',0,mobile,true);
+  const {editor,input,errors}=await actualAttempt(page,base,variant,current,'light',0,mobile,true);
   const completion=page.locator(mobile?'.cm-tooltip-autocomplete':'.suggest-widget.visible').first();
   const hintOption=(mobile?completion.locator('li[role=option]'):completion).getByText(hint,{exact:true});
   const docs=page.getByText(doc,{exact:true}).first();
@@ -83,14 +83,18 @@ async function hintBehavior(browser,base,width,variant,auto){
    await cdp.detach();
    await page.keyboard.press('Escape');
    // Exercise control-plane updates with an editor that has just finished real IME handling.
-   await page.locator('.java-file-workspace').first().getByRole('button',{name:'编辑器设置',exact:true}).click();
+   const settingsButton=page.locator('.java-file-workspace').first().getByRole('button',{name:'编辑器设置',exact:true});
+   await settingsButton.click();
    const dialog=page.getByRole('dialog',{name:'编辑器设置',exact:true});
    await dialog.getByRole('checkbox',{name:'键入时显示补全',exact:true}).uncheck();
    await dialog.getByRole('button',{name:'完成',exact:true}).click();
-   await goToEntry(page,input);
-   await page.keyboard.press('Home');
-   await page.keyboard.press('Shift+End');
-   await page.keyboard.press('Backspace');
+   await dialog.waitFor({state:'hidden'});
+   await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='编辑器设置');
+   // Close restores the real trigger focus asynchronously. Return to the visible
+   // editor by pointer, then use real keys to enter a new blank line.
+   await editor.locator(mobile?'.cm-line':'.view-line').nth(3).click({position:{x:10,y:7}});
+   await page.keyboard.press('End');
+   await page.keyboard.press('Enter');
    const model=await page.evaluate(async m=>{
     const [,pos,text]=await window.__prefsEngine(m);
     return text.slice(text.lastIndexOf('\n',pos-1)+1,text.indexOf('\n',pos));
