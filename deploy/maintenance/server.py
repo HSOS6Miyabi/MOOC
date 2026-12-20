@@ -406,8 +406,14 @@ def restore(job):
             run("createdb", "--maintenance-db=postgres", target)
             created = True
             save_job(job, database=target)
+            run("psql", "-X", "-v", "ON_ERROR_STOP=1", "-c",
+                "CREATE EXTENSION IF NOT EXISTS timescaledb", database=target)
+            run("psql", "-X", "-v", "ON_ERROR_STOP=1", "-c",
+                "SELECT public.timescaledb_pre_restore()", database=target)
             run("pg_restore", "--no-owner", "--no-privileges", "--exit-on-error",
                 "--single-transaction", "--dbname=" + target, str(dump), database=target)
+            run("psql", "-X", "-v", "ON_ERROR_STOP=1", "-c",
+                "SELECT public.timescaledb_post_restore()", database=target)
             dump.unlink()
             isolate_restored_database(target)
         atomic_json(staging / "restore.json", {"backup_id": job["backup_id"], "components": sorted(selected),
