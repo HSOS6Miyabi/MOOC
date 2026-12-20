@@ -14,12 +14,12 @@ async function verify(browser,base,alreadyCommitted){
  const runStatus={id:expectedJob,status:'completed',kind:'java_run',result:{status:'completed',stdout:'Scoped fixture output'}};
  try{
   const {errors}=await actualAttempt(page,base,variants.java,variants.java.source,'light',0,!alreadyCommitted);
-  await page.route('**/api/v1/attempts/viewport-attempt/run',async route=>{
+  await page.route('**/api/v1/attempts/mock-attempt/run',async route=>{
    posts.push(route.request().postDataJSON());
    if(posts.length===1)return; // Hold the first response through the real browser deadline.
    await route.fulfill({json:{job_id:expectedJob}});
   });
-  await page.route(url=>url.pathname.startsWith('/api/v1/attempts/viewport-attempt/jobs/'),async route=>{
+  await page.route(url=>url.pathname.startsWith('/api/v1/attempts/mock-attempt/jobs/'),async route=>{
    const url=new URL(route.request().url());
    if(url.searchParams.get('lookup')==='run_request'){
     checks++;
@@ -39,7 +39,9 @@ async function verify(browser,base,alreadyCommitted){
    await page.getByLabel('运行输入',{exact:false}).fill('a later input must not alter the frozen snapshot');
    await retry.click();
   }
-  await page.getByText('Scoped fixture output',{exact:true}).waitFor({timeout:35000});
+  try{await page.getByText('Scoped fixture output',{exact:true}).waitFor({timeout:35000});}
+  catch(e){throw new Error('recovery fixture outcome '+JSON.stringify({alreadyCommitted,posts:posts.length,checks,errors,
+   body:(await page.locator('body').innerText()).slice(-1500)}),{cause:e});}
   assert.equal(checks,1);
   assert.equal(posts.length,alreadyCommitted?1:2);
   assert.match(posts[0].request_id,/^[0-9a-f-]{36}$/);
