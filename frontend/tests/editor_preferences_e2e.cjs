@@ -28,12 +28,13 @@ window.__prefsEngine=async mobile=>{
  }
 };
 
-async function hintBehavior(browser,base,width,variant){
+async function hintBehavior(browser,base,width,variant,auto){
  const mobile=width<768;
  const context=await browser.newContext({viewport:{width,height:mobile?844:900},isMobile:mobile,hasTouch:mobile,colorScheme:'light'});
  const page=await context.newPage(), hint='UniqueFixtureHint', doc='Fixture documentation for the selected symbol', sig='FixtureCall(value: number)';
  let current=variant.source,revision=0,reads=[];
  try{
+  if(!auto)await page.addInitScript(name=>localStorage.setItem(name,JSON.stringify({autoCompletion:false,autoSignature:false,autoDocumentation:false})),key);
   await page.routeWebSocket(url=>url.pathname.startsWith('/editor-ws/'),route=>route.onMessage(payload=>{
    const m=JSON.parse(payload.toString()),send=value=>route.send(JSON.stringify(value));
    if(!m.op)send({type:'ready',role:'writer'});
@@ -52,47 +53,51 @@ async function hintBehavior(browser,base,width,variant){
   const docs=page.getByText(doc,{exact:true}).first();
   const signature=page.locator(mobile?'.editor-signature-help':'.parameter-hints-widget.visible').filter({hasText:sig}).first();
   await goToEntry(page,input);
-  const started=performance.now();
-  await page.keyboard.type('Unique');
-  await completion.getByText(hint,{exact:true}).waitFor({timeout:10000});
-  const completionMs=performance.now()-started;
-  await docs.waitFor({timeout:10000});
-  const docsMs=performance.now()-started;
-  await page.keyboard.press('Escape');
-  await completion.waitFor({state:'hidden'});
-  await page.keyboard.type('FixtureCall(');
-  await signature.waitFor({timeout:10000});
-  await page.keyboard.press('Escape');
-  // Native Chromium composition: a provisional IME fragment is not an auto-popup trigger.
-  await goToEntry(page,input);
-  const cdp=await context.newCDPSession(page);
-  reads=[];
-  await cdp.send('Input.imeSetComposition',{text:'zhong',selectionStart:5,selectionEnd:5});
-  await page.waitForTimeout(250);
-  assert(!reads.includes('completion')&&!reads.includes('signature'),'provisional IME text must not send hint requests');
-  await cdp.send('Input.insertText',{text:'中'});
-  await cdp.detach();
-  await page.keyboard.press('Escape');
-  const workspace=page.locator('.java-file-workspace').first();
-  await workspace.getByRole('button',{name:'编辑器设置',exact:true}).click();
-  const dialog=page.getByRole('dialog',{name:'编辑器设置',exact:true});
-  for(const name of ['键入时显示补全','键入时显示参数与重载','自动展开补全文档']){
-   await dialog.getByRole('checkbox',{name,exact:true}).uncheck();
+  if(auto){
+   const started=performance.now();
+   await page.keyboard.type('Unique');
+   await completion.getByText(hint,{exact:true}).waitFor({timeout:10000});
+   const completionMs=performance.now()-started;
+   await docs.waitFor({timeout:10000});
+   const docsMs=performance.now()-started;
+   await page.keyboard.press('Escape');
+   await completion.waitFor({state:'hidden'});
+   await page.keyboard.type('FixtureCall(');
+   await signature.waitFor({timeout:10000});
+   await page.keyboard.press('Escape');
+   // Native Chromium composition: a provisional IME fragment is not an auto-popup trigger.
+   await goToEntry(page,input);
+   const cdp=await context.newCDPSession(page);
+   reads=[];
+   await cdp.send('Input.imeSetComposition',{text:'zhong',selectionStart:5,selectionEnd:5});
+   await page.waitForTimeout(250);
+   assert(!reads.includes('completion')&&!reads.includes('signature'),'provisional IME text must not send hint requests');
+   await cdp.send('Input.insertText',{text:'中'});
+   await cdp.detach();
+   await page.keyboard.press('Escape');
+   assert.deepEqual(errors,[]);
+   console.log(JSON.stringify({width,language:variant.file,completionMs,docsMs,fixture:'native browser, isolated WS analyzer replies'}));
+   return;
   }
-  await dialog.getByRole('button',{name:'完成',exact:true}).click();
-  await goToEntry(page,input);
-  await page.keyboard.press('Escape');
-  // Reset the test line: Monaco filters server candidates against the typed prefix.
-  await page.keyboard.press('Home');
-  await page.keyboard.press('Shift+End');
-  await page.keyboard.press('Backspace');
   reads=[];
   await page.keyboard.type('Unique');
   await page.waitForTimeout(750);
   assert(!reads.includes('completion'),'completion does not fire on ordinary typing while disabled');
   assert(!await completion.isVisible());
+  // Capture the actual key and source at the cursor, so failures distinguish
+  // viewport focus, Monaco filtering, native command dispatch and the WS reply.
+  await input.evaluate(node=>{window.__manualHintProbe=[];node.addEventListener('keydown',e=>
+   window.__manualHintProbe.push({key:e.key,control:e.ctrlKey,code:e.code}),true);});
   await page.keyboard.press('Control+Space');
-  await completion.getByText(hint,{exact:true}).waitFor({timeout:10000});
+  try{await completion.getByText(hint,{exact:true}).waitFor({timeout:10000});}
+  catch(e){
+   const evidence=await page.evaluate(async m=>{
+    const [,where,source]=await window.__prefsEngine(m);
+    return {nearCursor:source.slice(Math.max(0,where-24),where+4),keys:window.__manualHintProbe,
+     focus:document.activeElement?.className,windowFocus:document.hasFocus()};
+   },mobile);
+   throw new Error('manual completion '+JSON.stringify({width,language:variant.file,reads,evidence}),{cause:e});
+  }
   assert(!await docs.isVisible(),'documentation does not expand automatically while disabled');
   if(mobile){
    await page.getByRole('button',{name:'显示文档',exact:true}).click();
@@ -107,7 +112,7 @@ async function hintBehavior(browser,base,width,variant){
   await page.keyboard.press('Control+Shift+Space');
   await signature.waitFor({timeout:10000});
   assert.deepEqual(errors,[]);
-  console.log(JSON.stringify({width,language:variant.file,completionMs,docsMs,fixture:'native browser, isolated WS analyzer replies'}));
+  console.log(JSON.stringify({width,language:variant.file,manual:true,fixture:'native browser, isolated WS analyzer replies'}));
  }finally{await context.close();}
 }
 
@@ -339,6 +344,6 @@ async function runCase(browser,base,width,artifacts){
   browser=await chromium.launch({headless:true,...(process.env.SMARTCOURSE_CHROMIUM_EXECUTABLE?
    {executablePath:process.env.SMARTCOURSE_CHROMIUM_EXECUTABLE}:{})});
   for(const width of [1440,320,390])await runCase(browser,base,width,artifacts);
-  for(const width of [1440,390])for(const variant of Object.values(variants))await hintBehavior(browser,base,width,variant);
+  for(const width of [1440,390])for(const variant of Object.values(variants))for(const auto of [true,false])await hintBehavior(browser,base,width,variant,auto);
  }finally{await browser?.close();await vite.close();fs.rmSync(cacheDir,{force:true,recursive:true});}
 })().catch(e=>{console.error(e);process.exitCode=1;});
