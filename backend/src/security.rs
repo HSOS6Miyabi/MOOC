@@ -123,6 +123,9 @@ const EXTENSIONS: &[&str] = &[
     "avif", "pdf", "docx", "pptx", "xlsx", "mp4", "webm", "mov", "vtt", "java", "txt", "zip",
 ];
 const ROLES: &[&str] = &["admin", "teacher", "student"];
+const DEFAULT_BROWSER_SESSION_HOURS: i32 = 30 * 24;
+const MAX_BROWSER_SESSION_HOURS: i32 = 90 * 24;
+
 const IP_HEADER: &str = "x-smartcourse-internal-peer";
 const METHOD_HEADER: &str = "x-smartcourse-internal-login-method";
 
@@ -163,7 +166,7 @@ impl Default for Policy {
             login_account_limit: 20,
             login_window_seconds: 60,
             trusted_proxies: vec![],
-            session_hours: 8,
+            session_hours: DEFAULT_BROWSER_SESSION_HOURS,
             confirm_all_roles: false,
             tokens_enabled: true,
             token_max_days: 90,
@@ -193,7 +196,7 @@ impl Policy {
         if !(1..=100000).contains(&self.login_ip_limit)
             || !(1..=10000).contains(&self.login_account_limit)
             || !(10..=3600).contains(&self.login_window_seconds)
-            || !(1..=168).contains(&self.session_hours)
+            || !(1..=MAX_BROWSER_SESSION_HOURS).contains(&self.session_hours)
             || !(1..=90).contains(&self.token_max_days)
             || !(1..=100).contains(&self.token_max_per_user)
             || !(1..=8192).contains(&self.upload_max_mib)
@@ -1175,6 +1178,22 @@ mod tests {
         assert!(p.upload("teacher", "a.pdf", 100).is_err());
         p.login_ip_limit = 0;
         assert!(p.validate().is_err());
+    }
+
+    #[test]
+    fn browser_session_policy_uses_a_long_default_without_overriding_saved_limits() {
+        assert_eq!(decode(json!({})).unwrap().session_hours, 720);
+        let short = decode(json!({"session_hours": 8})).unwrap();
+        assert_eq!(short.session_hours, 8);
+        assert!(short.validate().is_ok());
+
+        for (hours, valid) in [(0, false), (1, true), (2160, true), (2161, false)] {
+            let policy = Policy {
+                session_hours: hours,
+                ..Policy::default()
+            };
+            assert_eq!(policy.validate().is_ok(), valid);
+        }
     }
 
     #[test]

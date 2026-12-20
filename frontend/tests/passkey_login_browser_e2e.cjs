@@ -39,6 +39,11 @@ function totp(secret,step){
 function response(page,route){
  return page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1'+route&&r.request().method()==='POST');
 }
+async function persistentSession(context,label){
+ const cookie=(await context.cookies(origin.origin)).find(c=>c.name==='smartcourse_session');
+ const remaining=(cookie?.expires??0)-Date.now()/1000;
+ check(label,Boolean(cookie?.httpOnly&&cookie.sameSite==='Lax'&&remaining>=30*24*3600-30&&remaining<=30*24*3600));
+}
 async function passwordLogin(page){
  await page.goto(root+'/login');
  await page.getByPlaceholder('请输入用户名').fill(loginName);
@@ -46,6 +51,7 @@ async function passwordLogin(page){
  const finish=response(page,'/auth/local');
  await page.locator('form button[type="submit"]').click();
  check('real local-password primary sign-in',(await finish).status()===200);
+ await persistentSession(page.context(),'password login has a persistent thirty-day HttpOnly session');
  await page.locator('.shell').waitFor();
 }
 const passkeyButton=page=>page.getByRole('group',{name:'登录方式',exact:true}).getByRole('button',{name:'通行密钥',exact:true});
@@ -120,6 +126,7 @@ async function profile(page){
   const ephemeral=(await startResult.headersArray()).find(h=>h.name.toLowerCase()==='set-cookie')?.value||'';
   check('single-use challenge cookie marked HttpOnly and SameSite',/HttpOnly/i.test(ephemeral)&&/SameSite=Strict/i.test(ephemeral));
   check('active credential directly signs in with real native authenticator',(await direct).status()===200);
+  await persistentSession(context,'passkey login has a persistent thirty-day HttpOnly session');
   await page.locator('.shell').waitFor();
   const me=await (await request(context,'/me')).json();
   check('real route issues the exact account session',me.user.id===user);

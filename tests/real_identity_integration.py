@@ -346,6 +346,17 @@ def ldap_login():
     return browser, user
 
 
+def session_cookie(browser, *, verify_duration=False):
+    cookie = next(cookie for cookie in browser.cookies if cookie.name == "smartcourse_session")
+    check("Session cookie is persistent and HTTP-only",
+          not cookie.discard and cookie.has_nonstandard_attr("HttpOnly"))
+    if verify_duration:
+        remaining = cookie.expires - time.time()
+        check("Default session lasts thirty days",
+              30 * 24 * 3600 - 30 <= remaining <= 30 * 24 * 3600)
+    return cookie.value
+
+
 def profile(user, expected, label):
     check(label, tuple(user[key] for key in ("username", "display_name", "email", "student_no", "department")) ==
           (CANONICAL, *expected))
@@ -365,6 +376,8 @@ def main():
 
         cas_browser, cas_user = cas_login(replay=True)
         ldap_browser, ldap_user = ldap_login()
+        original_cas_cookie = session_cookie(cas_browser, verify_duration=True)
+        original_ldap_cookie = session_cookie(ldap_browser, verify_duration=True)
         expected = ("Directory Student", ALIAS, "REAL-001", "Teaching Lab")
         profile(cas_user, expected, "CAS principal resolves through LDAP to the canonical identity and mapped attributes")
         profile(ldap_user, expected, "LDAP alias resolves to canonical identity and mapped attributes")
@@ -493,11 +506,33 @@ INSERT INTO secure_exam_participants(policy_id,user_id) VALUES('{policy}','{user
         sql(f"UPDATE users SET display_name='Local Name',email='',student_no='',department='Local Department' WHERE id='{user_id}'")
         app = start_app(mode, endpoint)
         try:
+            for provider, browser, original in (
+                ("CAS", cas_browser, original_cas_cookie),
+                ("LDAP", ldap_browser, original_ldap_cookie),
+            ):
+                check(f"{mode}: {provider} cookie survives a fresh API process using the same database",
+                      browser.api("/me")["user"]["id"] == user_id and
+                      session_cookie(browser) == original)
             _, user = cas_login(endpoint=endpoint)
             profile(user, expected, mode + ": CAS login applies the configured synchronization strategy")
             _, user = ldap_login()
             profile(user, expected, mode + ": LDAP login applies the configured synchronization strategy")
             check(mode + ": no duplicate user record", user["id"] == user_id)
+            if mode == "preserve":
+                status, _, _ = cas_browser.request(
+                    APP + "/api/v1/auth/logout", {}, headers={"Origin": APP},
+                )
+                check("The explicit logout route succeeds", status == 204)
+                replay = Browser().request(APP + "/api/v1/me", headers={
+                    "Cookie": "smartcourse_session=" + original_cas_cookie,
+                })
+                check("Logging out revokes the original cookie even after two process replacements",
+                      replay[0] == 401)
+                assert re.fullmatch(r"[0-9a-f]{64}", original_ldap_cookie)
+                sql(f"UPDATE sessions SET expires_at=now()-interval '1 second' WHERE token='{original_ldap_cookie}'")
+                replay = ldap_browser.request(APP + "/api/v1/me")
+                check("An expired database session is rejected even while its cookie is still present",
+                      replay[0] == 401)
         finally:
             stop(app)
 
