@@ -2,7 +2,6 @@
 import argparse
 import json
 import math
-import os
 import secrets
 import statistics
 import subprocess
@@ -110,8 +109,9 @@ def run_case(image, arm, language, target, repeats):
                 if ready.code != 409:
                     raise
                 break
-            except (TimeoutError, urllib.error.URLError):
+            except (TimeoutError, ConnectionError, urllib.error.URLError):
                 if time.monotonic() >= deadline:
+                    print(docker("logs", "--tail", "30", container))
                     raise
                 time.sleep(0.10)
             else:

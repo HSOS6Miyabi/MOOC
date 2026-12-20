@@ -8,32 +8,35 @@ jobs:
   measure:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {language: java, target: 25}
-          - {language: kotlin, target: 25}
-          - {language: python, target: 25}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - uses: docker/setup-buildx-action@v3
-      - name: Build exact pinned editor worker
-        run: >-
-          docker buildx build --load --target worker
-          --build-context runtime=deploy/windows-judge
-          -t sc-worker-latency:fixture deploy/editor-analysis
-      - name: Measure isolated real worker with and without baked startup caches
+      - name: Build exact pinned editor worker once for all three profiles
+        shell: bash
         run: |
-          python -m py_compile tests/java-judge/editor_worker_latency.py
+          for delay in 0 10 30; do
+            sleep "$delay"
+            if docker buildx build --load --target worker --build-context runtime=deploy/windows-judge -t sc-worker-latency:fixture deploy/editor-analysis; then
+              exit 0
+            fi
+          done
+          exit 1
+      - name: Measure real isolated language workers
+        shell: bash
+        run: |
           set -o pipefail
-          python tests/java-judge/editor_worker_latency.py --image sc-worker-latency:fixture \
-            --language ${{ matrix.language }} --target ${{ matrix.target }} \
-            | tee editor-worker-result.json
+          python -m py_compile tests/java-judge/editor_worker_latency.py
+          status=0
+          for language in java kotlin python; do
+            python tests/java-judge/editor_worker_latency.py --image sc-worker-latency:fixture \
+              --language "$language" --target 25 | tee "editor-worker-${language}.json" || status=1
+          done
+          exit "$status"
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: fixture-editor-worker-${{ matrix.language }}-${{ matrix.target }}
-          path: editor-worker-result.json
-          if-no-files-found: error
+          name: fixture-editor-worker-latency
+          path: editor-worker-*.json
+          if-no-files-found: ignore
