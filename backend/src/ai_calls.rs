@@ -72,7 +72,9 @@ async fn list(
     };
     let total_dates = range.sql("r.created_at", 5);
     let page_dates = range.sql("r.created_at", 7);
-    let from = format!("FROM ai_model_usage r LEFT JOIN users u ON u.id=r.user_id LEFT JOIN classes c ON c.id=r.class_id WHERE {default_dates} AND ($2='' OR (CASE WHEN r.status='pending' AND r.created_at<now()-interval '15 minutes' THEN 'interrupted' ELSE r.status END)=$2) AND ($3='' OR r.feature=$3) AND strpos(lower(concat_ws(' ',r.id::text,r.request_group::text,r.job_id::text,r.provider_name,r.model,u.username,u.display_name,c.name,r.error_code)),lower($4))>0");
+    let from = format!(
+        "FROM ai_model_usage r LEFT JOIN users u ON u.id=r.user_id LEFT JOIN classes c ON c.id=r.class_id WHERE {default_dates} AND ($2='' OR (CASE WHEN r.status='pending' AND r.created_at<now()-interval '15 minutes' THEN 'interrupted' ELSE r.status END)=$2) AND ($3='' OR r.feature=$3) AND strpos(lower(concat_ws(' ',r.id::text,r.request_group::text,r.job_id::text,r.provider_name,r.model,u.username,u.display_name,c.name,r.error_code)),lower($4))>0"
+    );
     let total: i64 = sqlx::query_scalar(&format!("SELECT count(*) {from} AND {total_dates}"))
         .bind(days)
         .bind(&status)

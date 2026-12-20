@@ -394,7 +394,7 @@ async fn audit(
         .bind(range.from)
         .bind(range.until)
         .fetch_one(&app.db)
-            .await?
+        .await?
     } else {
         let dates = range.sql("a.created_at", 3);
         sqlx::query_scalar(&format!("SELECT count(*) FROM audit_log a LEFT JOIN users u ON u.id=a.actor_id WHERE strpos(lower(a.action||' '||COALESCE(u.username,'')||' '||COALESCE(u.display_name,'')),lower($1))>0 AND ($2='' OR strpos(lower(a.action),lower($2))>0) AND {dates}")).bind(&search).bind(&secondary).bind(range.from).bind(range.until).fetch_one(&app.db).await?

@@ -459,8 +459,7 @@ mod utc_log_day_tests {
 
     #[test]
     fn only_supplied_bounds_need_a_timestamp_comparison() {
-        let dates: UtcLogDays =
-            serde_json::from_value(json!({"date_to":"2004-02-29"})).unwrap();
+        let dates: UtcLogDays = serde_json::from_value(json!({"date_to":"2004-02-29"})).unwrap();
         let bounds = dates.bounds().unwrap();
         assert_eq!(
             bounds.sql("r.created_at", 2),
@@ -472,8 +471,6 @@ mod utc_log_day_tests {
         }))
         .unwrap();
         assert!(reversed.bounds().is_err());
-        assert!(
-            serde_json::from_value::<UtcLogDays>(json!({"date_from":"2003-02-29"})).is_err()
-        );
+        assert!(serde_json::from_value::<UtcLogDays>(json!({"date_from":"2003-02-29"})).is_err());
     }
 }
