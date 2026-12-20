@@ -1,0 +1,54 @@
+name: Isolated judge compile-once proof
+
+on:
+  push:
+    branches:
+      - dot/verify-sc-compile-once-fixture-18729ae
+
+permissions:
+  contents: read
+
+jobs:
+  exact-windows-language-tools:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Check official pinned Windows Temurin and Kotlin
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $lock = Get-Content -Raw deploy/windows-judge/runtime-lock.json | ConvertFrom-Json
+          if ($lock.jdk25.version -ne '25.0.5.1+2' -or $lock.kotlin.version -ne '2.5.0') {
+            throw 'unexpected runtime lock; this fixture must measure exact release versions'
+          }
+          $d = Join-Path $env:RUNNER_TEMP sc-judge-tools
+          New-Item -ItemType Directory -Path $d | Out-Null
+          foreach ($part in @('jdk25', 'kotlin')) {
+            $archive = Join-Path $d "$part.zip"
+            $found = $lock.PSObject.Properties[$part].Value
+            Invoke-WebRequest -Uri $found.source -OutFile $archive -TimeoutSec 180
+            if ((Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash.ToLowerInvariant() -ne $found.sha256) {
+              throw "official archive digest differs: $part"
+            }
+            Expand-Archive -LiteralPath $archive -DestinationPath (Join-Path $d $part)
+          }
+          $root = Get-ChildItem -LiteralPath (Join-Path $d jdk25) -Directory
+          if (@($root).Count -ne 1) { throw 'official JDK archive root differs' }
+          $java = Join-Path $root[0].FullName 'bin/java.exe'
+          $kotlin = Join-Path $d 'kotlin/kotlinc/lib'
+          if (-not (Test-Path -LiteralPath $java) -or -not (Test-Path -LiteralPath (Join-Path $kotlin 'kotlin-stdlib.jar'))) {
+            throw 'locked compiler paths differ'
+          }
+          python -I tests/java-judge/compile_once_fixture.py --java $java --kotlin-lib $kotlin --target 25 --expected-jdk 25.0.5.1 --expected-kotlin 2.5.0 --samples 4 --artifact compile-once-fixture.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v6
+        with:
+          name: exact-windows-tools-process-proof
+          path: compile-once-fixture.json
+          if-no-files-found: error
