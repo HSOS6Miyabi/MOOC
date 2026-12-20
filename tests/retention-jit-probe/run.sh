@@ -67,7 +67,7 @@ bench() {
     printf '\\timing on\nSELECT maintain_asset_retention(48,30);\n\\timing off\n'
     if [[ $scenario == mixed ]]; then cat tests/retention-jit-probe/mixed-check.sql
     else cat <<'CHECK'
-DO $ BEGIN IF EXISTS(SELECT FROM storage_deletions) THEN RAISE EXCEPTION 'unexpected deletion'; END IF; END $;
+DO $check$ BEGIN IF EXISTS(SELECT FROM storage_deletions) THEN RAISE EXCEPTION 'unexpected deletion'; END IF; END $check$;
 CHECK
     fi
     cat <<'SQL'
