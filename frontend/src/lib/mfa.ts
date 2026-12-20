@@ -19,12 +19,15 @@ function descriptors(values:Descriptor[]|undefined){
  return values?.map(value=>({...value,id:decode(value.id)}));
 }
 function credential(value:Credential|null):PublicKeyCredential{
- if(!(value instanceof PublicKeyCredential))throw new Error('未取得有效的 Passkey 响应。');
+ if(!(value instanceof PublicKeyCredential))throw new Error('未取得有效的通行密钥响应。');
  return value;
 }
 export function supportsPasskey(){return window.isSecureContext&&typeof PublicKeyCredential!=='undefined'&&!!navigator.credentials;}
-export async function registerPasskey(body:{name:string;enrollment_token:string},signal?:AbortSignal){
- if(!supportsPasskey())throw new Error('当前浏览器或站点不支持 Passkey。');
+export async function renamePasskey(id:string,name:string,signal?:AbortSignal){
+ await request(`/me/mfa/factors/${encodeURIComponent(id)}`,'PATCH',{name},signal);
+}
+export async function registerPasskey(body:{name?:string;enrollment_token:string},signal?:AbortSignal){
+ if(!supportsPasskey())throw new Error('当前浏览器或站点不支持通行密钥。');
  const start=await request<Challenge<Creation>>('/me/mfa/passkey/start','POST',body,signal);
  const data=start.options.publicKey;
  const result=credential(await navigator.credentials.create({signal,publicKey:{...data,challenge:decode(data.challenge),user:{...data.user,id:decode(data.user.id)},excludeCredentials:descriptors(data.excludeCredentials)}}));
@@ -32,7 +35,7 @@ export async function registerPasskey(body:{name:string;enrollment_token:string}
  await request('/me/mfa/passkey/finish','POST',{challenge_id:start.challenge_id,credential:{id:result.id,rawId:encode(result.rawId),type:result.type,response:{clientDataJSON:encode(response.clientDataJSON),attestationObject:encode(response.attestationObject),transports:response.getTransports?.()},extensions:result.getClientExtensionResults()}},signal);
 }
 export async function authenticatePasskey(signal?:AbortSignal){
- if(!supportsPasskey())throw new Error('当前浏览器或站点不支持 Passkey。');
+ if(!supportsPasskey())throw new Error('当前浏览器或站点不支持通行密钥。');
  const start=await request<Challenge<Assertion>>('/me/mfa/verify/passkey/start','POST',{},signal);
  const data=start.options.publicKey;
  const result=credential(await navigator.credentials.get({signal,publicKey:{...data,challenge:decode(data.challenge),allowCredentials:descriptors(data.allowCredentials)}}));

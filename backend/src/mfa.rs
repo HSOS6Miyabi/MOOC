@@ -5,7 +5,7 @@ use crate::{
 use axum::{
     Json, Router,
     extract::{Path, State},
-    http::{HeaderMap, HeaderValue, Method, StatusCode},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, header::USER_AGENT},
     routing::{delete, get, post},
 };
 use base64::{
@@ -43,7 +43,10 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/me/mfa/verify/passkey/finish", post(authenticate_finish))
         .route("/me/mfa/verify/recovery", post(verify_recovery))
         .route("/me/mfa/recovery", post(recovery_codes))
-        .route("/me/mfa/factors/{id}", delete(remove_factor))
+        .route(
+            "/me/mfa/factors/{id}",
+            delete(remove_factor).patch(rename_passkey),
+        )
 }
 
 fn loopback(url: &Url) -> bool {
@@ -97,7 +100,7 @@ fn webauthn(app: &App, headers: &HeaderMap) -> Result<Webauthn> {
                 .timeout(Duration::from_secs(300))
                 .build()
         })
-        .map_err(|_| bad("当前站点地址不支持 Passkey"))
+        .map_err(|_| bad("当前站点地址不支持通行密钥"))
 }
 
 fn needed() -> Error {
@@ -436,6 +439,61 @@ fn label(body: &Value, default: &str) -> Result<String> {
     Ok(name.to_owned())
 }
 
+// Derive a display name at enrollment without persisting the UA. Only
+// fixed, familiar labels may leave this function, even for a spoofed UA.
+fn passkey_device_name(user_agent: Option<&str>) -> String {
+    let Some(raw) = user_agent.filter(|value| value.len() <= 1024) else {
+        return "通行密钥".into();
+    };
+    let ua = raw.to_ascii_lowercase();
+    let device = if ua.contains("ipad") {
+        Some("iPad")
+    } else if ua.contains("iphone") || ua.contains("ipod") {
+        Some("iPhone")
+    } else if ua.contains("android") {
+        Some("Android")
+    } else if ua.contains("windows") {
+        Some("Windows")
+    } else if ua.contains("macintosh") || ua.contains("mac os x") {
+        Some("Mac")
+    } else if ua.contains("cros") {
+        Some("Chromebook")
+    } else if ua.contains("linux") {
+        Some("Linux")
+    } else {
+        None
+    };
+    let browser = if ["edg/", "edge/", "edga/", "edgios/"]
+        .iter()
+        .any(|v| ua.contains(v))
+    {
+        Some("Edge")
+    } else if ua.contains("opr/") || ua.contains("opera/") {
+        Some("Opera")
+    } else if ua.contains("firefox/") || ua.contains("fxios/") {
+        Some("Firefox")
+    } else if ua.contains("chrome/") || ua.contains("crios/") || ua.contains("chromium/") {
+        Some("Chrome")
+    } else if ua.contains("safari/") && ua.contains("version/") {
+        Some("Safari")
+    } else {
+        None
+    };
+    match (device, browser) {
+        (Some(device), Some(browser)) => format!("{device} · {browser}"),
+        (Some(value), None) | (None, Some(value)) => format!("{value} 通行密钥"),
+        (None, None) => "通行密钥".into(),
+    }
+}
+
+fn passkey_label(body: &Value, default: &str) -> Result<String> {
+    let name = label(body, default)?;
+    if name.chars().any(char::is_control) {
+        return Err(bad("通行密钥名称不能包含控制字符"));
+    }
+    Ok(name)
+}
+
 async fn challenge(
     connection: &mut PgConnection,
     token: &str,
@@ -643,8 +701,21 @@ async fn passkey_start(
             &user.display_name,
             Some(keys.iter().map(|key| key.cred_id().clone()).collect()),
         )
-        .map_err(|_| bad("无法创建 Passkey 登记请求"))?;
-    let id=challenge(&mut tx,token,"register",json!({"state":as_json(state)?,"name":label(&body,"Passkey")?,"admin_bootstrap":role=="admin"&&ctx.factors==0})).await?;
+        .map_err(|_| bad("无法创建通行密钥绑定请求"))?;
+    let default_name = passkey_device_name(
+        headers
+            .get(USER_AGENT)
+            .and_then(|value| value.to_str().ok()),
+    );
+    let name = if body["name"]
+        .as_str()
+        .is_none_or(|name| name.trim().is_empty())
+    {
+        default_name
+    } else {
+        passkey_label(&body, &default_name)?
+    };
+    let id=challenge(&mut tx,token,"register",json!({"state":as_json(state)?,"name":name,"admin_bootstrap":role=="admin"&&ctx.factors==0})).await?;
     tx.commit().await?;
     Ok(Json(json!({"challenge_id":id,"options":as_json(options)?})))
 }
@@ -662,16 +733,16 @@ async fn passkey_finish(
     let response: RegisterPublicKeyCredential = from_json(body["credential"].clone())?;
     let key = webauthn(&app, &headers)?
         .finish_passkey_registration(&response, &state)
-        .map_err(|_| bad("Passkey 登记验证失败"))?;
+        .map_err(|_| bad("通行密钥绑定验证失败"))?;
     let credential_id: &[u8] = key.cred_id().as_ref();
     let mut tx = app.db.begin().await?;
     let (role, ctx) = context(&mut tx, user.id, token).await?;
     enrollment_allowed(&role, &ctx, value["admin_bootstrap"] == true)?;
     let result=sqlx::query("INSERT INTO mfa_factors(id,user_id,kind,name,credential_id,credential,last_counter) VALUES($1,$2,'passkey',$3,$4,$5,0) ON CONFLICT DO NOTHING")
-        .bind(Uuid::new_v4()).bind(user.id).bind(label(&value,"Passkey")?).bind(credential_id).bind(as_json(&key)?)
+        .bind(Uuid::new_v4()).bind(user.id).bind(passkey_label(&value,"通行密钥")?).bind(credential_id).bind(as_json(&key)?)
         .execute(&mut *tx).await?;
     if result.rows_affected() != 1 {
-        return Err(bad("该 Passkey 已登记"));
+        return Err(bad("这把通行密钥已绑定"));
     }
     let out = promote(
         &mut tx,
@@ -700,11 +771,11 @@ async fn authenticate_start(
     verification_allowed(&ctx)?;
     let keys = passkeys(&mut tx, user.id).await?;
     if keys.is_empty() {
-        return Err(bad("尚未登记 Passkey"));
+        return Err(bad("尚未绑定通行密钥"));
     }
     let (options, state) = webauthn(&app, &headers)?
         .start_passkey_authentication(&keys)
-        .map_err(|_| bad("无法创建 Passkey 验证请求"))?;
+        .map_err(|_| bad("无法创建通行密钥验证请求"))?;
     let id = challenge(&mut tx, token, "authenticate", as_json(state)?).await?;
     tx.commit().await?;
     Ok(Json(json!({"challenge_id":id,"options":as_json(options)?})))
@@ -729,7 +800,7 @@ async fn authenticate_finish(
     }
     let result = webauthn(&app, &headers)?
         .finish_passkey_authentication(&response, &state)
-        .map_err(|_| bad("Passkey 验证失败"))?;
+        .map_err(|_| bad("通行密钥验证失败"))?;
     if !result.user_verified() {
         return Err(forbidden());
     }
@@ -741,7 +812,7 @@ async fn authenticate_finish(
         .bind(user.id).bind(id).fetch_optional(&mut *tx).await?.ok_or_else(forbidden)?;
     let counter = i64::from(result.counter());
     if (counter != 0 || last != 0) && counter <= last {
-        return Err(bad("Passkey 验证计数异常"));
+        return Err(bad("通行密钥验证计数异常"));
     }
     let mut key: Passkey = from_json(stored)?;
     if key.update_credential(&result).is_none() {
@@ -843,6 +914,41 @@ async fn verify_recovery(
     Ok((out, Json(json!({"ok":true}))))
 }
 
+async fn rename_passkey(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(body): Json<Value>,
+) -> Result<StatusCode> {
+    let user = browser(&app, &headers, true).await?;
+    let name = passkey_label(&body, "")?;
+    let mut tx = app.db.begin().await?;
+    let (_, ctx) = context(&mut tx, user.id, auth::session_token(&headers)).await?;
+    if !ctx.fresh {
+        return Err(needed());
+    }
+    let updated =
+        sqlx::query("UPDATE mfa_factors SET name=$3 WHERE id=$1 AND user_id=$2 AND kind='passkey'")
+            .bind(id)
+            .bind(user.id)
+            .bind(name)
+            .execute(&mut *tx)
+            .await?;
+    if updated.rows_affected() != 1 {
+        return Err(missing());
+    }
+    audit(&mut tx, user.id, "mfa_passkey_renamed").await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(FromRow)]
+struct AlternativeFactor {
+    kind: String,
+    credential: Option<Value>,
+    secret: Option<Vec<u8>>,
+}
+
 async fn remove_factor(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
@@ -857,6 +963,32 @@ async fn remove_factor(
     }
     if ctx.factors <= 1 {
         return Err(bad("请先登记另一种认证方式"));
+    }
+    // Do not count a factor this deployment cannot verify as a fallback.
+    // The locked user row serializes this test with enrollment/removal.
+    let others: Vec<AlternativeFactor> = sqlx::query_as(
+        "SELECT kind,credential,secret FROM mfa_factors WHERE user_id=$1 AND id<>$2",
+    )
+    .bind(user.id)
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let passkey_ready = webauthn(&app, &headers).is_ok();
+    let totp_key = encryption_key().ok();
+    if !others.into_iter().any(|factor| match factor.kind.as_str() {
+        "passkey" => {
+            passkey_ready
+                && factor
+                    .credential
+                    .is_some_and(|value| from_json::<Passkey>(value).is_ok())
+        }
+        "totp" => totp_key
+            .as_ref()
+            .zip(factor.secret.as_deref())
+            .is_some_and(|(key, secret)| unseal(key, user.id, secret).is_ok()),
+        _ => false,
+    }) {
+        return Err(bad("请先登记另一种可用的认证方式"));
     }
     let result = sqlx::query("DELETE FROM mfa_factors WHERE id=$1 AND user_id=$2")
         .bind(id)
@@ -952,6 +1084,43 @@ mod tests {
             assert!(!sensitive_management(path), "{path}");
         }
     }
+    #[test]
+    fn passkey_name_is_short_and_does_not_echo_browser_headers() {
+        for (header, expected) in [
+            (
+                "Mozilla/5.0 (Windows NT 10.0) Chrome/120.0 Edg/120.0",
+                "Windows · Edge",
+            ),
+            (
+                "Mozilla/5.0 (Linux; Android 14; private-device) Chrome/120.0",
+                "Android · Chrome",
+            ),
+            (
+                "Mozilla/5.0 (iPhone; CPU iPhone OS) Version/17.1 Safari/604.1",
+                "iPhone · Safari",
+            ),
+            (
+                "Mozilla/5.0 (X11; Linux x86_64) Firefox/123.0",
+                "Linux · Firefox",
+            ),
+            ("private-device-name-from-user-agent", "通行密钥"),
+        ] {
+            assert_eq!(passkey_device_name(Some(header)), expected);
+        }
+        assert_eq!(passkey_device_name(None), "通行密钥");
+        assert_eq!(
+            passkey_device_name(Some(&"Windows".repeat(200))),
+            "通行密钥"
+        );
+        assert_eq!(
+            passkey_label(&json!({"name":"  实验室设备  "}), "").unwrap(),
+            "实验室设备"
+        );
+        assert!(passkey_label(&json!({"name":""}), "").is_err());
+        assert!(passkey_label(&json!({"name":"不合法\u{0000}名称"}), "").is_err());
+        assert!(passkey_label(&json!({"name":"密".repeat(101)}), "").is_err());
+    }
+
     #[test]
     fn rfc_totp_and_replay() {
         let secret = b"12345678901234567890";

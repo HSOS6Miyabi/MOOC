@@ -484,7 +484,7 @@ export interface ApiMethodMap {
   "/me/local-credentials": "GET";
   "/me/local-credentials/password": "POST";
   "/me/mfa": "GET";
-  "/me/mfa/factors/{id}": "DELETE";
+  "/me/mfa/factors/{id}": "PATCH" | "DELETE";
   "/me/mfa/passkey/finish": "POST";
   "/me/mfa/passkey/start": "POST";
   "/me/mfa/recovery": "POST";

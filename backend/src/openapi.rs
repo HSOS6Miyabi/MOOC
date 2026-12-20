@@ -64,7 +64,7 @@ fn build() -> Value {
         ("/me/mfa/verify/passkey/finish", "post", "Identity"),
         ("/me/mfa/verify/recovery", "post", "Identity"),
         ("/me/mfa/recovery", "post", "Identity"),
-        ("/me/mfa/factors/{id}", "delete", "Identity"),
+        ("/me/mfa/factors/{id}", "patch delete", "Identity"),
         ("/me/profile", "get patch", "Identity"),
         ("/me/profile/avatar", "post delete", "Identity"),
         ("/me/profile/email", "post", "Identity"),

@@ -23,3 +23,11 @@
 .mfa-dialog{max-width:min(520px,calc(100vw - 24px))}
 @media(max-width:500px){.mfa-entry{align-content:start;padding-top:24px}.mfa-factor{grid-template-columns:auto minmax(0,1fr)}.mfa-factor button{grid-column:2;justify-self:start}.mfa-methods>button{flex:1 1 auto}}
 .mfa-dialog .mfa-cancel{display:block;width:100%;margin-top:12px}
+
+.mfa-key-heading{display:flex;justify-content:space-between;gap:10px;align-items:flex-start;flex-wrap:wrap}
+.mfa-key-heading select{min-height:44px}
+.mfa-factor-copy{min-width:0;overflow-wrap:anywhere}
+.mfa-factor-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;min-width:0}
+.mfa-factor-actions button,.mfa-key-edit button,.mfa-key-edit input{min-height:44px}
+.mfa-key-edit{grid-column:2/-1;display:grid;min-width:0;gap:8px}
+@media(max-width:500px){.mfa-factor-actions{grid-column:2;justify-content:flex-start}.mfa-key-edit{grid-column:1/-1}}
