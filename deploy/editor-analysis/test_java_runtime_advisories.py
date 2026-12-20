@@ -71,6 +71,11 @@ ORDER = """class Main {
     int initializer() { return (new int[]{1/0})[2]; } // element
     int dimension() { return (new int[1/0][-1]).length; } // dimension
     void simpleQuietRhs() { (new int[0])[3] = 7; } // still-bounds
+    int parenthesizedWrite() { return ((new int[0])[-1]) = 1/0; } // wrapped-right
+    int doubleWrappedWrite() { return (((new int[0])[3])) = 1/0; } // twice-wrapped-right
+    int wrappedQuietRhs() { return (((new int[0])[3])) = 7; } // wrapped-bounds
+    int wrappedCompound() { return (((new int[0])[3])) /= 0; } // wrapped-compound
+    int wrappedReadOnRight() { return ((new int[1])[0]) = ((new int[0])[4]); } // wrapped-read
 }
 """
 ORDERED_WARNING = {
@@ -81,6 +86,11 @@ ORDERED_WARNING = {
     "element": ("Integer division by zero.", "/0", 1, 1),
     "dimension": ("Integer division by zero.", "/0", 1, 1),
     "still-bounds": ("Array index 3 is outside the length 0", "[3]", 1, 1),
+    "wrapped-right": ("Integer division by zero.", "/0", 1, 1),
+    "twice-wrapped-right": ("Integer division by zero.", "/0", 1, 1),
+    "wrapped-bounds": ("Array index 3 is outside the length 0", "[3]", 1, 1),
+    "wrapped-compound": ("Array index 3 is outside the length 0", "[3]", 1, 1),
+    "wrapped-read": ("Array index 4 is outside the length 0", "[4]", 1, 1),
 }
 
 

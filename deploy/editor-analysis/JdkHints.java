@@ -423,18 +423,26 @@ public final class JdkHints {
 
    @Override public Void visitArrayAccess(ArrayAccessTree node,Void unused){
      if(earlierAdvisory(node.getExpression(),unused)||earlierAdvisory(node.getIndex(),unused))return null;
-     TreePath path=getCurrentPath(),parent=path.getParentPath();
+     TreePath path=getCurrentPath(),variable=path,parent=path.getParentPath();
+     // Parentheses around a simple assignment's array variable do not change when it is checked.
+     while(parent!=null&&parent.getLeaf() instanceof ParenthesizedTree wrapped&&wrapped.getExpression()==variable.getLeaf()) {
+       variable=parent;
+       parent=parent.getParentPath();
+     }
      // A plain array assignment tests this access only after evaluating the RHS;
      // compound assignment instead reads the element before its RHS.
-     if(parent==null||!(parent.getLeaf() instanceof AssignmentTree simple)||simple.getVariable()!=node)
+     if(parent==null||!(parent.getLeaf() instanceof AssignmentTree simple)||simple.getVariable()!=variable.getLeaf())
        checkArrayAccess(path,node);
      return null;
    }
 
    @Override public Void visitAssignment(AssignmentTree node,Void unused) {
-     if(node.getVariable() instanceof ArrayAccessTree array) {
-       if(!earlierAdvisory(array,unused)&&!earlierAdvisory(node.getExpression(),unused))
-         checkArrayAccess(child(getCurrentPath(),array),array);
+     TreePath target=child(getCurrentPath(),node.getVariable());
+     while(target.getLeaf() instanceof ParenthesizedTree wrapped)
+       target=child(target,wrapped.getExpression());
+     if(target.getLeaf() instanceof ArrayAccessTree array) {
+       if(!earlierAdvisory(node.getVariable(),unused)&&!earlierAdvisory(node.getExpression(),unused))
+         checkArrayAccess(target,array);
        return null;
      }
      return super.visitAssignment(node,unused);
