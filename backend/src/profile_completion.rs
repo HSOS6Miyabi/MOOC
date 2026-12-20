@@ -232,9 +232,7 @@ async fn complete(
             .await?
             .ok_or_else(forbidden)?;
             if status.verification_required {
-                let audience = verification_url(&app.public_url)?
-                    .origin()
-                    .ascii_serialization();
+                let audience = app_verification_url(&app)?.origin().ascii_serialization();
                 if app.allowed_origins.browser_origin(&headers) != Some(audience.as_str()) {
                     return Err(forbidden());
                 }
