@@ -232,7 +232,7 @@
     "label": "SSO 邮箱验证",
     "kind": "boolean",
     "default": false,
-    "help": "启用后，机构认证账号的邮箱须通过邮件验证码验证。请先配置 SMTP 邮件服务。"
+    "help": "启用后，机构认证账号的邮箱须通过邮件链接验证。请先配置 SMTP 邮件服务和邮箱签名密钥。"
   },
   {
     "group": "integrations",
