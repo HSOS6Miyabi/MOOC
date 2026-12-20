@@ -12,7 +12,7 @@ import {createBrowserRouter,useBlocker,useLocation,useNavigate,useNavigationType
 import {RouterProvider} from 'react-router/dom';
 import {QueryClient,QueryClientProvider,useQuery} from '@tanstack/react-query';
 import {BookOpen,ChevronUp,LogOut,ArrowRight,ShieldCheck,KeyRound,LibraryBig,Menu,X,CalendarDays,UserRound,Plug,Trash2,Bell} from 'lucide-react';
-import {request,ApiError,setMfaChallengeHandler,type User} from './lib/api';
+import {request,ApiError,setMfaChallengeHandler,waitForPendingMfaSessionReply,type User} from './lib/api';
 import {loginWithPasskey,supportsPasskey,type MfaSession} from './lib/mfa';
 import MfaSecurity from './components/MfaSecurity';
 import {ErrorMessage} from './components/ui';
@@ -104,6 +104,7 @@ function App(){
  const createLock=useRef(false),logoutLock=useRef(false);
  const [mfa,setMfa]=useState<MfaSession|null>(null),[stepup,setStepup]=useState(false);
  const challenge=useRef<{promise:Promise<void>;resolve:()=>void;reject:(e:Error)=>void}|null>(null);
+ const [accessStreamRevision,setAccessStreamRevision]=useState(0);
  const mfaPending=!!mfa?.required&&!mfa.verified;
  const [completion,setCompletion]=useState<ProfileCompletion|null>(null),[completionDismissed,setCompletionDismissed]=useState(false);
  const completionBlocked=!exam&&completion?.mode==='required'&&completion.needs_email;
@@ -270,6 +271,16 @@ function App(){
  },[]);
  useEffect(()=>{
   if(!user||mfaPending)return;const change=()=>void refresh();
+  let subscribed=true;
+  const userId=user.id;
+  const sessionEnded=async()=>{
+   // An old-token stream can end before the local MFA response installs its replacement cookie.
+   // Never treat the new session as valid here: re-read /me, including on rejection or timeout.
+   await waitForPendingMfaSessionReply();
+   if(!subscribed||activeUserId.current!==userId)return;
+   await refresh();
+   if(subscribed&&activeUserId.current===userId)setAccessStreamRevision(value=>value+1);
+  };
   const storage=(event:StorageEvent)=>{if(event.key==='smartcourse-access-mode-changed')change();};
   let channel:BroadcastChannel|null=null;
   try{channel=new BroadcastChannel('smartcourse-access-mode');channel.onmessage=change;}catch{}
@@ -297,10 +308,10 @@ function App(){
     }
    }catch{}
    change();
-  },change,()=>notifyAccess({connected:false}),notifySite);
+  },()=>void sessionEnded(),()=>notifyAccess({connected:false}),notifySite);
   window.addEventListener('access-mode-changed',change);window.addEventListener('storage',storage);
-  return()=>{window.removeEventListener('access-mode-changed',change);window.removeEventListener('storage',storage);unsubscribe();channel?.close();};
- },[user?.id,mfaPending]);
+  return()=>{subscribed=false;window.removeEventListener('access-mode-changed',change);window.removeEventListener('storage',storage);unsubscribe();channel?.close();};
+ },[user?.id,mfaPending,accessStreamRevision]);
  const workspaceAvailable=!loading&&!brandingLoading&&!!user&&maintenance.mode!=='blocked'&&!mfaPending&&!completionBlocked;
  const blocker=useBlocker(({currentLocation,nextLocation,historyAction})=>historyAction==='POP'&&!!user&&(!!exam||(currentLocation.key!==nextLocation.key&&!mayLeaveWorkspace())));
  useEffect(()=>{if(blocker.state==='blocked')blocker.reset();},[blocker]);

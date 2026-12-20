@@ -1,3 +1,4 @@
+const verifyMfaSessionRotation=require('./mfa_session_rotation_fixture.cjs');
 const {chromium}=require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE||'playwright');
 const assert=require('node:assert/strict');
 const {createHmac,createHash,randomBytes,randomUUID}=require('node:crypto');
@@ -255,6 +256,7 @@ async function state(context){const r=await api(context,'/me/mfa');assert.equal(
   await capture(teacherPage,'maintenance');
   sql("UPDATE system_settings SET value=jsonb_set(value,'{maintenance_mode}',to_jsonb('off'::text)) WHERE key='security'");
   await teacher.close();
+  await verifyMfaSessionRotation(browser,origin,check);
   console.log('MFA checks: '+results.length);
  }finally{await browser.close();fs.writeFileSync(path.join(output,'results.json'),JSON.stringify({passed:results.length,checks:results},null,2));}
 })().catch(error=>{console.error(error);process.exitCode=1;});

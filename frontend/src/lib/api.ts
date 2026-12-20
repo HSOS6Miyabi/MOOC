@@ -17,6 +17,21 @@ export function notifyAccessModeChanged(){
 let mfaChallengeHandler:(()=>Promise<void>)|null=null;
 export function setMfaChallengeHandler(handler:(()=>Promise<void>)|null){mfaChallengeHandler=handler;}
 
+const mfaSessionReplyPaths=new Set([
+ '/me/mfa/verify/passkey/finish','/me/mfa/verify/totp','/me/mfa/verify/recovery',
+ '/me/mfa/passkey/finish','/me/mfa/totp/finish',
+]);
+const pendingMfaSessionReplies=new Set<Promise<void>>();
+// Only final server requests can rotate the cookie, not opening a dialog or waiting for the authenticator.
+export async function waitForPendingMfaSessionReply(){
+ const pending=Array.from(pendingMfaSessionReplies);
+ if(!pending.length)return;
+ let timer:number|undefined;
+ try{
+  await Promise.race([Promise.all(pending),new Promise<void>(resolve=>{timer=window.setTimeout(resolve,15000);})]);
+ }finally{window.clearTimeout(timer);}
+}
+
 function waitForMfa(handler:()=>Promise<void>,signal?:AbortSignal|null):Promise<void>{
  const cancelled=()=>new DOMException('操作已取消','AbortError');
  if(signal?.aborted)return Promise.reject(cancelled());
@@ -51,7 +66,14 @@ export async function readApiError(response:Response,fallback=`请求失败 (${r
 export async function authorizedFetch(path:string,init:RequestInit):Promise<Response>{
  const send=async()=>{try{return await fetch('/api/v1'+path,init);}catch(error){if(init.signal?.aborted||(error instanceof Error&&error.name==='AbortError'))throw error;throw new ApiError('无法连接服务器，请检查网络连接后重试。',0);}};
  const safe=['GET','HEAD','OPTIONS'].includes((init.method||'GET').toUpperCase());
- let response=await send();
+ const reply=send();
+ if(init.method?.toUpperCase()==='POST'&&mfaSessionReplyPaths.has(path)){
+  // Resolves after response headers (and the browser's Set-Cookie), or on failure/abort.
+  const settled=reply.then(()=>{},()=>{});
+  pendingMfaSessionReplies.add(settled);
+  void settled.then(()=>pendingMfaSessionReplies.delete(settled));
+ }
+ let response=await reply;
  if(response.status===428&&!safe&&mfaChallengeHandler&&!path.startsWith('/me/mfa')){
   await waitForMfa(mfaChallengeHandler,init.signal);
   if(init.signal?.aborted)throw new DOMException('操作已取消','AbortError');
