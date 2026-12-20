@@ -116,6 +116,8 @@ PowerShell 7 使用 `deploy/Backup.ps1`。Windows 默认通过 Ubuntu2 中的 Do
 
 先停止 API 和所有 Worker，准备空数据库及空的目标文件目录，再运行 `deploy/Restore.ps1 -BackupPath <备份目录>`。Windows 与 Linux 使用与备份脚本相同的 Docker 调用方式。脚本先复制文件，再用单个数据库事务恢复；目标数据库或目录非空时拒绝执行。恢复失败时会清理本次写入的目标文件。恢复 S3 对象至数据库记录对应的存储位置，确保所有历史提供商的凭据仍可使用，再使用同版本应用启动并检查登录、课程、文件预览和作答记录。
 
+恢复 TimescaleDB 备份时，目标服务器必须安装与备份时相同的 TimescaleDB 扩展版本，并启用共享预加载。恢复脚本与独立维护控制台会在目标库依次执行 `CREATE EXTENSION IF NOT EXISTS timescaledb`、`timescaledb_pre_restore()`、单事务 `pg_restore`、`timescaledb_post_restore()`。用手工命令恢复时也须按此顺序，不要用并行 `pg_restore -j`。扩展安装和目录恢复需使用现有数据库管理账号，不能拿普通应用账号代替，也不要给应用账号额外提权；指定不同扩展版本前请遵循 [TimescaleDB 逻辑备份文档](https://www.tigerdata.com/docs/deploy/self-hosted/backup-and-restore/logical-backup)。
+
 脚本不会覆盖已有数据库或文件。历史备份由管理人员按机构保留策略管理。
 
 ## 主站备份管理与独立维护控制台
