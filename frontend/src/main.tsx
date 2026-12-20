@@ -163,7 +163,15 @@ function App(){
  },[loading,user,refreshError,location.pathname,location.search,location.hash,protectedWorkspace,navigate]);
  const [loginBusy,setLoginBusy]=useState(false),loginLock=useRef(false);
  const passkeyAttempt=useRef<AbortController|null>(null);
+ const passkeyFocus=useRef<{button:HTMLButtonElement;route:string}|null>(null);
  useEffect(()=>()=>{passkeyAttempt.current?.abort();},[loginPage]);
+ useLayoutEffect(()=>{
+  if(loginBusy||logoutBusy)return;
+  const target=passkeyFocus.current;passkeyFocus.current=null;
+  if(!target||!loginPage||user||target.route!==locationStamp||!target.button.isConnected||target.button.disabled||!document.hasFocus())return;
+  const active=document.activeElement;
+  if(!active||active===document.body||active===document.documentElement)target.button.focus({preventScroll:true});
+ },[loginBusy,logoutBusy,loginPage,locationStamp,user]);
  const authOptionsPending=!optionsQuery.data&&(optionsQuery.isPending||optionsQuery.isFetching)&&loginMode==='auto';
  const authOptionsFailed=!optionsQuery.data&&optionsQuery.isError&&loginMode==='auto';
  function federationHref(id:string,protocol:string){return '/api/v1/auth/'+(protocol==='oauth2'?'oauth2':'oidc')+'/'+id+(casReturnTo?'?'+new URLSearchParams({return_to:casReturnTo}):'');}
@@ -369,13 +377,17 @@ function App(){
   try{await request('/auth/logout','POST',{});go({view:'classes'},true);++refreshGeneration.current;refreshing.current?.abort();window.clearTimeout(reconnectTimer.current);finishStepup(false);activeUserId.current=null;resetPrivateState();setUser(null);setMfa(null);setExam(null);setMaintenance({mode:'off',message:''});await refresh(true);}
   catch(e){setError((e as Error).message||'退出登录失败，请重试。');if(propagateError)throw e;}finally{logoutLock.current=false;setLogoutBusy(false);}
  }
- async function passkeyLogin(){
+ async function passkeyLogin(button:HTMLButtonElement){
   if(loginLock.current||logoutBusy||!options.passkey_login||!supportsPasskey())return;
   const controller=new AbortController();passkeyAttempt.current=controller;
+  const movedToAnotherControl=(target:EventTarget|null)=>target!==null&&target!==button&&target!==document.body&&target!==document.documentElement;
+  let movedFocus=movedToAnotherControl(document.activeElement);
+  const onFocus=(event:FocusEvent)=>{if(movedToAnotherControl(event.target))movedFocus=true;};
+  document.addEventListener('focusin',onFocus);
   loginLock.current=true;setLoginBusy(true);setError('');
   try{await loginWithPasskey(controller.signal);if(!controller.signal.aborted){setPassword('');await refresh(true);}}
-  catch(reason){if(!controller.signal.aborted){const cancelled=reason instanceof DOMException&&(reason.name==='NotAllowedError'||reason.name==='AbortError');setError(cancelled?'未完成通行密钥登录，可重试或使用原登录方式。':reason instanceof Error?reason.message:'通行密钥登录未完成。');}}
-  finally{if(passkeyAttempt.current===controller){passkeyAttempt.current=null;loginLock.current=false;setLoginBusy(false);}}
+  catch(reason){if(!controller.signal.aborted){const cancelled=reason instanceof DOMException&&(reason.name==='NotAllowedError'||reason.name==='AbortError');if(cancelled&&!movedFocus)passkeyFocus.current={button,route:locationStamp};setError(cancelled?'未完成通行密钥登录，可重试或使用原登录方式。':reason instanceof Error?reason.message:'通行密钥登录未完成。');}}
+  finally{document.removeEventListener('focusin',onFocus);if(passkeyAttempt.current===controller){passkeyAttempt.current=null;loginLock.current=false;setLoginBusy(false);}}
  }
  const refreshIssue=refreshError?<div role="alert" className="notice"><p>{refreshError}</p><button type="button" className="secondary" onClick={()=>void refresh()}>重新连接</button></div>:null;
  if(loading||brandingLoading)return <WorkspaceStartup/>;
@@ -398,7 +410,7 @@ function App(){
     <LoginPasswordField key={currentLoginMode+':'+activeLdapSource} value={password} onChange={setPassword} disabled={loginBusy||logoutBusy}/>
     <ErrorMessage message={error}/>{refreshIssue}
     <Button type="submit" disabled={loginBusy||logoutBusy}>{loginBusy?'正在登录…':branding.login_button}<ArrowRight size={16} aria-hidden="true"/></Button>
-    {options.passkey_login&&supportsPasskey()&&<Button type="button" className="secondary login-passkey-button" disabled={loginBusy||logoutBusy} onClick={()=>void passkeyLogin()}><KeyRound size={17} aria-hidden="true"/>使用通行密钥登录</Button>}
+    {options.passkey_login&&supportsPasskey()&&<Button type="button" className="secondary login-passkey-button" disabled={loginBusy||logoutBusy} onClick={event=>void passkeyLogin(event.currentTarget)}><KeyRound size={17} aria-hidden="true"/>使用通行密钥登录</Button>}
     {(options.cas||oidcProviders.length>0)&&<>
      <div className="login-sso-divider">或使用统一身份认证</div>
      <div className="cas-source-list login-provider-list" aria-label="单点登录">
