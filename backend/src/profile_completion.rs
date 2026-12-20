@@ -154,12 +154,19 @@ async fn complete(
             .bind(user.id)
             .fetch_optional(&app.db)
             .await?
-            .ok_or_else(|| Error(
-                StatusCode::TOO_MANY_REQUESTS,
-                "请在 60 秒后重新发送验证链接".into(),
-            ))?;
+            .ok_or_else(|| {
+                Error(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "请在 60 秒后重新发送验证链接".into(),
+                )
+            })?;
             let token = crate::profile_email_link::issue(
-                key, &audience, user.id, revision, email, chrono::Utc::now().timestamp(),
+                key,
+                &audience,
+                user.id,
+                revision,
+                email,
+                chrono::Utc::now().timestamp(),
             )
             .ok_or_else(|| bad("无法生成邮箱验证链接"))?;
             let fragment = url::form_urlencoded::Serializer::new(String::new())
@@ -188,8 +195,13 @@ async fn complete(
                 }
                 let token = body.token.as_deref().unwrap_or_default();
                 if !crate::profile_email_link::verify(
-                    signing_key()?, &audience, user.id, revision, email,
-                    chrono::Utc::now().timestamp(), token,
+                    signing_key()?,
+                    &audience,
+                    user.id,
+                    revision,
+                    email,
+                    chrono::Utc::now().timestamp(),
+                    token,
                 ) {
                     return Err(bad("验证链接无效或已失效，请重新发送"));
                 }
@@ -202,11 +214,13 @@ async fn complete(
                 .execute(&mut *tx)
                 .await?;
             if status.verification_required {
-                sqlx::query("UPDATE users SET email_verified_at=now(),
-                             email_verification_revision=email_verification_revision+1 WHERE id=$1")
-                    .bind(user.id)
-                    .execute(&mut *tx)
-                    .await?;
+                sqlx::query(
+                    "UPDATE users SET email_verified_at=now(),
+                             email_verification_revision=email_verification_revision+1 WHERE id=$1",
+                )
+                .bind(user.id)
+                .execute(&mut *tx)
+                .await?;
             }
             sqlx::query("INSERT INTO audit_log(id,actor_id,action,details) VALUES($1,$2,'profile_email_completed',$3)")
                 .bind(Uuid::new_v4())
