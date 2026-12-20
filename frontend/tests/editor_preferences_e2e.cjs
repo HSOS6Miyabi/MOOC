@@ -50,13 +50,14 @@ async function hintBehavior(browser,base,width,variant,auto){
   }));
   const {input,errors}=await actualAttempt(page,base,variant,current,'light',0,mobile,true);
   const completion=page.locator(mobile?'.cm-tooltip-autocomplete':'.suggest-widget.visible').first();
+  const hintOption=(mobile?completion.locator('li[role=option]'):completion).getByText(hint,{exact:true});
   const docs=page.getByText(doc,{exact:true}).first();
   const signature=page.locator(mobile?'.editor-signature-help':'.parameter-hints-widget.visible').filter({hasText:sig}).first();
   await goToEntry(page,input);
   if(auto){
    const started=performance.now();
    await page.keyboard.type('Unique');
-   await completion.getByText(hint,{exact:true}).waitFor({timeout:10000});
+   await hintOption.waitFor({timeout:10000});
    const completionMs=performance.now()-started;
    await docs.waitFor({timeout:10000});
    const docsMs=performance.now()-started;
@@ -67,14 +68,37 @@ async function hintBehavior(browser,base,width,variant,auto){
    await page.keyboard.press('Escape');
    // Native Chromium composition: a provisional IME fragment is not an auto-popup trigger.
    await goToEntry(page,input);
+   await input.evaluate(node=>{
+    window.__nativeImeEnds=0;
+    node.addEventListener('compositionend',()=>{window.__nativeImeEnds++;});
+   });
    const cdp=await context.newCDPSession(page);
    reads=[];
    await cdp.send('Input.imeSetComposition',{text:'zhong',selectionStart:5,selectionEnd:5});
    await page.waitForTimeout(250);
    assert(!reads.includes('completion')&&!reads.includes('signature'),'provisional IME text must not send hint requests');
    await cdp.send('Input.insertText',{text:'中'});
+   await page.waitForFunction(()=>window.__nativeImeEnds>0);
+   await page.waitForFunction(async m=>(await window.__prefsEngine(m))[2].includes('中'),mobile);
    await cdp.detach();
    await page.keyboard.press('Escape');
+   // Exercise control-plane updates with an editor that has just finished real IME handling.
+   await page.locator('.java-file-workspace').first().getByRole('button',{name:'编辑器设置',exact:true}).click();
+   const dialog=page.getByRole('dialog',{name:'编辑器设置',exact:true});
+   await dialog.getByRole('checkbox',{name:'键入时显示补全',exact:true}).uncheck();
+   await dialog.getByRole('button',{name:'完成',exact:true}).click();
+   await goToEntry(page,input);
+   await page.keyboard.press('Home');
+   await page.keyboard.press('Shift+End');
+   await page.keyboard.press('Backspace');
+   const model=await page.evaluate(async m=>{
+    const [,pos,text]=await window.__prefsEngine(m);
+    return text.slice(text.lastIndexOf('\n',pos-1)+1,text.indexOf('\n',pos));
+   },mobile);
+   assert.equal(model.trim(),'','post-IME manual probe starts on a blank line');
+   reads=[];
+   await page.keyboard.press('Control+Space');
+   await hintOption.waitFor({timeout:10000});
    assert.deepEqual(errors,[]);
    console.log(JSON.stringify({width,language:variant.file,completionMs,docsMs,fixture:'native browser, isolated WS analyzer replies'}));
    return;
@@ -89,7 +113,7 @@ async function hintBehavior(browser,base,width,variant,auto){
   await input.evaluate(node=>{window.__manualHintProbe=[];node.addEventListener('keydown',e=>
    window.__manualHintProbe.push({key:e.key,control:e.ctrlKey,code:e.code}),true);});
   await page.keyboard.press('Control+Space');
-  try{await completion.getByText(hint,{exact:true}).waitFor({timeout:10000});}
+  try{await hintOption.waitFor({timeout:10000});}
   catch(e){
    const evidence=await page.evaluate(async m=>{
     const [,where,source]=await window.__prefsEngine(m);
