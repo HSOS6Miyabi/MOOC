@@ -1,15 +1,18 @@
 """Verify federated login, identity isolation, email completion and SMTP verification."""
 import base64
 import hashlib
+import hmac
 import http.client
 import http.server
 import json
 import os
 import re
 import secrets
+import socket
 import ssl
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -370,13 +373,66 @@ def verify_profile_completion(admin, flow, oidc_cookie):
         check(address in recipient, "verification email delivered to requested address")
         content = " ".join(part.get_payload(decode=True).decode("utf-8", errors="replace")
                            for part in message.walk() if part.get_content_maintype() == "text")
-        code = re.search(r"(?<!\d)\d{8}(?!\d)", content).group(0)
-        wrong = "00000000" if code != "00000000" else "11111111"
-        submit(repeated_cookie, "save", address, 400, code=wrong)
-        submit(repeated_cookie, "save", "other@example.test", 400, code=code)
-        submit(other_cookie, "save", address, 400, code=code)
-        submit(repeated_cookie, "save", address, code=code)
-        submit(repeated_cookie, "save", address, 400, code=code)
+        link = re.search(r"http[s]?://[^\s<>]+#profile-email-token=[^\s<>]+", content).group(0)
+        parsed = urllib.parse.urlsplit(link)
+        check(f"{parsed.scheme}://{parsed.netloc}" == ORIGIN and not parsed.query,
+              "link uses fixed configured origin and proof is fragment-only")
+        parts = urllib.parse.parse_qs(parsed.fragment, strict_parsing=True)
+        token = parts["profile-email-token"][0]
+        check(parts["profile-email-address"] == [address], "mail captures exact normalized address")
+        check(not me(repeated_cookie)["profile_completion"]["email_verified"],
+              "mail delivery and link retrieval do not confirm email")
+        invalid = ("A" if token[0] != "A" else "B") + token[1:]
+        submit(repeated_cookie, "save", address, 400, token=invalid)
+        submit(repeated_cookie, "save", "other@example.test", 400, token=token)
+        submit(other_cookie, "save", address, 400, token=token)
+        payload = json.loads(base64.urlsafe_b64decode(token.split(".")[0] + "==="))
+        check(payload["expires_at"] - payload["issued_at"] == 86400, "validity is exactly one day")
+        expires = int(time.time()) - 1
+        expired = json.dumps({**payload, "issued_at": expires-86400, "expires_at": expires},
+                             separators=(",", ":")).encode()
+        signing_key = base64.urlsafe_b64decode(os.environ["PROFILE_EMAIL_SIGNING_KEY"] + "=")
+        expired_tag = hmac.digest(signing_key, b"SmartCourse:profile-email-verification:v1\0" + expired, "sha256")
+        submit(repeated_cookie, "save", address, 400, token=b64(expired) + "." + b64(expired_tag))
+        encoded, encoded_tag = token.split(".")
+        check(hmac.compare_digest(
+            hmac.digest(signing_key, b"SmartCourse:profile-email-verification:v1\0" +
+                        base64.urlsafe_b64decode(encoded + "==="), "sha256"),
+            base64.urlsafe_b64decode(encoded_tag + "="),
+        ), "captured proof uses the expected purpose and stable test key")
+        with socket.socket() as reserve:
+            reserve.bind(("127.0.0.1", 0))
+            port = reserve.getsockname()[1]
+        with tempfile.TemporaryDirectory(prefix="sc-email-replacement-") as storage:
+            env = dict(os.environ, BIND_ADDRESS=f"127.0.0.1:{port}", PUBLIC_URL=ORIGIN,
+                       STORAGE_PATH=storage, RUST_LOG="warn")
+            binary = os.environ.get("SMARTCOURSE_TEST_BINARY", "target/debug/smartcourse")
+            with subprocess.Popen([binary], env=env, stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL) as replacement:
+                try:
+                    replacement_root = f"http://127.0.0.1:{port}/api/v1"
+                    for _ in range(120):
+                        assert replacement.poll() is None, "replacement API exited during startup"
+                        try:
+                            with urllib.request.urlopen(replacement_root + "/health", timeout=0.3) as health:
+                                if health.status == 200:
+                                    break
+                        except OSError:
+                            time.sleep(0.25)
+                    else:
+                        raise AssertionError("replacement API did not become healthy")
+                    call(replacement_root + "/me/profile/email", "POST",
+                         {"action": "save", "email": address, "token": token}, repeated_cookie)
+                finally:
+                    replacement.terminate()
+                    try:
+                        replacement.wait(8)
+                    except subprocess.TimeoutExpired:
+                        replacement.kill()
+                        replacement.wait()
+        submit(repeated_cookie, "save", address, 400, token=token)
+        check(sql("SELECT to_regclass('public.profile_email_challenges') IS NULL") == "t",
+              "obsolete per-account challenge storage is removed")
         submit(repeated_cookie, "send", "other@example.test", 429)
         status = me(repeated_cookie)["profile_completion"]
         check(status["email_verified"] and not status["needs_email"], "verified email completes required profile")
