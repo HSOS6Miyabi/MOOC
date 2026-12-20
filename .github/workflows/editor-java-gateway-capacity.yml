@@ -1,0 +1,55 @@
+name: Isolated Java editor gateway and capacity proof
+on:
+  push:
+    branches: [dot/verify-sc-editor-java-private-capacity-18729ae]
+permissions:
+  contents: read
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 32
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - uses: docker/setup-buildx-action@v3
+      - name: Build exact isolated editor worker image
+        shell: bash
+        run: |
+          for delay in 0 12 30; do
+            sleep "$delay"
+            if docker buildx build --load --target worker --build-context runtime=deploy/windows-judge \
+                -t sc-java-resident-gateway:fixture deploy/editor-analysis; then
+              exit 0
+            fi
+          done
+          exit 1
+      - name: Install trusted fixture tools and compile actual EditorSession
+        shell: bash
+        run: |
+          python -m pip install --require-hashes -r deploy/editor-analysis/gateway-linux.lock
+          npm ci --prefix frontend --ignore-scripts --no-audit
+          npm install --prefix "$RUNNER_TEMP/sc-browser" --ignore-scripts --no-audit playwright@1.65.2
+          "$RUNNER_TEMP/sc-browser/node_modules/.bin/playwright" install --with-deps chromium
+          node frontend/node_modules/typescript/bin/tsc frontend/src/lib/editorSession.ts \
+            --target ES2022 --module ES2022 --lib DOM,ES2022 --skipLibCheck --outDir "$RUNNER_TEMP/sc-browser"
+      - name: Exercise genuine gateway, authorized fixture browser and two isolated workers
+        shell: bash
+        run: |
+          set -o pipefail
+          export SMARTCOURSE_PLAYWRIGHT_PACKAGE="$RUNNER_TEMP/sc-browser/node_modules/playwright"
+          python -m py_compile tests/java-judge/editor_java_gateway_capacity.py
+          python tests/java-judge/editor_java_gateway_capacity.py \
+            --image sc-java-resident-gateway:fixture --module "$RUNNER_TEMP/sc-browser/editorSession.js" \
+            --browser tests/java-judge/editor_java_first_key.cjs | tee editor-java-gateway-capacity.json
+      - uses: actions/upload-artifact@v6
+        with:
+          name: editor-java-gateway-capacity
+          path: editor-java-gateway-capacity.json
+          if-no-files-found: error
