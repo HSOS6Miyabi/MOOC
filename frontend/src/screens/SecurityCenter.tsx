@@ -82,7 +82,7 @@ export default function SecurityCenter({onDirtyChange,onBusyChange,initialTab='p
    <div className="security-toolbar"><button className="secondary" type="button" disabled={busy} onClick={()=>{if(!dirty||window.confirm('放弃尚未保存的修改并重新读取安全策略？'))setPolicyRevision(n=>n+1);}}><RefreshCw size={16}/>刷新安全策略</button></div>
    <fieldset className="security-fields" disabled={busy}>
     <Panel title="登录安全与账号权限"><div className="security-section-heading"><ShieldCheck size={22}/><p>限制来自同一网络地址及同一账号的登录尝试次数，管理员授权须明确确认目标账号。</p></div><div className="form-grid">
-     {number('login_window_seconds','登录频率统计周期（秒）',10,3600)}{number('login_ip_limit','每个来源地址的尝试次数',1,100000)}{number('login_account_limit','每个账号的尝试次数',1,10000)}{number('session_hours','新登录会话有效期（小时）',1,168)}
+     {number('login_window_seconds','登录频率统计周期（秒）',10,3600)}{number('login_ip_limit','每个来源地址的尝试次数',1,100000)}{number('login_account_limit','每个账号的尝试次数',1,10000)}{number('session_hours','新登录会话有效期（小时，默认 30 天）',1,2160)}
      </div>{toggle('confirm_all_roles','服务端要求确认所有角色变更（授予管理员权限始终需要确认）')}
      <label>可信反向代理地址（每行一个 IPv4 或 IPv6 地址）<textarea rows={3} value={proxyText} onChange={e=>setProxyText(e.target.value)} placeholder="仅填写由管理员控制的代理服务器地址"/></label><p className="muted">仅在直接连接来自此列表中的代理服务器时，才采用 X-Forwarded-For 的最后一个地址。未配置时使用实际连接地址。CAS 的密码校验由身份认证服务负责。</p>
     </Panel>
