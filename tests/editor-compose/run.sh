@@ -37,7 +37,7 @@ chmod 0444 "$BASE/probe-auth.py"
 compose(){
  docker compose -p "$PROJECT" --env-file /dev/null -f compose.yaml -f compose.app.yaml -f compose.nginx.yaml -f deploy/compose.editor.yaml "$@"
 }
-for img in "$SMARTCOURSE_IMAGE" "$SC_LSP_GATEWAY_IMAGE" "$SC_LSP_WORKER_IMAGE" postgres:17 nginx:alpine; do
+for img in "$SMARTCOURSE_IMAGE" "$SC_LSP_GATEWAY_IMAGE" "$SC_LSP_WORKER_IMAGE" timescale/timescaledb:2.29.1-pg18@sha256:373eb0fee9c0f8e0b4b0d4e74c7d0dd463dce05de6b49982701c4b540e94cba0 nginx:alpine; do
  docker image inspect --format '{{index .RepoTags 0}} {{.Id}} {{.Architecture}} {{json .RepoDigests}}' "$img"
 done
 
