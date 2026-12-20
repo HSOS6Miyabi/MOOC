@@ -5,6 +5,7 @@ import subprocess
 import uuid
 from http.cookies import SimpleCookie
 import urllib.request
+from urllib.error import HTTPError
 from urllib.parse import urlencode
 
 from integrations_http import ROOT, ORIGIN, sql, request, check, issue, call
@@ -27,6 +28,18 @@ def verify_admin_log_day_ranges(suffix, ids, cookies, names):
 
     def list_log(path, expected=200, role="admin", **params):
         return request("GET", path + "?" + urlencode(params), expected, cookie=cookies[role])
+
+    def malformed_date(path, **params):
+        req = urllib.request.Request(ROOT + path + "?" + urlencode(params),
+                                     headers={"Cookie": "smartcourse_session=" + cookies["admin"]})
+        try:
+            with urllib.request.urlopen(req, timeout=10):
+                raise AssertionError("invalid calendar date unexpectedly accepted")
+        except HTTPError as error:
+            # Axum query parse errors use plain text before the JSON API
+            # handler is entered. Verify status without decoding it as JSON.
+            with error:
+                check(error.code == 400, f"{path}: malformed calendar date rejected")
 
     def many(table, column_list, values):
         sql(f"INSERT INTO {table}({column_list}) VALUES " + ",".join(values) + ";")
@@ -81,7 +94,7 @@ def verify_admin_log_day_ranges(suffix, ids, cookies, names):
             check(original["total"] == (0 if kind == "ai" else 5),
                   f"{kind}: no-range default is preserved")
             list_log(path, 400, **options, date_from="2004-03-01", date_to=month)
-            list_log(path, 400, **options, date_to="2003-02-29")
+            malformed_date(path, **options, date_to="2003-02-29")
             list_log(path, 403, role="student", **options, **day)
         audit_secondary = list_log("/admin/audit", secondary_filter=marker, **day)
         check(audit_secondary["total"] == 3,
@@ -96,7 +109,7 @@ def verify_admin_log_day_ranges(suffix, ids, cookies, names):
               "scheduler history filters started_at and preserves newest execution-ID sort")
         check(len(list_log(scheduler)["items"]) == 5, "scheduler no-range limit/order unchanged")
         list_log(scheduler, 400, date_from="2004-03-01", date_to=month)
-        list_log(scheduler, 400, date_from="not-a-date")
+        malformed_date(scheduler, date_from="not-a-date")
         list_log(scheduler, 403, role="student", **day)
     finally:
         sql(f"DELETE FROM scheduled_tasks WHERE task_key='{task}';")
