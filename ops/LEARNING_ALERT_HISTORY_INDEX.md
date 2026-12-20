@@ -1,0 +1,5 @@
+# Learning alert history index
+
+Migration `20261220204601_learning_alerts_student_history.sql` adds only a narrow nonunique index. The existing student query and class/member authorization remain unchanged. The index is built concurrently under SQLx's PostgreSQL no-transaction mode. Do not wrap the migration file in a manual transaction.
+
+If the migration is interrupted, check `pg_index.indisvalid` and whether version `20261220204601` is recorded in `_sqlx_migrations` before restarting. When the version is absent, verify the leftover index is on `learning_alerts` and has the exact definition from the file. If there is no active index build, a DBA may drop that exact leftover (including the case where the build succeeded but SQLx could not record it) using `DROP INDEX CONCURRENTLY learning_alerts_student_history_idx` outside a transaction; then retry the original application migration. Do not alter or mark the migration ledger manually, and do not drop another index that happens to share a name.
