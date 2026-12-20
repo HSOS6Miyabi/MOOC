@@ -217,7 +217,16 @@ async def arm(args, resident):
                     "import os,signal; roots=[p for p in os.listdir('/proc') if p.isdigit() and os.path.isfile('/proc/'+p+'/cmdline') and b'--serve-interactive-v1' in open('/proc/'+p+'/cmdline','rb').read().split(bytes([0]))]; assert len(roots)==1; os.kill(int(roots[0]),signal.SIGKILL)")
                 recovered,_=await ask(ws[0],"completion",99)
                 assert recovered == semantic[(0,"completion",0)]
-            await asyncio.sleep(22) # one isolated idle reclamation measurement, no product timer added
+            # aiohttp drives automatic control frame replies inside receive();
+            # leave a reader active during fixture idle, as Chromium does itself.
+            controls = [asyncio.create_task(peer.receive()) for peer in (*ws, extra)]
+            try:
+                await asyncio.sleep(22)
+                assert not any(control.done() for control in controls), "unexpected close or data during idle"
+            finally:
+                for control in controls:
+                    control.cancel()
+                await asyncio.gather(*controls, return_exceptions=True)
             assert [await asyncio.to_thread(host_pid,c) for c in containers]==[None,None]
             idle_mem=[await asyncio.to_thread(cgroup_usage,c) for c in containers]
             restored,_=await ask(ws[0],"completion",100)
