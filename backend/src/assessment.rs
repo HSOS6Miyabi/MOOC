@@ -2934,6 +2934,13 @@ async fn attempt_job_state(
     // re-expose it after rollout. Keep the lifecycle without guessing at it.
     let result: Option<Value> = sqlx::query_scalar(
         r#"SELECT jsonb_build_object('id',id,'kind',kind,'status',status,'progress',progress)
+           || CASE WHEN status IN ('queued','running') THEN jsonb_build_object(
+                'judge_phase',CASE WHEN kind NOT IN ('judge','java_run') THEN NULL
+        WHEN status='queued' THEN 'queued'
+        WHEN status='running' THEN CASE judge_phase
+            WHEN 1 THEN 'provider_requested' WHEN 2 THEN 'scoring' ELSE 'preparing' END
+        ELSE NULL END
+              ) ELSE '{}'::jsonb END
            || CASE WHEN kind='judge' THEN '{}'::jsonb ELSE jsonb_build_object(
              'result',CASE WHEN result IS NULL THEN NULL
                WHEN result->>'output_policy'='student-safe-v1' THEN result

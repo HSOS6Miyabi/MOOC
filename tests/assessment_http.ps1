@@ -842,6 +842,29 @@ COMMIT;
     $judgeStreamReader = [System.IO.StreamReader]::new($judgeStreamResponse.Content.ReadAsStream())
     $judgeEvent = Read-SseEvent -Reader $judgeStreamReader -TimeoutSeconds 4
     Assert-True ($judgeEvent.Event -eq 'job' -and $judgeEvent.Data.Contains($privateJobId) -and -not $judgeEvent.Data.Contains('result') -and -not $judgeEvent.Data.Contains('log')) 'official SSE sends only authorized progress data'
+    Assert-True (($judgeEvent.Data | ConvertFrom-Json).judge_phase -eq 'queued') 'queued phase is present in the initial SSE snapshot'
+    $phaseLease = [Guid]::NewGuid().ToString()
+    $wrongLease = [Guid]::NewGuid().ToString()
+    try {
+        Invoke-DbSql -Sql "UPDATE jobs SET status='running',lease_id='$phaseLease',locked_at=now() WHERE id='$privateJobId' AND status='queued';" | Out-Null
+        $claimed = (Read-SseEvent -Reader $judgeStreamReader -TimeoutSeconds 4).Data | ConvertFrom-Json
+        Assert-True ($claimed.status -eq 'running' -and $claimed.judge_phase -eq 'preparing') 'claimed phase describes only application preparation'
+        foreach ($phase in @(@{ Code=1; Name='provider_requested' }, @{ Code=2; Name='scoring' })) {
+            $phaseCode = $phase.Code
+            # Mirror the worker's conditional update and atomic notification. Other
+            # attempts/leases cannot mutate the lifecycle of the current owner.
+            $phaseSql = "WITH moved AS (UPDATE jobs SET judge_phase=$phaseCode WHERE id='$privateJobId' AND lease_id='{0}' AND status='running' AND kind IN ('judge','java_run') AND COALESCE(judge_phase,0)<$phaseCode RETURNING id) SELECT pg_notify('smartcourse_job_event_v1','job:'||id::text) FROM moved;"
+            Invoke-DbSql -Sql ($phaseSql -f $wrongLease) | Out-Null
+            $before = Invoke-Api -Method GET -Path "/api/v1/attempts/$privateAttemptId/jobs/$privateJobId" -Cookie $studentACookie
+            Assert-True ($before.Json.judge_phase -ne $phase.Name) 'phase updates from stale leases are rejected'
+            Invoke-DbSql -Sql ($phaseSql -f $phaseLease) | Out-Null
+            $livePhase = (Read-SseEvent -Reader $judgeStreamReader -TimeoutSeconds 4).Data | ConvertFrom-Json -AsHashtable
+            Assert-True ($livePhase.judge_phase -eq $phase.Name -and -not $livePhase.Contains('result') -and -not $livePhase.Contains('error') -and -not $livePhase.Contains('log')) 'exact phase arrives by existing SSE without hidden results, error or logs'
+        }
+    }
+    finally {
+        Invoke-DbSql -Sql "UPDATE jobs SET status='queued',lease_id=NULL,locked_at=NULL,judge_phase=NULL WHERE id='$privateJobId' AND lease_id='$phaseLease';" | Out-Null
+    }
     $judgeStreamReader.Dispose()
     $judgeStreamResponse.Dispose()
     $judgeStreamRequest.Dispose()
