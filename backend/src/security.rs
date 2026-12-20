@@ -892,6 +892,8 @@ pub async fn observe(
     }
     let login = match (request.method().as_str(), path.as_str()) {
         ("POST", "/auth/admin") => Some("admin"),
+        ("POST", "/auth/passkey/start") => Some("passkey_start"),
+        ("POST", "/auth/passkey/finish") => Some("passkey"),
         ("POST", "/auth/ldap") => Some("ldap"),
         ("POST", "/auth/local") => Some("local"),
         ("POST", p) if p.starts_with("/auth/ldap/") => Some("ldap"),
@@ -960,7 +962,11 @@ pub async fn observe(
     };
     let ip_allowed = rate(
         &app,
-        &format!("ip:{ip}"),
+        &if matches!(method, "passkey" | "passkey_start") {
+            format!("passkey-ip:{ip}")
+        } else {
+            format!("ip:{ip}")
+        },
         policy.login_ip_limit,
         policy.login_window_seconds,
     )
@@ -1030,6 +1036,9 @@ pub async fn observe(
         .insert(METHOD_HEADER, HeaderValue::from_static(method));
     let response = next.run(request).await;
     let status = response.status();
+    if method == "passkey_start" && status.is_success() {
+        return Ok(response);
+    }
     if matches!(method, "cas_start" | "oidc_start" | "oauth2_start") && status.is_redirection() {
         return Ok(response);
     }

@@ -1,0 +1,9 @@
+.login-passkey-panel{display:grid;gap:.65rem}
+.login-passkey-panel h3,.login-passkey-panel p{margin:0}
+.login-passkey-actions{display:flex;flex-wrap:wrap;gap:.5rem;align-items:end}
+.login-passkey-actions label{min-inline-size:0}
+.login-passkey-actions button,.login-passkey-actions select{min-block-size:44px}
+.login-passkey-rows{list-style:none;margin:0;padding:0;display:grid;gap:.4rem}
+.login-passkey-rows li{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.6rem;padding:.7rem 0;border-block-start:1px solid var(--line, currentColor)}
+.login-passkey-rows li strong,.login-passkey-rows li small{display:block;overflow-wrap:anywhere}
+.login-passkey-rows li>div{min-inline-size:0;max-inline-size:100%}

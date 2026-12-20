@@ -210,7 +210,7 @@ pub async fn service_status(app: &App) -> Result<(bool, bool, String)> {
     ))
 }
 
-async fn options(State(app): State<Arc<App>>) -> Result<Json<Value>> {
+async fn options(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
     let config = runtime_settings::load(&app).await?;
     let sources = cas_sources(&config);
     let enabled: Vec<_> = sources.iter().filter(|source| source.enabled).collect();
@@ -246,6 +246,7 @@ async fn options(State(app): State<Arc<App>>) -> Result<Json<Value>> {
     if !appearances.is_empty() {
         options["appearances"] = Value::Object(appearances);
     }
+    options["passkey_login"] = json!(crate::passkey_login::available(&app, &headers));
     Ok(Json(options))
 }
 
@@ -275,6 +276,17 @@ pub(crate) async fn session_on(
     connection: &mut sqlx::PgConnection,
     session_hours: i32,
 ) -> Result<(HeaderMap, Json<Value>)> {
+    session_with_login_key_on(app, user, request_headers, connection, session_hours, None).await
+}
+
+pub(crate) async fn session_with_login_key_on(
+    app: &App,
+    user: User,
+    request_headers: &HeaderMap,
+    connection: &mut sqlx::PgConnection,
+    session_hours: i32,
+    login_passkey_id: Option<Uuid>,
+) -> Result<(HeaderMap, Json<Value>)> {
     tracing::debug!(user_id=%user.id, stage="session_token", "creating authentication session");
     let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
     tracing::debug!(user_id=%user.id, stage="session_pool", pool_size=app.db.size(), pool_idle=app.db.num_idle(), "acquiring session database connection");
@@ -288,7 +300,7 @@ pub(crate) async fn session_on(
     }
     tracing::debug!(user_id=%user.id, stage="session_insert", "persisting authentication session");
     sqlx::query(
-        "INSERT INTO sessions(token,user_id,expires_at,ip,user_agent,login_method,primary_authenticated_at) VALUES($1,$2,now()+make_interval(hours=>$3),$4,$5,$6,now())",
+        "INSERT INTO sessions(token,user_id,expires_at,ip,user_agent,login_method,primary_authenticated_at,login_passkey_id) VALUES($1,$2,now()+make_interval(hours=>$3),$4,$5,$6,now(),$7)",
     )
     .bind(&token)
     .bind(user.id)
@@ -296,6 +308,7 @@ pub(crate) async fn session_on(
     .bind(crate::security::session_ip(request_headers))
     .bind(crate::security::session_agent(request_headers))
     .bind(crate::security::session_method(request_headers))
+    .bind(login_passkey_id)
     .execute(&mut *connection)
     .await?;
     tracing::debug!(user_id=%user.id, stage="session_cookie", "issuing authentication cookie");

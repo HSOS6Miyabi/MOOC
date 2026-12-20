@@ -16,6 +16,8 @@ fn build() -> Value {
     for (path, methods, tag) in [
         ("/auth/options", "get", "Identity"),
         ("/auth/admin", "post", "Identity"),
+        ("/auth/passkey/start", "post", "Identity"),
+        ("/auth/passkey/finish", "post", "Identity"),
         ("/admin/identity-providers", "get post", "Administration"),
         ("/admin/identity-providers/{id}", "patch", "Administration"),
         (
@@ -64,7 +66,21 @@ fn build() -> Value {
         ("/me/mfa/verify/passkey/finish", "post", "Identity"),
         ("/me/mfa/verify/recovery", "post", "Identity"),
         ("/me/mfa/recovery", "post", "Identity"),
-        ("/me/mfa/factors/{id}", "delete", "Identity"),
+        ("/me/mfa/factors/{id}", "patch delete", "Identity"),
+        ("/me/mfa/login-passkeys", "get", "Identity"),
+        ("/me/mfa/login-passkeys/register/start", "post", "Identity"),
+        ("/me/mfa/login-passkeys/register/finish", "post", "Identity"),
+        (
+            "/me/mfa/login-passkeys/{id}/activate/start",
+            "post",
+            "Identity",
+        ),
+        (
+            "/me/mfa/login-passkeys/{id}/activate/finish",
+            "post",
+            "Identity",
+        ),
+        ("/me/mfa/login-passkeys/{id}", "patch delete", "Identity"),
         ("/me/profile", "get patch", "Identity"),
         ("/me/profile/avatar", "post delete", "Identity"),
         ("/me/profile/email", "post", "Identity"),

@@ -19,23 +19,54 @@ function descriptors(values:Descriptor[]|undefined){
  return values?.map(value=>({...value,id:decode(value.id)}));
 }
 function credential(value:Credential|null):PublicKeyCredential{
- if(!(value instanceof PublicKeyCredential))throw new Error('未取得有效的 Passkey 响应。');
+ if(!(value instanceof PublicKeyCredential))throw new Error('未取得有效的通行密钥响应。');
  return value;
 }
 export function supportsPasskey(){return window.isSecureContext&&typeof PublicKeyCredential!=='undefined'&&!!navigator.credentials;}
-export async function registerPasskey(body:{name:string;enrollment_token:string},signal?:AbortSignal){
- if(!supportsPasskey())throw new Error('当前浏览器或站点不支持 Passkey。');
+export async function renamePasskey(id:string,name:string,signal?:AbortSignal){
+ await request(`/me/mfa/factors/${encodeURIComponent(id)}`,'PATCH',{name},signal);
+}
+export async function registerPasskey(body:{name?:string;enrollment_token:string},signal?:AbortSignal){
+ requirePasskeySupport();
  const start=await request<Challenge<Creation>>('/me/mfa/passkey/start','POST',body,signal);
+ await request('/me/mfa/passkey/finish','POST',{challenge_id:start.challenge_id,credential:await createCredential(start,signal)},signal);
+}
+export async function authenticatePasskey(signal?:AbortSignal){
+ requirePasskeySupport();
+ const start=await request<Challenge<Assertion>>('/me/mfa/verify/passkey/start','POST',{},signal);
+ await request('/me/mfa/verify/passkey/finish','POST',{challenge_id:start.challenge_id,credential:await getCredential(start,signal)},signal);
+}
+
+async function createCredential(start:Challenge<Creation>,signal?:AbortSignal){
  const data=start.options.publicKey;
  const result=credential(await navigator.credentials.create({signal,publicKey:{...data,challenge:decode(data.challenge),user:{...data.user,id:decode(data.user.id)},excludeCredentials:descriptors(data.excludeCredentials)}}));
  const response=result.response as AuthenticatorAttestationResponse;
- await request('/me/mfa/passkey/finish','POST',{challenge_id:start.challenge_id,credential:{id:result.id,rawId:encode(result.rawId),type:result.type,response:{clientDataJSON:encode(response.clientDataJSON),attestationObject:encode(response.attestationObject),transports:response.getTransports?.()},extensions:result.getClientExtensionResults()}},signal);
+ return {id:result.id,rawId:encode(result.rawId),type:result.type,response:{clientDataJSON:encode(response.clientDataJSON),attestationObject:encode(response.attestationObject),transports:response.getTransports?.()},extensions:result.getClientExtensionResults()};
 }
-export async function authenticatePasskey(signal?:AbortSignal){
- if(!supportsPasskey())throw new Error('当前浏览器或站点不支持 Passkey。');
- const start=await request<Challenge<Assertion>>('/me/mfa/verify/passkey/start','POST',{},signal);
+async function getCredential(start:Challenge<Assertion>,signal?:AbortSignal,discoverable=false){
  const data=start.options.publicKey;
- const result=credential(await navigator.credentials.get({signal,publicKey:{...data,challenge:decode(data.challenge),allowCredentials:descriptors(data.allowCredentials)}}));
+ const result=credential(await navigator.credentials.get({signal,...(discoverable?{mediation:'required' as const}:{}),publicKey:{...data,challenge:decode(data.challenge),allowCredentials:descriptors(data.allowCredentials)}}));
  const response=result.response as AuthenticatorAssertionResponse;
- await request('/me/mfa/verify/passkey/finish','POST',{challenge_id:start.challenge_id,credential:{id:result.id,rawId:encode(result.rawId),type:result.type,response:{clientDataJSON:encode(response.clientDataJSON),authenticatorData:encode(response.authenticatorData),signature:encode(response.signature),userHandle:response.userHandle?encode(response.userHandle):null},extensions:result.getClientExtensionResults()}},signal);
+ return {id:result.id,rawId:encode(result.rawId),type:result.type,response:{clientDataJSON:encode(response.clientDataJSON),authenticatorData:encode(response.authenticatorData),signature:encode(response.signature),userHandle:response.userHandle?encode(response.userHandle):null},extensions:result.getClientExtensionResults()};
+}
+function requirePasskeySupport(){
+ if(!supportsPasskey())throw new Error('当前浏览器或站点不支持通行密钥。');
+}
+const loginKeyPath='/me/mfa/login-passkeys';
+export async function registerLoginPasskey(name:string,signal?:AbortSignal){
+ requirePasskeySupport();
+ const start=await request<Challenge<Creation>>(`${loginKeyPath}/register/start`,'POST',name?{name}:{},signal);
+ await request(`${loginKeyPath}/register/finish`,'POST',{challenge_id:start.challenge_id,credential:await createCredential(start,signal)},signal);
+}
+export async function activateLoginPasskey(id:string,signal?:AbortSignal){
+ requirePasskeySupport();
+ const path=`${loginKeyPath}/${encodeURIComponent(id)}/activate` as const;
+ const start=await request<Challenge<Assertion>>(`${path}/start`,'POST',{},signal);
+ await request(`${path}/finish`,'POST',{challenge_id:start.challenge_id,credential:await getCredential(start,signal,true)},signal);
+}
+export async function loginWithPasskey(signal?:AbortSignal){
+ requirePasskeySupport();
+ const path='/auth/passkey';
+ const start=await request<Challenge<Assertion>>(`${path}/start`,'POST',{},signal);
+ await request(`${path}/finish`,'POST',{challenge_id:start.challenge_id,credential:await getCredential(start,signal,true)},signal);
 }
