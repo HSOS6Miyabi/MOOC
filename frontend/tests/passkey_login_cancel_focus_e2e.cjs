@@ -34,7 +34,7 @@ function response(page,route){
 }
 
 const names={
- passkey:'\u4f7f\u7528\u901a\u884c\u5bc6\u94a5\u767b\u5f55',
+ passkey:'\u901a\u884c\u5bc6\u94a5',
  profile:'\u4e2a\u4eba\u8d44\u6599',
  newKey:'\u6dfb\u52a0\u767b\u5f55\u901a\u884c\u5bc6\u94a5',
  label:'\u767b\u5f55\u901a\u884c\u5bc6\u94a5\u540d\u79f0',
@@ -45,7 +45,7 @@ const names={
  activate:'\u9a8c\u8bc1\u5e76\u542f\u7528\u901a\u884c\u5bc6\u94a5\uff1aQA native login key',
 };
 const chromiumExe='C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
-const passButton=p=>p.getByRole('button',{name:names.passkey,exact:true});
+const passButton=p=>p.getByRole('group',{name:'登录方式',exact:true}).getByRole('button',{name:names.passkey,exact:true});
 const currentPassword=p=>p.locator('input[autocomplete=current-password]');
 const username=p=>p.getByPlaceholder('\u8bf7\u8f93\u5165\u7528\u6237\u540d');
 const pwSubmit=p=>p.locator('form button[type=submit]');

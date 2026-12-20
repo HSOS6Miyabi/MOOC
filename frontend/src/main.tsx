@@ -12,7 +12,7 @@ import {createBrowserRouter,useBlocker,useLocation,useNavigate,useNavigationType
 import {RouterProvider} from 'react-router/dom';
 import {QueryClient,QueryClientProvider,useQuery} from '@tanstack/react-query';
 import {BookOpen,ChevronUp,LogOut,ArrowRight,ShieldCheck,KeyRound,LibraryBig,Menu,X,CalendarDays,UserRound,Plug,Trash2,Bell} from 'lucide-react';
-import {request,ApiError,setMfaChallengeHandler,type User} from './lib/api';
+import {request,ApiError,setMfaChallengeHandler,waitForPendingMfaSessionReply,type User} from './lib/api';
 import {loginWithPasskey,supportsPasskey,type MfaSession} from './lib/mfa';
 import MfaSecurity from './components/MfaSecurity';
 import {ErrorMessage} from './components/ui';
@@ -104,6 +104,7 @@ function App(){
  const createLock=useRef(false),logoutLock=useRef(false);
  const [mfa,setMfa]=useState<MfaSession|null>(null),[stepup,setStepup]=useState(false);
  const challenge=useRef<{promise:Promise<void>;resolve:()=>void;reject:(e:Error)=>void}|null>(null);
+ const [accessStreamRevision,setAccessStreamRevision]=useState(0);
  const mfaPending=!!mfa?.required&&!mfa.verified;
  const [completion,setCompletion]=useState<ProfileCompletion|null>(null),[completionDismissed,setCompletionDismissed]=useState(false);
  const completionBlocked=!exam&&completion?.mode==='required'&&completion.needs_email;
@@ -270,6 +271,16 @@ function App(){
  },[]);
  useEffect(()=>{
   if(!user||mfaPending)return;const change=()=>void refresh();
+  let subscribed=true;
+  const userId=user.id;
+  const sessionEnded=async()=>{
+   // An old-token stream can end before the local MFA response installs its replacement cookie.
+   // Never treat the new session as valid here: re-read /me, including on rejection or timeout.
+   await waitForPendingMfaSessionReply();
+   if(!subscribed||activeUserId.current!==userId)return;
+   await refresh();
+   if(subscribed&&activeUserId.current===userId)setAccessStreamRevision(value=>value+1);
+  };
   const storage=(event:StorageEvent)=>{if(event.key==='smartcourse-access-mode-changed')change();};
   let channel:BroadcastChannel|null=null;
   try{channel=new BroadcastChannel('smartcourse-access-mode');channel.onmessage=change;}catch{}
@@ -297,10 +308,10 @@ function App(){
     }
    }catch{}
    change();
-  },change,()=>notifyAccess({connected:false}),notifySite);
+  },()=>void sessionEnded(),()=>notifyAccess({connected:false}),notifySite);
   window.addEventListener('access-mode-changed',change);window.addEventListener('storage',storage);
-  return()=>{window.removeEventListener('access-mode-changed',change);window.removeEventListener('storage',storage);unsubscribe();channel?.close();};
- },[user?.id,mfaPending]);
+  return()=>{subscribed=false;window.removeEventListener('access-mode-changed',change);window.removeEventListener('storage',storage);unsubscribe();channel?.close();};
+ },[user?.id,mfaPending,accessStreamRevision]);
  const workspaceAvailable=!loading&&!brandingLoading&&!!user&&maintenance.mode!=='blocked'&&!mfaPending&&!completionBlocked;
  const blocker=useBlocker(({currentLocation,nextLocation,historyAction})=>historyAction==='POP'&&!!user&&(!!exam||(currentLocation.key!==nextLocation.key&&!mayLeaveWorkspace())));
  useEffect(()=>{if(blocker.state==='blocked')blocker.reset();},[blocker]);
@@ -404,13 +415,13 @@ function App(){
     <div className="login-methods" role="group" aria-label="登录方式">
      {ldapAvailable&&<button type="button" aria-pressed={currentLoginMode==='ldap'} disabled={loginBusy||logoutBusy} onClick={()=>{if(currentLoginMode!=='ldap'){setPassword('');setError('');setLoginMode('ldap');}}}>使用机构账号登录</button>}
      <button type="button" aria-pressed={currentLoginMode==='local'} disabled={loginBusy||logoutBusy} onClick={()=>{if(currentLoginMode!=='local'){setPassword('');setError('');setLoginMode('local');}}}>{ldapAvailable?'使用本地账号登录':'账号密码'}</button>
+     {options.passkey_login&&supportsPasskey()&&<button type="button" className="login-passkey-button" disabled={loginBusy||logoutBusy} onClick={event=>void passkeyLogin(event.currentTarget)}><KeyRound size={16} aria-hidden="true"/>通行密钥</button>}
     </div>
     {currentLoginMode==='ldap'&&ldapProviders.length>0&&<label>认证源<select disabled={loginBusy||logoutBusy} value={activeLdapSource} onChange={e=>{setLdapSource(e.target.value);setPassword('');setError('');}}>{options.ldap&&<option value="">默认 LDAP 目录</option>}{ldapProviders.map(p=><option key={p.id} value={p.id}>{p.label}</option>)}</select></label>}
     <label>{currentLoginMode==='local'?'本地账号':'机构账号'}<input name="username" required disabled={loginBusy||logoutBusy} autoComplete="username" placeholder="请输入用户名" value={username} onChange={e=>setUsername(e.target.value)}/></label>
     <LoginPasswordField key={currentLoginMode+':'+activeLdapSource} value={password} onChange={setPassword} disabled={loginBusy||logoutBusy}/>
     <ErrorMessage message={error}/>{refreshIssue}
     <Button type="submit" disabled={loginBusy||logoutBusy}>{loginBusy?'正在登录…':branding.login_button}<ArrowRight size={16} aria-hidden="true"/></Button>
-    {options.passkey_login&&supportsPasskey()&&<Button type="button" className="secondary login-passkey-button" disabled={loginBusy||logoutBusy} onClick={event=>void passkeyLogin(event.currentTarget)}><KeyRound size={17} aria-hidden="true"/>使用通行密钥登录</Button>}
     {(options.cas||oidcProviders.length>0)&&<>
      <div className="login-sso-divider">或使用统一身份认证</div>
      <div className="cas-source-list login-provider-list" aria-label="单点登录">
