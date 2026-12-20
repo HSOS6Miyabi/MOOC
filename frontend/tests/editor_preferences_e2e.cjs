@@ -82,8 +82,12 @@ async function hintBehavior(browser,base,width,variant){
   await dialog.getByRole('button',{name:'完成',exact:true}).click();
   await goToEntry(page,input);
   await page.keyboard.press('Escape');
+  // Reset the test line: Monaco filters server candidates against the typed prefix.
+  await page.keyboard.press('Home');
+  await page.keyboard.press('Shift+End');
+  await page.keyboard.press('Backspace');
   reads=[];
-  await page.keyboard.type('Different');
+  await page.keyboard.type('Unique');
   await page.waitForTimeout(750);
   assert(!reads.includes('completion'),'completion does not fire on ordinary typing while disabled');
   assert(!await completion.isVisible());
