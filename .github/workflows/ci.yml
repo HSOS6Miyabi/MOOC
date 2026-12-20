@@ -313,7 +313,7 @@ jobs:
           path: .local/build-cache/backend
       - name: Verify tested backend checksum
         working-directory: .local/build-cache/backend
-        run: sha256sum --check --strict SHA256SUMS
+        run: sha256sum --check --strict SHA256SUMS && chmod 0755 smartcourse
       - name: Materialize tested backend binary
         run: |
           mkdir -p target/debug
@@ -370,7 +370,7 @@ jobs:
           path: .local/build-cache/backend
       - name: Verify tested backend checksum
         working-directory: .local/build-cache/backend
-        run: sha256sum --check --strict SHA256SUMS
+        run: sha256sum --check --strict SHA256SUMS && chmod 0755 smartcourse
       - name: Prepare SmartCourse executable and database client
         run: |
           mkdir -p target/debug .local/real-dify
@@ -489,7 +489,7 @@ jobs:
           path: .local/build-cache/backend
       - name: Verify tested backend checksum
         working-directory: .local/build-cache/backend
-        run: sha256sum --check --strict SHA256SUMS
+        run: sha256sum --check --strict SHA256SUMS && chmod 0755 smartcourse
       - name: Materialize tested backend binary
         run: |
           mkdir -p target/debug
@@ -604,7 +604,7 @@ jobs:
           path: .local/build-cache/backend
       - name: Verify tested backend checksum
         working-directory: .local/build-cache/backend
-        run: sha256sum --check --strict SHA256SUMS
+        run: sha256sum --check --strict SHA256SUMS && chmod 0755 smartcourse
       - name: Materialize tested backend binary
         run: |
           mkdir -p target/debug
@@ -685,7 +685,7 @@ jobs:
           path: .local/build-cache/backend
       - name: Verify tested backend checksum
         working-directory: .local/build-cache/backend
-        run: sha256sum --check --strict SHA256SUMS
+        run: sha256sum --check --strict SHA256SUMS && chmod 0755 smartcourse
       - name: Materialize tested backend binary
         run: |
           mkdir -p target/debug
@@ -871,7 +871,7 @@ jobs:
           path: .local/build-cache/backend
       - name: Verify tested backend checksum
         working-directory: .local/build-cache/backend
-        run: sha256sum --check --strict SHA256SUMS
+        run: sha256sum --check --strict SHA256SUMS && chmod 0755 smartcourse
       - name: Materialize tested backend binary
         run: |
           mkdir -p target/debug
@@ -1032,7 +1032,7 @@ jobs:
           path: .local/build-cache/backend
       - name: Verify tested backend checksum
         working-directory: .local/build-cache/backend
-        run: sha256sum --check --strict SHA256SUMS
+        run: sha256sum --check --strict SHA256SUMS && chmod 0755 smartcourse
       - name: Materialize tested backend binary
         run: |
           mkdir -p target/debug
@@ -1288,7 +1288,7 @@ jobs:
           path: .local/build-cache/backend
       - name: Verify tested backend checksum
         working-directory: .local/build-cache/backend
-        run: sha256sum --check --strict SHA256SUMS
+        run: sha256sum --check --strict SHA256SUMS && chmod 0755 smartcourse
       - name: Restore built frontend
         uses: actions/download-artifact@v7
         with:
@@ -1341,7 +1341,7 @@ jobs:
           path: .local/build-cache/backend
       - name: Verify tested backend checksum
         working-directory: .local/build-cache/backend
-        run: sha256sum --check --strict SHA256SUMS
+        run: sha256sum --check --strict SHA256SUMS && chmod 0755 smartcourse
       - name: Materialize tested backend binary
         run: |
           mkdir -p target/debug
@@ -1423,7 +1423,7 @@ jobs:
           path: .local/build-cache/backend
       - name: Verify tested backend checksum
         working-directory: .local/build-cache/backend
-        run: sha256sum --check --strict SHA256SUMS
+        run: sha256sum --check --strict SHA256SUMS && chmod 0755 smartcourse
       - name: Materialize tested backend binary
         run: |
           mkdir -p target/debug
@@ -1512,7 +1512,7 @@ jobs:
           path: .local/build-cache/backend
       - name: Verify tested backend checksum
         working-directory: .local/build-cache/backend
-        run: sha256sum --check --strict SHA256SUMS
+        run: sha256sum --check --strict SHA256SUMS && chmod 0755 smartcourse
       - name: Materialize tested backend binary
         run: |
           mkdir -p target/debug
@@ -1563,7 +1563,7 @@ jobs:
           path: .local/build-cache/backend
       - name: Verify tested backend checksum
         working-directory: .local/build-cache/backend
-        run: sha256sum --check --strict SHA256SUMS
+        run: sha256sum --check --strict SHA256SUMS && chmod 0755 smartcourse
       - uses: actions/download-artifact@v7
         with:
           name: ${{ needs.build-and-unit.outputs.frontend-artifact }}
