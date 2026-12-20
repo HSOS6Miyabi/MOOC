@@ -115,6 +115,7 @@ export default memo(function JavaAnswer({navigationView,attemptId,semanticEnable
   async function check(){
    try{
     const state=await withRequestTimeout(signal=>request(`/attempts/${attemptId}/jobs/${intent.id}?lookup=run_request`,'GET',undefined,signal),options);
+    if(state?.kind!=='java_run'||judgeProgress(state.status).phase==='unavailable')throw new Error('原运行请求响应格式无效。');
     return accept(state.id,state.status);
    }catch(error){
     if(controller.signal.aborted)return false;
