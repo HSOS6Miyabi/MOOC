@@ -375,8 +375,8 @@ def verify_profile_completion(admin, flow, oidc_cookie):
                            for part in message.walk() if part.get_content_maintype() == "text")
         link = re.search(r"http[s]?://[^\s<>]+#profile-email-token=[^\s<>]+", content).group(0)
         parsed = urllib.parse.urlsplit(link)
-        check(f"{parsed.scheme}://{parsed.netloc}" == ORIGIN and not parsed.query,
-              "link uses fixed configured origin and proof is fragment-only")
+        check(f"{parsed.scheme}://{parsed.netloc}" == ORIGIN and parsed.path == "/" and not parsed.query,
+              "link uses the fixed absolute site root and proof is fragment-only")
         parts = urllib.parse.parse_qs(parsed.fragment, strict_parsing=True)
         token = parts["profile-email-token"][0]
         check(parts["profile-email-address"] == [address], "mail captures exact normalized address")
@@ -407,8 +407,9 @@ def verify_profile_completion(admin, flow, oidc_cookie):
             reserve.bind(("127.0.0.1", 0))
             port = reserve.getsockname()[1]
         with tempfile.TemporaryDirectory(prefix="sc-email-replacement-") as storage:
-            env = dict(os.environ, BIND_ADDRESS=f"127.0.0.1:{port}", PUBLIC_URL=ORIGIN,
-                       STORAGE_PATH=storage, RUST_LOG="warn")
+            env = dict(os.environ, BIND_ADDRESS=f"127.0.0.1:{port}",
+                       PUBLIC_URL=f"http://127.0.0.1:{port}", ALLOWED_ORIGINS=ORIGIN,
+                       PROFILE_EMAIL_PUBLIC_ORIGIN=ORIGIN, STORAGE_PATH=storage, RUST_LOG="warn")
             binary = os.environ.get("SMARTCOURSE_TEST_BINARY", "target/debug/smartcourse")
             with subprocess.Popen([binary], env=env, stdout=subprocess.DEVNULL,
                                   stderr=subprocess.DEVNULL) as replacement:
