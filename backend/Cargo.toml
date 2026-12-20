@@ -1,5 +1,6 @@
 [package]
-10.1.21"
+name = "smartcourse"
+version = "0.1.21"
 edition = "2024"
 
 [dependencies]

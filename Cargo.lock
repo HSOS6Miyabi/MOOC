@@ -2455,7 +2455,8 @@ dependencies = [
 ]
 
 [[package]]
-10.1.21"
+name = "smartcourse"
+version = "0.1.21"
 dependencies = [
  "ammonia",
  "anyhow",
