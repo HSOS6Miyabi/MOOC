@@ -42,7 +42,7 @@ COPY --from=j25 /opt/java/openjdk /opt/jdk25
 COPY --from=javasources /opt/jdk-src/jdk21.zip /opt/jdk21/lib/src.zip
 COPY --from=javasources /opt/jdk-src/jdk25.zip /opt/jdk25/lib/src.zip
 COPY --from=statictypes /opt/sc-types /opt/sc-types
-COPY JdkHints.java JavaSemanticTokens.java worker.py java_semantic.py kotlin_semantic.py python_semantic.py pyright_protocol.py prewarm.py diagnostics_engine.py ./
+COPY JdkHints.java JavaSemanticTokens.java worker.py java_semantic.py kotlin_semantic.py python_semantic.py pyright_protocol.py prewarm.py diagnostics_engine.py python_literal_checks.py ./
 RUN mkdir -p /opt/editor-classes /tmp/editor-java-classes \
  && /opt/jdk21/bin/javac -d /tmp/editor-java-classes JdkHints.java JavaSemanticTokens.java \
  && /opt/jdk21/bin/jar --create --file /opt/editor-classes/editor-hints.jar -C /tmp/editor-java-classes . \
