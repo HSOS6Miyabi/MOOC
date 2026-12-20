@@ -125,6 +125,19 @@ class JavaInteractive:
             raise ValueError("interactive response sequence")
         return data[8:]
 
+    async def _exchange_interactive(self, cursor, mode, file, siblings, text):
+        cached = self.process
+        try:
+            return await self._exchange(cursor, mode, file, siblings, text)
+        except (BrokenPipeError, ConnectionResetError, asyncio.IncompleteReadError):
+            if cached is None or cached is not self.process:
+                raise
+            # Child death can reach the pipes before asyncio sets returncode.
+            # These operations are pure analysis, so retry exactly once after
+            # retiring the old process, within the original outer deadline.
+            self._retire(cached)
+            return await self._exchange(cursor, mode, file, siblings, text)
+
     async def hints(self, cursor, mode, file, siblings, text):
         async with self.lock:
             if self.closed:
@@ -132,7 +145,7 @@ class JavaInteractive:
             self._cancel_idle()
             try:
                 result = await asyncio.wait_for(
-                    self._exchange(cursor, mode, file, siblings, text), _TIMEOUT,
+                    self._exchange_interactive(cursor, mode, file, siblings, text), _TIMEOUT,
                 )
             except BaseException:
                 if self.process is not None:
