@@ -1,7 +1,7 @@
 import {ApiError,request,type ApiRequestPath} from './api.ts';
 
 export type JudgeProgress=Readonly<{
- phase:'checking'|'queued'|'worker_claimed'|'finished'|'failed'|'cancelled'|'unavailable';
+ phase:'checking'|'queued'|'worker_claimed'|'preparing'|'provider_requested'|'scoring'|'finished'|'failed'|'cancelled'|'unavailable';
  label:string;
  terminal:boolean;
 }>;
@@ -19,7 +19,17 @@ type KnownJobStatus=keyof typeof knownJobProgress;
 const isKnownJobStatus=(status:unknown):status is KnownJobStatus=>typeof status==='string'&&Object.hasOwn(knownJobProgress,status);
 const unavailableProgress:JudgeProgress={phase:'unavailable',label:'任务状态暂不可用',terminal:false};
 
-export function judgeProgress(status:unknown):JudgeProgress{
+const runningJudgePhases={
+ preparing:{phase:'preparing',label:'判题任务已接单，正在准备',terminal:false},
+ provider_requested:{phase:'provider_requested',label:'等待判题节点返回结果',terminal:false},
+ scoring:{phase:'scoring',label:'正在处理测试结果',terminal:false},
+} as const satisfies Record<string,JudgeProgress>;
+
+export function judgeProgress(status:unknown,phase?:unknown,kind?:unknown):JudgeProgress{
+ if(status==='running'&&(kind==='java_run'||kind==='judge')
+    &&typeof phase==='string'&&Object.hasOwn(runningJudgePhases,phase)
+    &&(phase!=='scoring'||kind==='judge'))
+  return runningJudgePhases[phase as keyof typeof runningJudgePhases];
  return isKnownJobStatus(status)?knownJobProgress[status]:unavailableProgress;
 }
 

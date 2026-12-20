@@ -64,7 +64,7 @@ export default memo(function JavaAnswer({navigationView,attemptId,semanticEnable
    read:signal=>request(endpoint,'GET',undefined,signal),
    connect:(onJob,onError)=>connectJobEvents(endpoint,onJob,onError),
    onValue:value=>{
-    setStatusUnavailable(false);setError('');setRunProgress(judgeProgress(value.status));
+    setStatusUnavailable(false);setError('');setRunProgress(judgeProgress(value.status,value.judge_phase,'java_run'));
     if(terminalJob(value.status)){runInFlight.current=false;setJob(null);setResult(value.result||{status:value.status});}
    },
    onUnavailable:error=>{setStatusUnavailable(true);setError(permanentError(error)?(error as Error).message:'暂时无法读取运行状态，可重新查询当前任务。');},

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {connectJobEvents,waitForJobEvents,watchJobStatus} from '../src/lib/jobStatus.ts';
+import {judgeProgress,connectJobEvents,waitForJobEvents,watchJobStatus} from '../src/lib/jobStatus.ts';
 
 const waits=[250,750,1500,3000,6000];
 const flush=async()=>{for(let i=0;i<12;i++)await Promise.resolve();};
@@ -158,4 +158,32 @@ test('named exam safety error is explicit and cannot be followed by recovery GET
  s[0].error({error:'安全考试期间任务状态推送已停止'});
  assert.equal(errs[0].status,423);
  assert.match(errs[0].message,/安全考试/);
+});
+
+test('labels only confirmed server judge phases and never invents compiler stages',()=>{
+ assert.equal(judgeProgress('queued','preparing','java_run').phase,'queued');
+ assert.equal(judgeProgress('running','preparing','java_run').phase,'preparing');
+ assert.equal(judgeProgress('running','provider_requested','java_run').phase,'provider_requested');
+ assert.equal(judgeProgress('running','scoring','judge').phase,'scoring');
+ for(const phase of ['scoring','queued','compiling','running_tests',null,[]])
+  assert.equal(judgeProgress('running',phase,'java_run').phase,'worker_claimed');
+ assert.equal(judgeProgress('running','provider_requested','teacher_trial').phase,'worker_claimed');
+ assert.equal(judgeProgress('completed','scoring','judge').phase,'finished');
+ assert.equal(judgeProgress('cancelled','provider_requested','java_run').phase,'cancelled');
+ assert.equal(judgeProgress('new-state','scoring','judge').phase,'unavailable');
+});
+
+test('same status with distinct server phase advances the SSE progress without polling',t=>{
+ const f=fixture(t), link=f.current();
+ link.job({status:'queued',kind:'judge',judge_phase:'queued'});
+ link.job({status:'running',kind:'judge',judge_phase:'preparing'});
+ link.job({status:'running',kind:'judge',judge_phase:'preparing',execution_ms:50});
+ link.job({status:'running',kind:'judge',judge_phase:'provider_requested'});
+ link.job({status:'running',kind:'judge',judge_phase:'scoring'});
+ link.job({status:'completed',kind:'judge'});
+ link.job({status:'running',kind:'judge',judge_phase:'provider_requested'});
+ assert.deepEqual(f.values.map(v=>judgeProgress(v.status,v.judge_phase,v.kind).phase),
+  ['queued','preparing','provider_requested','scoring','finished']);
+ assert.equal(f.signals.length,0);
+ assert.equal(link.closed,1);
 });
