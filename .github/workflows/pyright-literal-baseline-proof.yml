@@ -1,0 +1,27 @@
+name: Isolated pinned Pyright literal baseline
+on:
+  push:
+    branches: [dot/verify-sc-pyright-literal-baseline-5b991839]
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Use exact locked analyzer and run real worker + Gateway WS diagnostics
+        working-directory: deploy/editor-analysis
+        run: |
+          npm ci --ignore-scripts --omit=optional --no-audit
+          test "$(node -p 'require("pyright/package.json").version')" = 1.1.414
+          python -m pip install --require-hashes -r gateway-linux.lock
+          python test_python_diagnostics_ws.py

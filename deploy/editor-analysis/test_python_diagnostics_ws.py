@@ -7,6 +7,7 @@ documents are synthetic strings; they are not imported or executed.
 """
 
 import asyncio
+import json
 import os
 from pathlib import Path
 import secrets
@@ -223,6 +224,38 @@ async def run():
                                and message in row["message"] for row in rows), (
                                    label, marker, message, rows)
                 print(f"PASS {label}: {len(expected)} required errors, {len(rows)} total", flush=True)
+
+
+            probes = r"""
+bad_string = 'ab'[2]  # direct-string-index
+bad_bytes = b'ab'[2]  # direct-bytes-index
+bad_list = [1, 2][-3]  # direct-list-index
+bad_tuple = (1, 2)[3]  # direct-tuple-index
+bad_step = 'abc'[::0]  # direct-slice-step
+negative_step = [1, 2][::-0]  # direct-slice-negative-zero
+clean_index = 'ab'[-2]  # valid-negative-boundary
+clean_slice = 'abc'[99:100:1]  # valid-slice-clipping
+unicode_index = '🐑b'[1]  # valid-unicode-code-point
+if False:
+    dead = 'ab'[3]  # dead-branch
+stopped = False and 'ab'[9]  # short-circuit
+chosen = 0 if True else 'ab'[9]  # unchosen-ternary
+source = [1, 2]
+aliased = source[2]  # alias
+starred = [*source][2]  # starred
+comprehension = [n for n in source][4]  # comprehension
+test_assignment: int = "wrong"  # engine-control
+"""
+            baseline = await edit(probes)
+            lines = probes.splitlines()
+            assert any(row["severity"] == 1 and "engine-control" in
+                       lines[row["range"]["start"]["line"]] for row in baseline), baseline
+            print("LITERAL_PROBE " + json.dumps({
+                line.split("  # ", 1)[1]: [
+                    {"source": row["source"], "severity": row["severity"], "message": row["message"]}
+                    for row in baseline if row["range"]["start"]["line"] == number
+                ] for number,line in enumerate(lines) if "  # " in line
+            }, ensure_ascii=True), flush=True)
 
             # Same resident analyzer, actual revisions: errors disappear after a fix
             # and a later edit can correctly contain a warning instead of an error.
