@@ -935,9 +935,14 @@ mod tests {
             infrastructure_failure(&anyhow::anyhow!("judge response protocol error")),
             None
         );
-        assert_eq!(infrastructure_failure(&anyhow::anyhow!("任务执行超时")), None);
         assert_eq!(
-            infrastructure_failure(&response_protocol_error(anyhow::anyhow!("invalid response"))),
+            infrastructure_failure(&anyhow::anyhow!("任务执行超时")),
+            None
+        );
+        assert_eq!(
+            infrastructure_failure(&response_protocol_error(anyhow::anyhow!(
+                "invalid response"
+            ))),
             Some(InfrastructureFailure::Protocol)
         );
         assert_eq!(
