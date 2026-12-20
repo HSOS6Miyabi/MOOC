@@ -163,18 +163,30 @@ class ScheduleTests(unittest.TestCase):
         m.atomic_json(path / "manifest.json", manifest)
         job = m.new_job("restore", {"database"}, "independent", backup_id=path.name)
         imported = []
+        restore_steps = []
 
         def restore_command(command, *args, **kwargs):
+            if command == "psql":
+                self.assertEqual(kwargs["database"], "smartcourse_restore_" + job["id"])
+                restore_steps.append(args[-1])
             if command == "createdb":
                 replacement = path / "next.dump"
                 replacement.write_bytes(b"modified")
                 replacement.replace(source)
             elif command == "pg_restore":
+                restore_steps.append("pg_restore")
+                self.assertIn("--single-transaction", args)
                 imported.append(pathlib.Path(args[-1]).read_bytes())
 
         with patch.object(m, "run", side_effect=restore_command), patch.object(m, "isolate_restored_database"):
             m.execute(job)
         self.assertEqual(imported, [b"original"])
+        self.assertEqual(restore_steps, [
+            "CREATE EXTENSION IF NOT EXISTS timescaledb",
+            "SELECT public.timescaledb_pre_restore()",
+            "pg_restore",
+            "SELECT public.timescaledb_post_restore()",
+        ])
         self.assertEqual(job["status"], "completed")
         result = m.ROOT / "restores" / job["id"]
         self.assertEqual([file.name for file in result.iterdir()], ["restore.json"])
