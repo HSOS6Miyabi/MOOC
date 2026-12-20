@@ -55,6 +55,33 @@ CASES = {
     "monitor-first-integer-zero-then-boxing": (
         "void f(){synchronized ((Object)(1/0/*prior*/)) {int body=1/0/*old*/;}}",
         [("0","prior",DIV)]),
+    "monitor-conditional-selected-null": (
+        "static void f(){synchronized ((Object)(true ? null/*npe*/ : new Object())) {int n=10/0;}}",
+        [("null","npe",MONITOR)]),
+    "monitor-conditional-selected-null-before-block-and-tail": (
+        "static void f(){synchronized ((Object)(true ? null/*npe*/ : (Object)(10/0))) {int n=12/0;} int tail=14/0;}",
+        [("null","npe",MONITOR)]),
+    "monitor-conditional-non-null-branch": (
+        "static void f(){synchronized ((Object)(false ? null : new Object())) {int n=10/0/*body*/;} int t=14/0/*tail*/;}",
+        [("0","body",DIV),("0","tail",DIV)]),
+    "monitor-conditional-static-type-constant-and-nesting": (
+        "static void f(){synchronized ((Object)(Box.KNOWN ? (false ? new Object() : null/*npe*/) : new Object())) {int n=12/0;} int t=14/0;}",
+        [("null","npe",MONITOR)]),
+    "monitor-conditional-unknown-branch-stays-unknown": (
+        "static void f(boolean p){synchronized ((Object)(p ? null : new Object())) {int n=10/0/*body*/;}}",
+        [("0","body",DIV)]),
+    "monitor-conditional-expression-qualified-constant": (
+        "Box choose(){throw new IllegalStateException();} void f(){synchronized ((Object)(choose().KNOWN ? null : new Object())) {}}",
+        []),
+    "monitor-conditional-can-unbox-before-outer-cast": (
+        "static void f(){synchronized ((Object)(true ? (Integer)null : 1)) {}}",
+        []),
+    "monitor-conditional-checks-earlier-condition-failure": (
+        "static void f(){synchronized ((Object)((1/0/*prior*/)>0 ? null : new Object())) {}}",
+        [("0","prior",DIV)]),
+    "throw-conditional-selected-null": (
+        "static void f(){throw (RuntimeException)(true ? null/*npe*/ : new RuntimeException());}",
+        [("null","npe",THROW)]),
     "throw-dead-branch": ("void f(){if(false)throw (RuntimeException)null;}", []),
     "throw-unknown-branch": ("void f(boolean p){if(p)throw (RuntimeException)null;}", []),
     "throw-unknown-value": ("void f(RuntimeException e){throw e;}", []),
@@ -84,6 +111,7 @@ ERRORS = {
 def fixture(body):
     return ("class Main { void danger(){throw new IllegalStateException();}"
             "static class Box {Object instance; Object value(){return this;}"
+            "static final boolean KNOWN=true;"
             "static Object staticValue(){return new Object();}}\n"+body+"\n}")
 
 def test(jdk):

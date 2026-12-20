@@ -229,25 +229,33 @@ public final class JdkHints {
    }
 
    private Boolean knownBoolean(TreePath path,int depth) {
+     return knownBoolean(path,depth,false);
+   }
+
+   private Boolean knownBoolean(TreePath path,int depth,boolean safeQualifier) {
      if(path==null||depth<=0)return null;
      Tree tree=path.getLeaf();
      if(tree instanceof ParenthesizedTree par)
-       return knownBoolean(child(path,par.getExpression()),depth-1);
+       return knownBoolean(child(path,par.getExpression()),depth-1,safeQualifier);
      if(tree instanceof LiteralTree literal&&literal.getValue() instanceof Boolean value)return value;
      if(tree.getKind()==Tree.Kind.IDENTIFIER||tree.getKind()==Tree.Kind.MEMBER_SELECT){
-       if(trees.getElement(path) instanceof VariableElement variable&&variable.getConstantValue() instanceof Boolean value)return value;
-       return null;
+       if(!(trees.getElement(path) instanceof VariableElement variable)||!(variable.getConstantValue() instanceof Boolean value))return null;
+       // An expression-qualified static constant can evaluate its primary first.
+       if(safeQualifier&&tree instanceof MemberSelectTree member
+           &&(!variable.getModifiers().contains(Modifier.STATIC)
+               ||!(trees.getElement(child(path,member.getExpression())) instanceof TypeElement)))return null;
+       return value;
      }
      if(tree instanceof UnaryTree unary&&tree.getKind()==Tree.Kind.LOGICAL_COMPLEMENT){
-       Boolean operand=knownBoolean(child(path,unary.getExpression()),depth-1);
+       Boolean operand=knownBoolean(child(path,unary.getExpression()),depth-1,safeQualifier);
        return operand==null?null:!operand;
      }
      if(tree instanceof BinaryTree binary&&(tree.getKind()==Tree.Kind.CONDITIONAL_AND||tree.getKind()==Tree.Kind.CONDITIONAL_OR)){
-       Boolean left=knownBoolean(child(path,binary.getLeftOperand()),depth-1);
+       Boolean left=knownBoolean(child(path,binary.getLeftOperand()),depth-1,safeQualifier);
        if(left==null)return null;
        if(tree.getKind()==Tree.Kind.CONDITIONAL_AND&&!left)return false;
        if(tree.getKind()==Tree.Kind.CONDITIONAL_OR&&left)return true;
-       return knownBoolean(child(path,binary.getRightOperand()),depth-1);
+       return knownBoolean(child(path,binary.getRightOperand()),depth-1,safeQualifier);
      }
      return null;
    }
@@ -269,6 +277,26 @@ public final class JdkHints {
    private TypeKind typeKind(TreePath path) {
      var type=path==null?null:trees.getTypeMirror(path);
      return type==null?TypeKind.NONE:type.getKind();
+   }
+
+   // Only prove a throw/monitor operand null through pure, selected reference
+   // branches. In particular a numeric ternary can unbox a null before an
+   // outer Object cast, which is not a null monitor/throw operand.
+   private Tree terminalNullOperand(TreePath path,int depth) {
+     if(path==null||depth<=0)return null;
+     switch(typeKind(path)) {
+       case NULL,DECLARED,ARRAY,TYPEVAR,INTERSECTION -> {}
+       default -> {return null;}
+     }
+     var tree=path.getLeaf();
+     if(tree instanceof ParenthesizedTree par)return terminalNullOperand(child(path,par.getExpression()),depth-1);
+     if(tree instanceof TypeCastTree cast)return terminalNullOperand(child(path,cast.getExpression()),depth-1);
+     if(tree instanceof ConditionalExpressionTree conditional) {
+       Boolean test=knownBoolean(child(path,conditional.getCondition()),32,true);
+       if(test==null)return null;
+       return terminalNullOperand(child(path,test?conditional.getTrueExpression():conditional.getFalseExpression()),depth-1);
+     }
+     return tree.getKind()==Tree.Kind.NULL_LITERAL?tree:null;
    }
 
    private boolean integral(TreePath path) {
@@ -350,6 +378,8 @@ public final class JdkHints {
      if(path==null||depth<=0)return false;
      Tree tree=path.getLeaf();
      if(tree.getKind()==Tree.Kind.RETURN||tree.getKind()==Tree.Kind.THROW)return true;
+     if(tree instanceof SynchronizedTree sync)
+       return terminalNullOperand(child(path,sync.getExpression()),12)!=null;
      if(tree instanceof BlockTree block){
        for(var stmt:block.getStatements()){
          if(returnsOrThrows(child(path,stmt),depth-1))return true;
@@ -489,7 +519,7 @@ public final class JdkHints {
 
    @Override public Void visitConditionalExpression(ConditionalExpressionTree node,Void unused){
      scan(node.getCondition(),unused);
-     Boolean test=knownBoolean(child(getCurrentPath(),node.getCondition()),32);
+     Boolean test=knownBoolean(child(getCurrentPath(),node.getCondition()),32,true);
      if(test!=null)scan(test?node.getTrueExpression():node.getFalseExpression(),unused);
      return null;
    }
@@ -552,7 +582,8 @@ public final class JdkHints {
 
    @Override public Void visitSynchronized(SynchronizedTree node,Void unused) {
      scan(node.getExpression(),unused);
-     if(!monitorCannotEnter(child(getCurrentPath(),node.getExpression()),12))scan(node.getBlock(),unused);
+     TreePath lock=child(getCurrentPath(),node.getExpression());
+     if(terminalNullOperand(lock,12)==null&&!monitorCannotEnter(lock,12))scan(node.getBlock(),unused);
      return null;
    }
 
@@ -647,12 +678,12 @@ public final class JdkHints {
        return true;
      }
      if(node instanceof ThrowTree throwing) {
-       output.warn(output.literalNull(child(path,throwing.getExpression())),
+       output.warn(output.terminalNullOperand(child(path,throwing.getExpression()),12),
                    "Throwing a known null value throws NullPointerException.");
        return false;
      }
      if(node instanceof SynchronizedTree sync) {
-       output.warn(output.literalNull(child(path,sync.getExpression())),
+       output.warn(output.terminalNullOperand(child(path,sync.getExpression()),12),
                    "A known null monitor throws NullPointerException before the synchronized block.");
        return false;
      }
