@@ -188,7 +188,8 @@ export class EditorSession {
    };
    const cancel=(notify=true)=>{if(notify&&this.socket===socket)this.send({op:'cancel',id});finish()};
    const onAbort=()=>cancel();
-   const timer=window.setTimeout(onAbort,4000);
+   // Pyright cold analysis can use 16 s; allow 2 s for gateway/transport without retrying.
+   const timer=window.setTimeout(onAbort,18_000);
    this.diagnostic={id,name,text,context,finish,cancel};
    signal?.addEventListener('abort',onAbort,{once:true});
    // Advisory, read-only: diagnostics must never publish input or issue a snapshot read.

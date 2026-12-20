@@ -211,16 +211,16 @@ public final class JdkHints {
    return hits;
  }
 
- // Supplemental runtime advisories, deliberately narrower than a nullability analysis.
- // Only resolved instance accesses / arrays with a literal null receiver qualify.
- // Skip conditional arms unless the controlling boolean is statically known.
- static final class NullWarnings extends TreePathScanner<Void,Void> {
+ // Supplemental advisories, not a general data-flow or control-flow analysis.
+ // Use only attributed types and bounded literal expressions, and do not inspect
+ // optional conditional arms unless the controlling boolean is statically known.
+ static final class RuntimeAdvisories extends TreePathScanner<Void,Void> {
    private final Trees trees;
    private final CompilationUnitTree unit;
    private final int length;
    private int remaining;
 
-   NullWarnings(Trees trees,CompilationUnitTree unit,int length,int limit) {
+   RuntimeAdvisories(Trees trees,CompilationUnitTree unit,int length,int limit) {
      this.trees=trees;this.unit=unit;this.length=length;this.remaining=limit;
    }
 
@@ -264,6 +264,76 @@ public final class JdkHints {
        }else return tree.getKind()==Tree.Kind.NULL_LITERAL?tree:null;
      }
      return null;
+   }
+
+   private TypeKind typeKind(TreePath path) {
+     var type=path==null?null:trees.getTypeMirror(path);
+     return type==null?TypeKind.NONE:type.getKind();
+   }
+
+   private boolean integral(TreePath path) {
+     return switch(typeKind(path)) {
+       case BYTE,SHORT,CHAR,INT,LONG -> true;
+       default -> false;
+     };
+   }
+
+   // Parentheses, signs and primitive integral casts only. No names or inferred
+   // dataflow. Preserve Java's narrowing and int/long wraparound.
+   private Long integralLiteral(TreePath path,int limit) {
+     if(limit<=0||!integral(path))return null;
+     Tree tree=path.getLeaf();
+     if(tree instanceof LiteralTree literal) {
+       Object value=literal.getValue();
+       if(value instanceof Character c)return (long)c.charValue();
+       if(value instanceof Number n)return n.longValue();
+     }
+     if(tree instanceof ParenthesizedTree par)
+       return integralLiteral(child(path,par.getExpression()),limit-1);
+     if(tree instanceof UnaryTree unary&&(tree.getKind()==Tree.Kind.UNARY_PLUS||tree.getKind()==Tree.Kind.UNARY_MINUS)) {
+       Long value=integralLiteral(child(path,unary.getExpression()),limit-1);
+       if(value==null||tree.getKind()==Tree.Kind.UNARY_PLUS)return value;
+       if(typeKind(path)==TypeKind.LONG)return -value.longValue();
+       int negated=-value.intValue();
+       return (long)negated;
+     }
+     if(tree instanceof TypeCastTree cast) {
+       Long value=integralLiteral(child(path,cast.getExpression()),limit-1);
+       if(value==null)return null;
+       return switch(typeKind(path)) {
+         case BYTE -> (long)(byte)value.longValue();
+         case SHORT -> (long)(short)value.longValue();
+         case CHAR -> (long)(char)value.longValue();
+         case INT -> (long)value.intValue();
+         case LONG -> value;
+         default -> null;
+       };
+     }
+     return null;
+   }
+
+   private void checkZeroDivisor(ExpressionTree left,ExpressionTree right,boolean remainder) {
+     TreePath path=getCurrentPath();
+     // Compound assignment has the LHS result type even when its arithmetic
+     // promotes to double (e.g. int n; n /= 0.0). Check both operands instead.
+     if(integral(child(path,left))&&Long.valueOf(0).equals(integralLiteral(child(path,right),12)))
+       warn(right,remainder?"Integer remainder by zero.":"Integer division by zero.");
+   }
+
+   private Long freshArrayLength(TreePath path) {
+     while(path!=null&&path.getLeaf() instanceof ParenthesizedTree par)
+       path=child(path,par.getExpression());
+     if(path==null||typeKind(path)!=TypeKind.ARRAY||!(path.getLeaf() instanceof NewArrayTree array))return null;
+     if(array.getInitializers()!=null)return (long)array.getInitializers().size();
+     Long first=null;
+     // A later dimension can prevent any allocation. Require every supplied one
+     // to be a nonnegative literal; the outermost dimension is the indexed size.
+     for(var dimension:array.getDimensions()) {
+       Long value=integralLiteral(child(path,dimension),12);
+       if(value==null||value<0)return null;
+       if(first==null)first=value;
+     }
+     return first;
    }
 
    private void warn(Tree literal,String message){
@@ -330,14 +400,68 @@ public final class JdkHints {
      return super.visitMemberSelect(node,unused);
    }
 
-   @Override public Void visitArrayAccess(ArrayAccessTree node,Void unused){
-     TreePath receiver=child(getCurrentPath(),node.getExpression());
+   private void checkArrayAccess(TreePath path,ArrayAccessTree node) {
+     TreePath receiver=child(path,node.getExpression());
      Tree literal=literalNull(receiver);
      if(literal!=null){
        var type=trees.getTypeMirror(receiver);
        if(type!=null&&type.getKind()==TypeKind.ARRAY)warn(literal,"Known null array is indexed.");
+     }else{
+       Long index=integralLiteral(child(path,node.getIndex()),12),size=freshArrayLength(receiver);
+       if(index!=null&&size!=null&&(index<0||index>=size))
+         warn(node.getIndex(),"Array index "+index+" is outside the length "+size+" of this new array.");
      }
-     return super.visitArrayAccess(node,unused);
+   }
+
+   // For these eager expression operands only, do not add a later advisory after
+   // an earlier one. This is conservative, not general exception/data-flow analysis.
+   private boolean earlierAdvisory(Tree expression,Void unused) {
+     int before=remaining;
+     scan(expression,unused);
+     return remaining!=before;
+   }
+
+   @Override public Void visitArrayAccess(ArrayAccessTree node,Void unused){
+     if(earlierAdvisory(node.getExpression(),unused)||earlierAdvisory(node.getIndex(),unused))return null;
+     TreePath path=getCurrentPath(),parent=path.getParentPath();
+     // A plain array assignment tests this access only after evaluating the RHS;
+     // compound assignment instead reads the element before its RHS.
+     if(parent==null||!(parent.getLeaf() instanceof AssignmentTree simple)||simple.getVariable()!=node)
+       checkArrayAccess(path,node);
+     return null;
+   }
+
+   @Override public Void visitAssignment(AssignmentTree node,Void unused) {
+     if(node.getVariable() instanceof ArrayAccessTree array) {
+       if(!earlierAdvisory(array,unused)&&!earlierAdvisory(node.getExpression(),unused))
+         checkArrayAccess(child(getCurrentPath(),array),array);
+       return null;
+     }
+     return super.visitAssignment(node,unused);
+   }
+
+   @Override public Void visitNewArray(NewArrayTree node,Void unused) {
+     ExpressionTree negative=null;
+     boolean known=typeKind(getCurrentPath())==TypeKind.ARRAY;
+     for(var dimension:node.getDimensions()) {
+       if(earlierAdvisory(dimension,unused))return null;
+       Long value=integralLiteral(child(getCurrentPath(),dimension),12);
+       if(value==null)known=false;
+       else if(value<0&&negative==null)negative=dimension;
+     }
+     if(known&&negative!=null)warn(negative,"Negative array length in this allocation.");
+     else if(node.getInitializers()!=null)
+       for(var item:node.getInitializers())if(earlierAdvisory(item,unused))break;
+     return null;
+   }
+
+   @Override public Void visitCompoundAssignment(CompoundAssignmentTree node,Void unused) {
+     if(node.getKind()==Tree.Kind.DIVIDE_ASSIGNMENT||node.getKind()==Tree.Kind.REMAINDER_ASSIGNMENT) {
+       if(!earlierAdvisory(node.getVariable(),unused)&&!earlierAdvisory(node.getExpression(),unused))
+         checkZeroDivisor(node.getVariable(),node.getExpression(),node.getKind()==Tree.Kind.REMAINDER_ASSIGNMENT);
+       return null;
+     }
+     return super.visitCompoundAssignment(node,unused);
    }
 
    @Override public Void visitBlock(BlockTree node,Void unused){
@@ -363,6 +487,11 @@ public final class JdkHints {
    }
 
    @Override public Void visitBinary(BinaryTree node,Void unused){
+     if(node.getKind()==Tree.Kind.DIVIDE||node.getKind()==Tree.Kind.REMAINDER) {
+       if(!earlierAdvisory(node.getLeftOperand(),unused)&&!earlierAdvisory(node.getRightOperand(),unused))
+         checkZeroDivisor(node.getLeftOperand(),node.getRightOperand(),node.getKind()==Tree.Kind.REMAINDER);
+       return null;
+     }
      if(node.getKind()!=Tree.Kind.CONDITIONAL_AND&&node.getKind()!=Tree.Kind.CONDITIONAL_OR)
        return super.visitBinary(node,unused);
      scan(node.getLeftOperand(),unused);
@@ -438,7 +567,7 @@ public final class JdkHints {
      if(count<120&&diagnostics.getDiagnostics().stream().noneMatch(row->row.getKind()==Diagnostic.Kind.ERROR)){
        Trees trees=Trees.instance(task);
        for(var unit:units)if(unit.getSourceFile()!=null&&input.toUri().equals(unit.getSourceFile().toUri()))
-         new NullWarnings(trees,unit,text.length(),Math.min(32,120-count)).scan(unit,null);
+         new RuntimeAdvisories(trees,unit,text.length(),Math.min(32,120-count)).scan(unit,null);
      }
    }
  }
