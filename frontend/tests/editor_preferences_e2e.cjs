@@ -28,6 +28,85 @@ window.__prefsEngine=async mobile=>{
  }
 };
 
+async function hintBehavior(browser,base,width,variant){
+ const mobile=width<768;
+ const context=await browser.newContext({viewport:{width,height:mobile?844:900},isMobile:mobile,hasTouch:mobile,colorScheme:'light'});
+ const page=await context.newPage(), hint='UniqueFixtureHint', doc='Fixture documentation for the selected symbol', sig='FixtureCall(value: number)';
+ let current=variant.source,revision=0,reads=[];
+ try{
+  await page.routeWebSocket(url=>url.pathname.startsWith('/editor-ws/'),route=>route.onMessage(payload=>{
+   const m=JSON.parse(payload.toString()),send=value=>route.send(JSON.stringify(value));
+   if(!m.op)send({type:'ready',role:'writer'});
+   else if(m.op==='read')send({type:'state',name:m.name,rev:revision,text:current});
+   else if(m.op==='update'){current=m.text;send({type:'ack',name:m.name,rev:++revision});}
+   else if(m.id){
+    reads.push(m.op);
+    const data=m.op==='completion'?[{label:hint,token:'hint-token-'+String(m.offset),kind:2}]:
+     m.op==='resolve'?{documentation:doc}:
+     m.op==='signature'?{activeSignature:0,activeParameter:0,signatures:[{label:sig,parameters:[{label:'value: number'}]}]}:null;
+    send({type:'result',id:m.id,rev:revision,data});
+   }
+  }));
+  const {input,errors}=await actualAttempt(page,base,variant,current,'light',0,mobile,true);
+  const completion=page.locator(mobile?'.cm-tooltip-autocomplete':'.suggest-widget.visible').first();
+  const docs=page.getByText(doc,{exact:true}).first();
+  const signature=page.locator(mobile?'.editor-signature-help':'.parameter-hints-widget.visible').filter({hasText:sig}).first();
+  await goToEntry(page,input);
+  const started=performance.now();
+  await page.keyboard.type('Unique');
+  await completion.getByText(hint,{exact:true}).waitFor({timeout:10000});
+  const completionMs=performance.now()-started;
+  await docs.waitFor({timeout:10000});
+  const docsMs=performance.now()-started;
+  await page.keyboard.press('Escape');
+  await completion.waitFor({state:'hidden'});
+  await page.keyboard.type('FixtureCall(');
+  await signature.waitFor({timeout:10000});
+  await page.keyboard.press('Escape');
+  // Native Chromium composition: a provisional IME fragment is not an auto-popup trigger.
+  await goToEntry(page,input);
+  const cdp=await context.newCDPSession(page);
+  reads=[];
+  await cdp.send('Input.imeSetComposition',{text:'zhong',selectionStart:5,selectionEnd:5});
+  await page.waitForTimeout(250);
+  assert(!reads.includes('completion')&&!reads.includes('signature'),'provisional IME text must not send hint requests');
+  await cdp.send('Input.insertText',{text:'中'});
+  await cdp.detach();
+  await page.keyboard.press('Escape');
+  const workspace=page.locator('.java-file-workspace').first();
+  await workspace.getByRole('button',{name:'编辑器设置',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'编辑器设置',exact:true});
+  for(const name of ['键入时显示补全','键入时显示参数与重载','自动展开补全文档']){
+   await dialog.getByRole('checkbox',{name,exact:true}).uncheck();
+  }
+  await dialog.getByRole('button',{name:'完成',exact:true}).click();
+  await goToEntry(page,input);
+  await page.keyboard.press('Escape');
+  reads=[];
+  await page.keyboard.type('Different');
+  await page.waitForTimeout(750);
+  assert(!reads.includes('completion'),'completion does not fire on ordinary typing while disabled');
+  assert(!await completion.isVisible());
+  await page.keyboard.press('Control+Space');
+  await completion.getByText(hint,{exact:true}).waitFor({timeout:10000});
+  assert(!await docs.isVisible(),'documentation does not expand automatically while disabled');
+  if(mobile){
+   await page.getByRole('button',{name:'显示文档',exact:true}).click();
+  }else await page.keyboard.press('Control+Space');
+  await docs.waitFor({timeout:10000});
+  await page.keyboard.press('Escape');
+  await completion.waitFor({state:'hidden'});
+  reads=[];
+  await page.keyboard.type('FixtureCall(');
+  await page.waitForTimeout(750);
+  assert(!reads.includes('signature'),'signature does not fire on trigger characters while disabled');
+  await page.keyboard.press('Control+Shift+Space');
+  await signature.waitFor({timeout:10000});
+  assert.deepEqual(errors,[]);
+  console.log(JSON.stringify({width,language:variant.file,completionMs,docsMs,fixture:'native browser, isolated WS analyzer replies'}));
+ }finally{await context.close();}
+}
+
 async function looks(page,mobile,scheme,size,font){
  const line=mobile?'.cm-scroller':'.desktop-code-editor .view-line';
  await page.waitForFunction(({line,scheme,size,font})=>{
@@ -81,6 +160,7 @@ async function runCase(browser,base,width,artifacts){
    await size.fill(String(next));
    await size.press('Enter');
   }
+  const autoFields=['键入时显示补全','键入时显示参数与重载','自动展开补全文档'].map(name=>dialog.getByRole('checkbox',{name,exact:true}));
   const theme=dialog.getByRole('combobox',{name:'编辑器配色',exact:true});
   const siteTheme=dialog.getByRole('combobox',{name:'全站主题',exact:true});
   async function checkThemeChoices(){
@@ -152,7 +232,14 @@ async function runCase(browser,base,width,artifacts){
   await looks(page,mobile,'dark',36,'JetBrains Mono');
   assert.equal(await page.evaluate(()=>document.documentElement.getAttribute('data-theme')),'light');
   assert.deepEqual(await page.evaluate(name=>JSON.parse(localStorage.getItem(name)),key),
-   {fontFamily:'jetbrains-mono',fontSize:36,theme:'kenvix-dark'});
+   {fontFamily:'jetbrains-mono',fontSize:36,theme:'kenvix-dark',autoCompletion:true,autoSignature:true,autoDocumentation:true});
+  for(const field of autoFields)assert(await field.isChecked());
+  await autoFields[0].uncheck();
+  assert(await autoFields[1].isChecked());
+  await autoFields[1].uncheck();
+  assert(await autoFields[2].isChecked());
+  await autoFields[2].uncheck();
+  assert.deepEqual(await page.evaluate(name=>{const p=JSON.parse(localStorage.getItem(name));return [p.autoCompletion,p.autoSignature,p.autoDocumentation]},key),[false,false,false]);
 
   await dialog.getByRole('button',{name:'完成'}).click();
   await dialog.waitFor({state:'hidden'});
@@ -200,11 +287,13 @@ async function runCase(browser,base,width,artifacts){
   assert.equal(await font.inputValue(),'jetbrains-mono');
   assert.equal(await theme.inputValue(),'light');
   await checkThemeChoices();
+  for(const field of autoFields)assert.equal(await field.isChecked(),false);
   assert.equal(await page.evaluate(()=>document.documentElement.getAttribute('data-theme')),'dark');
   await dialog.getByRole('button',{name:'恢复默认'}).click();
   await looks(page,mobile,'dark',14,'ui-monospace');
   assert.deepEqual(await page.evaluate(name=>JSON.parse(localStorage.getItem(name)),key),
-   {fontFamily:'system',fontSize:14,theme:'site'});
+   {fontFamily:'system',fontSize:14,theme:'site',autoCompletion:true,autoSignature:true,autoDocumentation:true});
+  for(const field of autoFields)assert(await field.isChecked());
   await dialog.getByRole('button',{name:'完成'}).click();
   await page.evaluate(()=>window.__prefsSiteTheme('light'));
   await looks(page,mobile,'light',14,'ui-monospace');
@@ -246,5 +335,6 @@ async function runCase(browser,base,width,artifacts){
   browser=await chromium.launch({headless:true,...(process.env.SMARTCOURSE_CHROMIUM_EXECUTABLE?
    {executablePath:process.env.SMARTCOURSE_CHROMIUM_EXECUTABLE}:{})});
   for(const width of [1440,320,390])await runCase(browser,base,width,artifacts);
+  for(const width of [1440,390])for(const variant of Object.values(variants))await hintBehavior(browser,base,width,variant);
  }finally{await browser?.close();await vite.close();fs.rmSync(cacheDir,{force:true,recursive:true});}
 })().catch(e=>{console.error(e);process.exitCode=1;});
