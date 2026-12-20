@@ -70,6 +70,7 @@ mod storage_usage;
 mod tasks;
 mod teaching;
 mod teaching_reports;
+mod timescale_backend;
 mod uploads;
 mod worker;
 mod workspace_events;
@@ -112,6 +113,10 @@ async fn main() -> anyhow::Result<()> {
         .acquire_timeout(std::time::Duration::from_secs(10))
         .connect(&std::env::var("DATABASE_URL")?)
         .await?;
+    timescale_backend::require(&db).await?;
+    if std::env::args().nth(1).as_deref() == Some("db-check") {
+        return Ok(());
+    }
     sqlx::migrate!("./migrations").run(&db).await?;
     let storage = PathBuf::from(std::env::var("STORAGE_PATH").unwrap_or("storage".into()));
     let storage = storage::FileStorage::new(storage)
