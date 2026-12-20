@@ -404,13 +404,13 @@ function App(){
     <div className="login-methods" role="group" aria-label="登录方式">
      {ldapAvailable&&<button type="button" aria-pressed={currentLoginMode==='ldap'} disabled={loginBusy||logoutBusy} onClick={()=>{if(currentLoginMode!=='ldap'){setPassword('');setError('');setLoginMode('ldap');}}}>使用机构账号登录</button>}
      <button type="button" aria-pressed={currentLoginMode==='local'} disabled={loginBusy||logoutBusy} onClick={()=>{if(currentLoginMode!=='local'){setPassword('');setError('');setLoginMode('local');}}}>{ldapAvailable?'使用本地账号登录':'账号密码'}</button>
+     {options.passkey_login&&supportsPasskey()&&<button type="button" className="login-passkey-button" disabled={loginBusy||logoutBusy} onClick={event=>void passkeyLogin(event.currentTarget)}><KeyRound size={16} aria-hidden="true"/>通行密钥</button>}
     </div>
     {currentLoginMode==='ldap'&&ldapProviders.length>0&&<label>认证源<select disabled={loginBusy||logoutBusy} value={activeLdapSource} onChange={e=>{setLdapSource(e.target.value);setPassword('');setError('');}}>{options.ldap&&<option value="">默认 LDAP 目录</option>}{ldapProviders.map(p=><option key={p.id} value={p.id}>{p.label}</option>)}</select></label>}
     <label>{currentLoginMode==='local'?'本地账号':'机构账号'}<input name="username" required disabled={loginBusy||logoutBusy} autoComplete="username" placeholder="请输入用户名" value={username} onChange={e=>setUsername(e.target.value)}/></label>
     <LoginPasswordField key={currentLoginMode+':'+activeLdapSource} value={password} onChange={setPassword} disabled={loginBusy||logoutBusy}/>
     <ErrorMessage message={error}/>{refreshIssue}
     <Button type="submit" disabled={loginBusy||logoutBusy}>{loginBusy?'正在登录…':branding.login_button}<ArrowRight size={16} aria-hidden="true"/></Button>
-    {options.passkey_login&&supportsPasskey()&&<Button type="button" className="secondary login-passkey-button" disabled={loginBusy||logoutBusy} onClick={event=>void passkeyLogin(event.currentTarget)}><KeyRound size={17} aria-hidden="true"/>使用通行密钥登录</Button>}
     {(options.cas||oidcProviders.length>0)&&<>
      <div className="login-sso-divider">或使用统一身份认证</div>
      <div className="cas-source-list login-provider-list" aria-label="单点登录">

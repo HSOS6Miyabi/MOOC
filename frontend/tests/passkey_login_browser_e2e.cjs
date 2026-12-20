@@ -48,6 +48,7 @@ async function passwordLogin(page){
  check('real local-password primary sign-in',(await finish).status()===200);
  await page.locator('.shell').waitFor();
 }
+const passkeyButton=page=>page.getByRole('group',{name:'登录方式',exact:true}).getByRole('button',{name:'通行密钥',exact:true});
 async function profile(page){
  await page.getByRole('button',{name:'个人资料',exact:true}).click();
  const region=page.getByRole('region',{name:'登录通行密钥',exact:true});
@@ -64,8 +65,19 @@ async function profile(page){
   await page.goto(root+'/login');
   for(const width of [1440,390,320]){
    await page.setViewportSize({width,height:900});
-   await page.getByRole('button',{name:'使用通行密钥登录',exact:true}).waitFor();
-   check('login button visible without overflow '+width,await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+   const group=page.getByRole('group',{name:'登录方式',exact:true});
+   const passwordMethod=group.getByRole('button',{name:'账号密码',exact:true});
+   const passkey=passkeyButton(page);
+   await passkey.waitFor();
+   const [before,after]=await Promise.all([passwordMethod.boundingBox(),passkey.boundingBox()]);
+   check('passkey is a single right-side login method '+width,!!before&&!!after&&
+     after.x>=before.x+before.width-1&&Math.abs(before.y-after.y)<=1&&after.height>=44&&
+     await page.getByRole('button',{name:'通行密钥',exact:true}).count()===1&&
+     await page.getByRole('button',{name:'使用通行密钥登录',exact:true}).count()===0);
+   await passwordMethod.focus();
+   await page.keyboard.press('Tab');
+   check('Tab reaches passkey and the page fits '+width,await passkey.evaluate(el=>
+     el===document.activeElement&&el.matches(':focus-visible')&&document.documentElement.scrollWidth<=innerWidth+1));
   }
   await page.setViewportSize({width:1440,height:900});
   await passwordLogin(page);
@@ -87,7 +99,7 @@ async function profile(page){
   await request(context,'/auth/logout','POST',{});
   await page.goto(root+'/login');
   let direct=response(page,'/auth/passkey/finish');
-  await page.getByRole('button',{name:'使用通行密钥登录',exact:true}).click();
+  await passkeyButton(page).click();
   check('not activated cannot sign in through the actual browser',(await direct).status()===403);
   check('failed passkey did not issue a session',(await request(context,'/me')).status()===401);
 
@@ -102,7 +114,7 @@ async function profile(page){
   await page.goto(root+'/login');
   const start=response(page,'/auth/passkey/start');
   direct=response(page,'/auth/passkey/finish');
-  await page.getByRole('button',{name:'使用通行密钥登录',exact:true}).click();
+  await passkeyButton(page).click();
   const startResult=await start,started=await startResult.json();
   check('anonymous challenge has no allowed credential identifiers',!started.options.publicKey.allowCredentials?.length&&started.options.publicKey.userVerification==='required');
   const ephemeral=(await startResult.headersArray()).find(h=>h.name.toLowerCase()==='set-cookie')?.value||'';
@@ -135,7 +147,7 @@ async function profile(page){
   check('enabling MFA retains existing session revocation policy',(await request(context,'/me')).status()===401);
   await page.goto(root+'/login');
   direct=response(page,'/auth/passkey/finish');
-  await page.getByRole('button',{name:'使用通行密钥登录',exact:true}).click();
+  await passkeyButton(page).click();
   check('passkey still establishes only the first factor on an MFA account',(await direct).status()===200);
   await page.getByRole('heading',{name:'验证身份',exact:true}).waitFor();
   const pending=await (await request(context,'/me')).json();
