@@ -58,8 +58,8 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 opener = urllib.request.build_opener(NoRedirect(), urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=CA)))
 
 
-def call(url, method="GET", body=None, cookie=None, expected=200):
-    headers = {"Origin": ORIGIN}
+def call(url, method="GET", body=None, cookie=None, expected=200, *, origin=ORIGIN):
+    headers = {"Origin": origin}
     if cookie:
         headers["Cookie"] = cookie
     data = None
@@ -386,6 +386,9 @@ def verify_profile_completion(admin, flow, oidc_cookie):
         submit(repeated_cookie, "save", address, 400, token=invalid)
         submit(repeated_cookie, "save", "other@example.test", 400, token=token)
         submit(other_cookie, "save", address, 400, token=token)
+        call(ROOT + "/api/v1/me/profile/email", "POST",
+             {"action": "save", "email": address, "token": token}, repeated_cookie,
+             403, origin="http://blocked-origin.example.test")
         payload = json.loads(base64.urlsafe_b64decode(token.split(".")[0] + "==="))
         check(payload["expires_at"] - payload["issued_at"] == 86400, "validity is exactly one day")
         expires = int(time.time()) - 1
