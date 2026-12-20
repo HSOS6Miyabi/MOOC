@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import {ApiError,request} from '../lib/api';
 import {withRequestTimeout} from '../lib/requestTimeout';
 
-type StartReply={attempt_id:string;browser_restricted:boolean};
+type StartReply={attempt_id:string;browser_restricted?:boolean};
 type Recovery='unchecked'|'working'|'not-working';
 
 export default function AssessmentStartButton({id,label,onStarted,onError}:{
@@ -32,7 +32,7 @@ export default function AssessmentStartButton({id,label,onStarted,onError}:{
    let value:StartReply;
    try{
     const response=await withRequestTimeout(signal=>request(`/assessments/${id}/start`,'POST',{},signal),options);
-    if(typeof response?.attempt_id!=='string'||!response.attempt_id||typeof response.browser_restricted!=='boolean')
+    if(typeof response?.attempt_id!=='string'||!response.attempt_id||(response.browser_restricted!==undefined&&typeof response.browser_restricted!=='boolean'))
      throw new Error('进入作答响应无效。');
     value={attempt_id:response.attempt_id,browser_restricted:response.browser_restricted};
    }catch(error){
