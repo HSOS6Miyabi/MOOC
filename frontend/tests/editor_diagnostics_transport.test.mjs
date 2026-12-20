@@ -50,19 +50,42 @@ test('late, unavailable or null responses do not clear or mark the main editor u
  s.emit({type:'result',id,rev:3,data:[{message:'late'}]});
  assert.equal(await next,undefined);assert.equal(e.supportsDiagnostics,false);
 });
-test('completion preempts background diagnostic; no more diagnostic traffic until it finishes',async t=>{
+test('preempted current snapshot resumes once, no diagnostics while foreground is in flight',async t=>{
  const {e,s}=open(t);
- const diag=ask(e);const id=s.last('diagnostics').id;
- const completion=e.ask('Main.java',text,0,'completion');
- const request=s.last('completion');
+ const diag=ask(e),id=s.last('diagnostics').id;
+ const primary=e.ask('Main.java',text,0,'completion'),completionID=s.last('completion').id;
  assert.deepEqual(s.sent.slice(-2).map(({op})=>op),['cancel','completion']);
- assert.deepEqual(s.last('cancel'),{op:'cancel',id});assert.equal(await diag,undefined);
- const before=s.sent.length;assert.equal(await ask(e),undefined);assert.equal(s.sent.length,before);
- s.emit({type:'result',id:request.id,data:[{label:'class'}]});
- assert.deepEqual(await completion,[{label:'class'}]);
- const newDiag=ask(e);const newId=s.last('diagnostics').id;
- s.emit({type:'result',id:newId,rev:3,data:[{message:'real synthetic result'}]});
- assert.deepEqual(await newDiag,[{message:'real synthetic result'}]);
+ assert.deepEqual(s.last('cancel'),{op:'cancel',id});
+ s.emit({type:'result',id,rev:3,data:[{message:'late old'}]});
+ const requests=()=>s.sent.filter(x=>x.op==='diagnostics');
+ assert.equal(requests().length,1);
+ s.emit({type:'result',id:completionID,data:[{label:'class'}]});
+ assert.deepEqual(await primary,[{label:'class'}]);await Promise.resolve();
+ assert.equal(requests().length,2);const resumed=s.last('diagnostics');
+ assert.equal(resumed.rev,3);assert.notEqual(resumed.id,id);
+ s.emit({type:'result',id:resumed.id,rev:3,data:[{message:'current'}]});
+ assert.deepEqual(await diag,[{message:'current'}]);assert.equal(requests().length,2);
+});
+test('new request replaces a waiting intent, then second foreground win does not schedule another retry',async t=>{
+ const {e,s}=open(t); const original=ask(e);
+ const foreground=e.ask('Main.java',text,0,'completion'),first=s.last('completion').id;
+ const before=s.sent.length;const latest=ask(e);
+ assert.equal(s.sent.length,before,'no emit while busy');
+ s.emit({type:'result',id:first,data:[]});await foreground;assert.equal(await original,undefined);
+ const requests=()=>s.sent.filter(x=>x.op==='diagnostics');
+ assert.equal(requests().length,2);
+ const next=e.ask('Main.java',text,0,'completion'),second=s.last('completion').id;
+ assert.equal(await latest,undefined,'the deferred request has used its one foreground resume');
+ s.emit({type:'result',id:second,data:[]});await next;await Promise.resolve();
+ assert.equal(requests().length,2);
+});
+test('abort or auth/socket change while waiting cannot resume an old snapshot',async t=>{
+ const {e,s}=open(t);const ctl=new AbortController(),diag=ask(e,text,ctl.signal);
+ const pending=e.ask('Main.java',text,0,'completion'),completionID=s.last('completion').id;
+ ctl.abort();assert.equal(await diag,undefined);
+ s.emit({type:'role',role:'reader',capabilities:{diagnostics:true}});assert.equal(await pending,undefined);
+ assert.equal(s.sent.filter(x=>x.op==='diagnostics').length,1);
+ assert.equal(s.last('completion').id,completionID);
 });
 test('same-file edits, sibling changes and AbortSignal cancel exactly one current request',async t=>{
  const {e,s}=open(t);

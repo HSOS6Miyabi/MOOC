@@ -508,6 +508,54 @@ public final class JdkHints {
      return null;
    }
 
+   // Certify only these direct lock expressions. An advisory in a nested
+   // method body does not imply that evaluating the enclosing lock must fail.
+   private boolean monitorCannotEnter(TreePath path,int depth) {
+     if(path==null||depth<=0)return false;
+     if(literalNull(path)!=null)return true;
+     Tree expression=path.getLeaf();
+     if(expression instanceof ParenthesizedTree par)return monitorCannotEnter(child(path,par.getExpression()),depth-1);
+     if(expression instanceof TypeCastTree cast)return monitorCannotEnter(child(path,cast.getExpression()),depth-1);
+     if(expression instanceof ArrayAccessTree array) {
+       TreePath receiver=child(path,array.getExpression());
+       if(monitorCannotEnter(receiver,depth-1))return true;
+       Long size=freshArrayLength(receiver),index=integralLiteral(child(path,array.getIndex()),12);
+       return size!=null&&index!=null&&(index<0||index>=size);
+     }
+     if(expression instanceof NewArrayTree array) {
+       boolean negative=false;
+       for(var dimension:array.getDimensions()) {
+         Long length=integralLiteral(child(path,dimension),12);
+         if(length==null)return false;
+         if(length<0)negative=true;
+       }
+       return negative;
+     }
+     if(expression instanceof MemberSelectTree member) {
+       TreePath receiver=child(path,member.getExpression());
+       if(literalNull(receiver)==null)return false;
+       if(typeKind(receiver)==TypeKind.ARRAY&&member.getIdentifier().contentEquals("length"))return true;
+       Element field=trees.getElement(path);
+       return field!=null&&field.getKind()==ElementKind.FIELD&&!field.getModifiers().contains(Modifier.STATIC);
+     }
+     if(expression instanceof MethodInvocationTree call&&call.getMethodSelect() instanceof MemberSelectTree member) {
+       TreePath selector=child(path,member);
+       Element method=trees.getElement(selector);
+       return method!=null&&method.getKind()==ElementKind.METHOD&&!method.getModifiers().contains(Modifier.STATIC)
+           &&literalNull(child(selector,member.getExpression()))!=null;
+     }
+     if(expression instanceof BinaryTree binary&&(expression.getKind()==Tree.Kind.DIVIDE||expression.getKind()==Tree.Kind.REMAINDER))
+       return integral(child(path,binary.getLeftOperand()))
+           &&Long.valueOf(0).equals(integralLiteral(child(path,binary.getRightOperand()),12));
+     return false;
+   }
+
+   @Override public Void visitSynchronized(SynchronizedTree node,Void unused) {
+     scan(node.getExpression(),unused);
+     if(!monitorCannotEnter(child(getCurrentPath(),node.getExpression()),12))scan(node.getBlock(),unused);
+     return null;
+   }
+
    @Override public Void visitWhileLoop(WhileLoopTree node,Void unused){
      scan(node.getCondition(),unused);
      if(Boolean.TRUE.equals(knownBoolean(child(getCurrentPath(),node.getCondition()),32)))scan(node.getStatement(),unused);
@@ -534,6 +582,121 @@ public final class JdkHints {
    @Override public Void visitAssert(AssertTree node,Void unused){return null;}
    @Override public Void visitLambdaExpression(LambdaExpressionTree node,Void unused){return null;}
    @Override public Void visitCatch(CatchTree node,Void unused){return null;}
+ }
+
+
+ // These checks only enter a method's definitely evaluated, side-effect-free
+ // prefix, not a reference's target body or a call's operands. They share the
+ // existing warning limit without feeding the eager-expression advisory pass.
+ static final class DirectNullAdvisories extends TreePathScanner<Void,Void> {
+   private final RuntimeAdvisories output;
+   private final Types types;
+
+   DirectNullAdvisories(RuntimeAdvisories output,Types types) {
+     this.output=output;this.types=types;
+   }
+
+   private static TreePath child(TreePath path,Tree tree) {
+     return RuntimeAdvisories.child(path,tree);
+   }
+
+   private static TreePath unparen(TreePath path) {
+     while(path!=null&&path.getLeaf() instanceof ParenthesizedTree par)path=child(path,par.getExpression());
+     return path;
+   }
+
+   private Boolean literalBoolean(TreePath path,int depth) {
+     path=unparen(path);
+     if(path==null||depth<=0)return null;
+     if(path.getLeaf() instanceof LiteralTree literal&&literal.getValue() instanceof Boolean flag)return flag;
+     if(path.getLeaf() instanceof UnaryTree unary&&unary.getKind()==Tree.Kind.LOGICAL_COMPLEMENT) {
+       Boolean operand=literalBoolean(child(path,unary.getExpression()),depth-1);
+       return operand==null?null:!operand;
+     }
+     return null;
+   }
+
+   private void checkValue(TreePath path,TypeMirror target) {
+     path=unparen(path);
+     if(path==null)return;
+     if(path.getLeaf() instanceof MemberReferenceTree reference) {
+       if(reference.getMode()==MemberReferenceTree.ReferenceMode.INVOKE
+           &&output.trees.getElement(path) instanceof ExecutableElement method
+           &&method.getKind()==ElementKind.METHOD&&!method.getModifiers().contains(Modifier.STATIC))
+         output.warn(output.literalNull(child(path,reference.getQualifierExpression())),
+                     "Known null receiver is bound to an instance method reference.");
+       return;
+     }
+     if(target==null||!target.getKind().isPrimitive())return;
+     Tree literal=output.literalNull(path);
+     TypeMirror source=output.trees.getTypeMirror(path);
+     if(literal==null||source==null||source.getKind()!=TypeKind.DECLARED)return;
+     try {
+       if(types.unboxedType(source).getKind().isPrimitive())
+         output.warn(literal,"Known null value is unboxed.");
+     } catch(IllegalArgumentException notAWrapper) { /* Not a Java boxing conversion. */ }
+   }
+
+   private boolean walk(TreePath path,TypeMirror returned,int depth) {
+     if(path==null)return true;
+     if(depth<=0||output.remaining<=0)return false;
+     Tree node=path.getLeaf();
+     if(node instanceof BlockTree block) {
+       for(var statement:block.getStatements())
+         if(!walk(child(path,statement),returned,depth-1))return false;
+       return true;
+     }
+     if(node instanceof ThrowTree throwing) {
+       output.warn(output.literalNull(child(path,throwing.getExpression())),
+                   "Throwing a known null value throws NullPointerException.");
+       return false;
+     }
+     if(node instanceof SynchronizedTree sync) {
+       output.warn(output.literalNull(child(path,sync.getExpression())),
+                   "A known null monitor throws NullPointerException before the synchronized block.");
+       return false;
+     }
+     if(node instanceof ReturnTree ret) {
+       checkValue(child(path,ret.getExpression()),returned);
+       return false;
+     }
+     if(node instanceof VariableTree local&&output.trees.getElement(path) instanceof VariableElement variable
+         &&variable.getKind()==ElementKind.LOCAL_VARIABLE) {
+       TreePath value=unparen(child(path,local.getInitializer()));
+       checkValue(value,variable.asType());
+       // A raw primitive/String/null literal has no user evaluation. Do not
+       // advance past boxing, an allocation, an invocation, or a conversion.
+       return value==null||value.getLeaf() instanceof LiteralTree literal
+           &&(variable.asType().getKind().isPrimitive()||literal.getValue()==null
+              ||literal.getValue() instanceof String);
+     }
+     if(node instanceof IfTree branch) {
+       TreePath test=child(path,branch.getCondition());
+       checkValue(test,types.getPrimitiveType(TypeKind.BOOLEAN));
+       Boolean flag=literalBoolean(test,16);
+       return flag!=null&&walk(child(path,flag?branch.getThenStatement():branch.getElseStatement()),returned,depth-1);
+     }
+     if(node instanceof ExpressionStatementTree statement
+         &&statement.getExpression() instanceof AssignmentTree assignment
+         &&assignment.getVariable() instanceof IdentifierTree) {
+       TreePath operation=child(path,assignment);
+       if(output.trees.getElement(child(operation,assignment.getVariable())) instanceof VariableElement variable
+           &&(variable.getKind()==ElementKind.LOCAL_VARIABLE||variable.getKind()==ElementKind.PARAMETER))
+         checkValue(child(operation,assignment.getExpression()),variable.asType());
+     }
+     return node.getKind()==Tree.Kind.EMPTY_STATEMENT;
+   }
+
+   @Override public Void scan(Tree tree,Void unused) {
+     return output.remaining>0?super.scan(tree,unused):null;
+   }
+
+   @Override public Void visitMethod(MethodTree node,Void unused) {
+     TreePath path=getCurrentPath();
+     if(output.trees.getElement(path) instanceof ExecutableElement method&&method.getKind()==ElementKind.METHOD)
+       walk(child(path,node.getBody()),method.getReturnType(),32);
+     return null;
+   }
  }
 
 
@@ -574,8 +737,11 @@ public final class JdkHints {
      // Leave partially attributed (or compiler-unreachable) code to javac.
      if(count<120&&diagnostics.getDiagnostics().stream().noneMatch(row->row.getKind()==Diagnostic.Kind.ERROR)){
        Trees trees=Trees.instance(task);
-       for(var unit:units)if(unit.getSourceFile()!=null&&input.toUri().equals(unit.getSourceFile().toUri()))
-         new RuntimeAdvisories(trees,unit,text.length(),Math.min(32,120-count)).scan(unit,null);
+       for(var unit:units)if(unit.getSourceFile()!=null&&input.toUri().equals(unit.getSourceFile().toUri())) {
+         var advisories=new RuntimeAdvisories(trees,unit,text.length(),Math.min(32,120-count));
+         advisories.scan(unit,null);
+         new DirectNullAdvisories(advisories,task.getTypes()).scan(unit,null);
+       }
      }
    }
  }
