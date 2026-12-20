@@ -262,8 +262,12 @@ pub async fn send_verification_link(app: &App, to: &str, link: &str) -> Result<(
         return Err(bad("邮件服务尚未启用"));
     }
     let hint = "验证链接 24 小时内有效。需要登录申请验证时使用的账号，请勿转发。";
-    let escaped = link.replace('&', "&amp;").replace('"', "&quot;")
-        .replace('<', "&lt;").replace('>', "&gt;").replace('\'', "&#39;");
+    let escaped = link
+        .replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('\'', "&#39;");
     let content = crate::managed_templates::MailContent {
         subject: "电子邮箱验证".to_owned(),
         html: format!("<p><a href=\"{escaped}\">验证电子邮箱</a></p><p>{hint}</p>"),
