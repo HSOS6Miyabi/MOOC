@@ -42,6 +42,7 @@ pub fn routes(app: Arc<App>) -> Router {
         .merge(crate::local_accounts::routes())
         .merge(crate::federation::routes())
         .merge(crate::mfa::routes())
+        .merge(crate::passkey_login::routes())
         .merge(crate::branding::routes())
         .merge(crate::profile::routes())
         .merge(crate::profile_completion::routes())

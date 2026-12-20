@@ -71,7 +71,7 @@ fn admin_mfa_policy(public_url: &str, setting: &str) -> bool {
     setting.eq_ignore_ascii_case("true") || !Url::parse(public_url).is_ok_and(|url| loopback(&url))
 }
 
-fn origin(app: &App, headers: &HeaderMap) -> Result<Url> {
+pub(crate) fn origin(app: &App, headers: &HeaderMap) -> Result<Url> {
     let selected = match app.allowed_origins.request_origin(headers) {
         Some(origin) => origin,
         None if !headers.contains_key("origin") => app.public_url.as_str(),
@@ -90,7 +90,7 @@ fn origin(app: &App, headers: &HeaderMap) -> Result<Url> {
     Ok(url)
 }
 
-fn webauthn(app: &App, headers: &HeaderMap) -> Result<Webauthn> {
+pub(crate) fn webauthn(app: &App, headers: &HeaderMap) -> Result<Webauthn> {
     let url = origin(app, headers)?;
     let rp_id = url.host_str().ok_or_else(|| bad("站点域名无效"))?;
     WebauthnBuilder::new(rp_id, &url)
@@ -441,7 +441,7 @@ fn label(body: &Value, default: &str) -> Result<String> {
 
 // Derive a display name at enrollment without persisting the UA. Only
 // fixed, familiar labels may leave this function, even for a spoofed UA.
-fn passkey_device_name(user_agent: Option<&str>) -> String {
+pub(crate) fn passkey_device_name(user_agent: Option<&str>) -> String {
     let Some(raw) = user_agent.filter(|value| value.len() <= 1024) else {
         return "通行密钥".into();
     };
@@ -486,7 +486,7 @@ fn passkey_device_name(user_agent: Option<&str>) -> String {
     }
 }
 
-fn passkey_label(body: &Value, default: &str) -> Result<String> {
+pub(crate) fn passkey_label(body: &Value, default: &str) -> Result<String> {
     let name = label(body, default)?;
     if name.chars().any(char::is_control) {
         return Err(bad("通行密钥名称不能包含控制字符"));
@@ -516,7 +516,7 @@ async fn take_challenge(app: &App, token: &str, kind: &str, body: &Value) -> Res
         .ok_or_else(|| bad("认证请求已过期或已使用，请重新发起"))
 }
 
-async fn audit(connection: &mut PgConnection, user: Uuid, action: &str) -> Result<()> {
+pub(crate) async fn audit(connection: &mut PgConnection, user: Uuid, action: &str) -> Result<()> {
     sqlx::query("INSERT INTO audit_log(id,actor_id,action,details) VALUES($1,$2,$3,'{}'::jsonb)")
         .bind(Uuid::new_v4())
         .bind(user)
@@ -547,6 +547,10 @@ async fn promote(
     let mut headers = HeaderMap::new();
     if rotate {
         sqlx::query("DELETE FROM mfa_challenges WHERE session_token=$1")
+            .bind(token)
+            .execute(&mut *connection)
+            .await?;
+        sqlx::query("DELETE FROM login_passkey_challenges WHERE session_token=$1")
             .bind(token)
             .execute(&mut *connection)
             .await?;
@@ -738,7 +742,7 @@ async fn passkey_finish(
     let mut tx = app.db.begin().await?;
     let (role, ctx) = context(&mut tx, user.id, token).await?;
     enrollment_allowed(&role, &ctx, value["admin_bootstrap"] == true)?;
-    let result=sqlx::query("INSERT INTO mfa_factors(id,user_id,kind,name,credential_id,credential,last_counter) VALUES($1,$2,'passkey',$3,$4,$5,0) ON CONFLICT DO NOTHING")
+    let result=sqlx::query("INSERT INTO mfa_factors(id,user_id,kind,name,credential_id,credential,last_counter) SELECT $1,$2,'passkey',$3,$4,$5,0 WHERE NOT EXISTS(SELECT 1 FROM login_passkeys WHERE credential_id=$4) ON CONFLICT DO NOTHING")
         .bind(Uuid::new_v4()).bind(user.id).bind(passkey_label(&value,"通行密钥")?).bind(credential_id).bind(as_json(&key)?)
         .execute(&mut *tx).await?;
     if result.rows_affected() != 1 {

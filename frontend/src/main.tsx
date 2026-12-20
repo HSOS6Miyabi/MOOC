@@ -11,9 +11,9 @@ import {createRoot} from 'react-dom/client';
 import {createBrowserRouter,useBlocker,useLocation,useNavigate,useNavigationType} from 'react-router';
 import {RouterProvider} from 'react-router/dom';
 import {QueryClient,QueryClientProvider,useQuery} from '@tanstack/react-query';
-import {BookOpen,ChevronUp,LogOut,ArrowRight,ShieldCheck,LibraryBig,Menu,X,CalendarDays,UserRound,Plug,Trash2,Bell} from 'lucide-react';
+import {BookOpen,ChevronUp,LogOut,ArrowRight,ShieldCheck,KeyRound,LibraryBig,Menu,X,CalendarDays,UserRound,Plug,Trash2,Bell} from 'lucide-react';
 import {request,ApiError,setMfaChallengeHandler,type User} from './lib/api';
-import type {MfaSession} from './lib/mfa';
+import {loginWithPasskey,supportsPasskey,type MfaSession} from './lib/mfa';
 import MfaSecurity from './components/MfaSecurity';
 import {ErrorMessage} from './components/ui';
 import {defaultWorkspacePreferences,type ClassSummary as Class} from './lib/taskWorkspace';
@@ -127,7 +127,7 @@ function App(){
  const refreshGeneration=useRef(0),activeUserId=useRef<string|null>(null),refreshing=useRef<AbortController|null>(null);
  const casReturnTo=/^\/join\/[a-zA-Z0-9-]+$/.test(location.pathname)?location.pathname:null;
  function casLoginHref(source?:string){const params=new URLSearchParams();if(source)params.set('source',source);if(casReturnTo)params.set('return_to',casReturnTo);return '/api/v1/auth/cas'+(params.size?'?'+params.toString():'');}
- const optionsQuery=useQuery({queryKey:['auth-options'],enabled:!user,queryFn:()=>request<{cas:boolean;ldap:boolean;local?:boolean;providers?:{id:string;label:string;protocol:'ldap'|'oidc'|'saml'|'oauth2'}[];cas_sources?:{id:string;label:string}[];appearances?:SsoAppearances}>('/auth/options'),staleTime:0,refetchOnMount:'always',retry:1});
+ const optionsQuery=useQuery({queryKey:['auth-options'],enabled:!user,queryFn:()=>request<{cas:boolean;ldap:boolean;local?:boolean;passkey_login?:boolean;providers?:{id:string;label:string;protocol:'ldap'|'oidc'|'saml'|'oauth2'}[];cas_sources?:{id:string;label:string}[];appearances?:SsoAppearances}>('/auth/options'),staleTime:0,refetchOnMount:'always',retry:1});
  const options=optionsQuery.data??{cas:false,ldap:false};
  const ldapProviders=(options.providers??[]).filter(p=>p.protocol==='ldap');
  const ldapAvailable=options.ldap||ldapProviders.length>0;
@@ -162,6 +162,8 @@ function App(){
   else if(!user&&location.pathname==='/'&&(location.hash==='#login'||protectedWorkspace))void navigate({pathname:'/login',search:location.search},{replace:true});
  },[loading,user,refreshError,location.pathname,location.search,location.hash,protectedWorkspace,navigate]);
  const [loginBusy,setLoginBusy]=useState(false),loginLock=useRef(false);
+ const passkeyAttempt=useRef<AbortController|null>(null);
+ useEffect(()=>()=>{passkeyAttempt.current?.abort();},[loginPage]);
  const authOptionsPending=!optionsQuery.data&&(optionsQuery.isPending||optionsQuery.isFetching)&&loginMode==='auto';
  const authOptionsFailed=!optionsQuery.data&&optionsQuery.isError&&loginMode==='auto';
  function federationHref(id:string,protocol:string){return '/api/v1/auth/'+(protocol==='oauth2'?'oauth2':'oidc')+'/'+id+(casReturnTo?'?'+new URLSearchParams({return_to:casReturnTo}):'');}
@@ -367,6 +369,14 @@ function App(){
   try{await request('/auth/logout','POST',{});go({view:'classes'},true);++refreshGeneration.current;refreshing.current?.abort();window.clearTimeout(reconnectTimer.current);finishStepup(false);activeUserId.current=null;resetPrivateState();setUser(null);setMfa(null);setExam(null);setMaintenance({mode:'off',message:''});await refresh(true);}
   catch(e){setError((e as Error).message||'退出登录失败，请重试。');if(propagateError)throw e;}finally{logoutLock.current=false;setLogoutBusy(false);}
  }
+ async function passkeyLogin(){
+  if(loginLock.current||logoutBusy||!options.passkey_login||!supportsPasskey())return;
+  const controller=new AbortController();passkeyAttempt.current=controller;
+  loginLock.current=true;setLoginBusy(true);setError('');
+  try{await loginWithPasskey(controller.signal);if(!controller.signal.aborted){setPassword('');await refresh(true);}}
+  catch(reason){if(!controller.signal.aborted){const cancelled=reason instanceof DOMException&&(reason.name==='NotAllowedError'||reason.name==='AbortError');setError(cancelled?'未完成通行密钥登录，可重试或使用原登录方式。':reason instanceof Error?reason.message:'通行密钥登录未完成。');}}
+  finally{if(passkeyAttempt.current===controller){passkeyAttempt.current=null;loginLock.current=false;setLoginBusy(false);}}
+ }
  const refreshIssue=refreshError?<div role="alert" className="notice"><p>{refreshError}</p><button type="button" className="secondary" onClick={()=>void refresh()}>重新连接</button></div>:null;
  if(loading||brandingLoading)return <WorkspaceStartup/>;
  if(!user&&refreshError)return <main className="center"><div className="dialog">{refreshIssue}</div></main>;
@@ -388,6 +398,7 @@ function App(){
     <LoginPasswordField key={currentLoginMode+':'+activeLdapSource} value={password} onChange={setPassword} disabled={loginBusy||logoutBusy}/>
     <ErrorMessage message={error}/>{refreshIssue}
     <Button type="submit" disabled={loginBusy||logoutBusy}>{loginBusy?'正在登录…':branding.login_button}<ArrowRight size={16} aria-hidden="true"/></Button>
+    {options.passkey_login&&supportsPasskey()&&<Button type="button" className="secondary login-passkey-button" disabled={loginBusy||logoutBusy} onClick={()=>void passkeyLogin()}><KeyRound size={17} aria-hidden="true"/>使用通行密钥登录</Button>}
     {(options.cas||oidcProviders.length>0)&&<>
      <div className="login-sso-divider">或使用统一身份认证</div>
      <div className="cas-source-list login-provider-list" aria-label="单点登录">

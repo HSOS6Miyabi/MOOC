@@ -142,6 +142,8 @@ export type ApiPath =
   | "/auth/oidc/{id}"
   | "/auth/oidc/{id}/callback"
   | "/auth/options"
+  | "/auth/passkey/finish"
+  | "/auth/passkey/start"
   | "/avatars/{id}"
   | "/classes"
   | "/classes/{class}/assessment-statistics"
@@ -227,6 +229,12 @@ export type ApiPath =
   | "/me/local-credentials/password"
   | "/me/mfa"
   | "/me/mfa/factors/{id}"
+  | "/me/mfa/login-passkeys"
+  | "/me/mfa/login-passkeys/{id}"
+  | "/me/mfa/login-passkeys/{id}/activate/finish"
+  | "/me/mfa/login-passkeys/{id}/activate/start"
+  | "/me/mfa/login-passkeys/register/finish"
+  | "/me/mfa/login-passkeys/register/start"
   | "/me/mfa/passkey/finish"
   | "/me/mfa/passkey/start"
   | "/me/mfa/recovery"
@@ -400,6 +408,8 @@ export interface ApiMethodMap {
   "/auth/oidc/{id}": "GET";
   "/auth/oidc/{id}/callback": "GET";
   "/auth/options": "GET";
+  "/auth/passkey/finish": "POST";
+  "/auth/passkey/start": "POST";
   "/avatars/{id}": "GET";
   "/classes": "GET" | "POST";
   "/classes/{class}/assessment-statistics": "GET";
@@ -485,6 +495,12 @@ export interface ApiMethodMap {
   "/me/local-credentials/password": "POST";
   "/me/mfa": "GET";
   "/me/mfa/factors/{id}": "PATCH" | "DELETE";
+  "/me/mfa/login-passkeys": "GET";
+  "/me/mfa/login-passkeys/{id}": "PATCH" | "DELETE";
+  "/me/mfa/login-passkeys/{id}/activate/finish": "POST";
+  "/me/mfa/login-passkeys/{id}/activate/start": "POST";
+  "/me/mfa/login-passkeys/register/finish": "POST";
+  "/me/mfa/login-passkeys/register/start": "POST";
   "/me/mfa/passkey/finish": "POST";
   "/me/mfa/passkey/start": "POST";
   "/me/mfa/recovery": "POST";

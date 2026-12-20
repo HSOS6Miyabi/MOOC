@@ -49,6 +49,7 @@ mod mfa;
 mod notifications;
 mod openapi;
 mod origins;
+mod passkey_login;
 mod process;
 mod profile;
 mod profile_completion;
