@@ -81,7 +81,10 @@ async fn profile_email_upgrade_and_fresh_timescale_parity() -> anyhow::Result<()
     let prior_dir = env::var("SMARTCOURSE_EMAIL_CI_PRIOR_DIR")?;
     let prior = Migrator::new(Path::new(&prior_dir)).await?;
     let baseline = prior.iter().map(|migration| migration.version).max();
-    anyhow::ensure!(baseline == Some(V019), "expected exact 0.1.19 migration set");
+    anyhow::ensure!(
+        baseline == Some(V019),
+        "expected exact 0.1.19 migration set"
+    );
 
     let upgraded = database(&parent, &root, UPGRADE).await?;
     prior.run(&upgraded).await?;
