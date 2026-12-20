@@ -418,7 +418,11 @@ async fn claim_row_wakeup(waiting: &mut Option<WaitingClaim>) -> bool {
 }
 
 const CLAIM_ROW_WAIT: &str = "SELECT id FROM jobs WHERE id=$1 AND status='queued' FOR UPDATE";
-const ELIGIBLE_CLAIM: &str = r#"SELECT id FROM jobs WHERE $1::uuid IS NOT NULL AND status='queued' AND available_at<=now() AND (kind<>'teacher_trial' OR created_at>now()-interval '5 minutes') AND NOT EXISTS(SELECT 1 FROM job_scheduling s WHERE s.paused AND (s.kind='*' OR s.kind=jobs.kind OR (s.kind='java_run' AND jobs.kind='teacher_trial'))) AND ((kind IN ('document','video','probe','knowledge_index') AND $5) OR (kind IN ('judge','java_run','teacher_trial') AND $6 AND $7::jsonb @> CASE
+// Keep the literal judge-only predicate in sync with its partial index. A
+// bound boolean alone cannot prove that predicate in a generic SQL plan.
+const JUDGE_CLAIM_SCOPE: &str =
+    "kind IN ('judge','java_run','teacher_trial','quality','similarity')";
+const ELIGIBLE_CLAIM: &str = r#"SELECT id FROM jobs WHERE {ROLE_SCOPE} AND $1::uuid IS NOT NULL AND status='queued' AND available_at<=now() AND (kind<>'teacher_trial' OR created_at>now()-interval '5 minutes') AND NOT EXISTS(SELECT 1 FROM job_scheduling s WHERE s.paused AND (s.kind='*' OR s.kind=jobs.kind OR (s.kind='java_run' AND jobs.kind='teacher_trial'))) AND ((kind IN ('document','video','probe','knowledge_index') AND $5) OR (kind IN ('judge','java_run','teacher_trial') AND $6 AND $7::jsonb @> CASE
                     WHEN payload ? 'judge_runtimes' THEN CASE
                       WHEN jsonb_typeof(payload->'judge_runtimes')='array' THEN CASE
                         WHEN jsonb_array_length(payload->'judge_runtimes')>0
@@ -545,10 +549,18 @@ async fn run_worker(
     let mut drain = true;
     let mut retry: Option<DependencyRetry> = None;
     let mut locked_row: Option<WaitingClaim> = None;
-    let claim_sql = format!(
-        "UPDATE jobs SET status='running',progress=0,error=NULL,lease_id=$1,locked_at=now(),heartbeat_at=now(),tries=tries+1,updated_at=now() WHERE id=({ELIGIBLE_CLAIM} FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING id,kind,payload"
+    let eligible_claim = ELIGIBLE_CLAIM.replace(
+        "{ROLE_SCOPE}",
+        if role == "judge" {
+            JUDGE_CLAIM_SCOPE
+        } else {
+            "TRUE"
+        },
     );
-    let visible_sql = format!("{ELIGIBLE_CLAIM} LIMIT 1");
+    let claim_sql = format!(
+        "UPDATE jobs SET status='running',progress=0,error=NULL,lease_id=$1,locked_at=now(),heartbeat_at=now(),tries=tries+1,updated_at=now() WHERE id=({eligible_claim} FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING id,kind,payload"
+    );
+    let visible_sql = format!("{eligible_claim} LIMIT 1");
     tracing::info!(%role, "worker event listener started");
     loop {
         let now = *wake.borrow_and_update();
