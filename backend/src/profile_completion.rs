@@ -116,6 +116,27 @@ fn signing_key() -> Result<&'static [u8; 32]> {
     .ok_or_else(|| bad("邮箱验证尚未配置，请联系系统管理员"))
 }
 
+fn verification_url(raw: &str) -> Result<url::Url> {
+    let url = url::Url::parse(raw).map_err(|_| bad("站点地址未正确配置，请联系系统管理员"))?;
+    let loopback = match url.host() {
+        Some(url::Host::Domain("localhost")) => true,
+        Some(url::Host::Ipv4(address)) => address.is_loopback(),
+        Some(url::Host::Ipv6(address)) => address.is_loopback(),
+        _ => false,
+    };
+    if url.host().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.path() != "/"
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || (url.scheme() != "https" && !(url.scheme() == "http" && loopback))
+    {
+        return Err(bad("邮箱验证需要配置 HTTPS 站点地址"));
+    }
+    Ok(url)
+}
+
 async fn complete(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
@@ -142,8 +163,7 @@ async fn complete(
             if !crate::mail::configured(&app).await? {
                 return Err(bad("邮件服务尚未配置，请联系系统管理员"));
             }
-            let mut link = url::Url::parse(&app.public_url)
-                .map_err(|_| bad("站点地址未正确配置，请联系系统管理员"))?;
+            let mut link = verification_url(&app.public_url)?;
             let audience = link.origin().ascii_serialization();
             let revision: i32 = sqlx::query_scalar(
                 "UPDATE users SET email_verification_last_sent_at=now() WHERE id=$1 AND enabled
@@ -186,8 +206,7 @@ async fn complete(
             .await?
             .ok_or_else(forbidden)?;
             if status.verification_required {
-                let audience = url::Url::parse(&app.public_url)
-                    .map_err(|_| forbidden())?
+                let audience = verification_url(&app.public_url)?
                     .origin()
                     .ascii_serialization();
                 if app.allowed_origins.browser_origin(&headers) != Some(audience.as_str()) {
@@ -238,6 +257,27 @@ async fn complete(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn email_verification_requires_https_except_loopback() {
+        for raw in [
+            "https://school.example.test",
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+            "http://[::1]:5173",
+        ] {
+            assert!(verification_url(raw).is_ok(), "{raw}");
+        }
+        for raw in [
+            "http://school.example.test",
+            "http://localhost.evil.test",
+            "ftp://localhost",
+            "https://user@school.example.test",
+            "https://school.example.test/?redirect=elsewhere",
+        ] {
+            assert!(verification_url(raw).is_err(), "{raw}");
+        }
+    }
 
     #[test]
     fn missing_and_unverified_email() {
