@@ -5,6 +5,7 @@ from pathlib import Path
 from aiohttp import web
 from pyright_protocol import Analyzer
 from java_semantic import JavaSemantic
+from java_interactive import JavaInteractive
 from kotlin_semantic import KotlinSemantic
 from python_semantic import PythonSemantic
 from prewarm import archive_options,kotlin_classpath,read_ahead
@@ -76,12 +77,15 @@ def signature_result(signatures,active):
 
 class Slot:
  def __init__(self):
-    self.lock=asyncio.Lock();self.id=None;self.root=None;self.a=None;self.java_semantic=None;self.kotlin_semantic=None;self.python_semantic=None;self.docs={};self.cache={};self.project=set();self.last=0;self.lease_changed=asyncio.Event()
+    self.lock=asyncio.Lock();self.id=None;self.root=None;self.a=None;self.java_semantic=None;self.java_interactive=None;self.kotlin_semantic=None;self.python_semantic=None;self.docs={};self.cache={};self.project=set();self.last=0;self.lease_changed=asyncio.Event()
  def touch(self):
     self.last=time.monotonic()
     self.lease_changed.set()
  async def reset(self):
     await diagnostics_slot.preempt(clear=True)
+    if self.java_interactive is not None:
+        interactive,self.java_interactive=self.java_interactive,None
+        await interactive.close()
     if self.java_semantic is not None:
         semantic,self.java_semantic=self.java_semantic,None
         await semantic.close()
@@ -228,11 +232,22 @@ class Slot:
             lookup,_,pos,active=call;mode="signature"
         else:pos=len(before)
         java=os.environ["JDK"+str(self.target)+"_JAVA"]
-        proc=await asyncio.create_subprocess_exec(java,"--add-modules","ALL-SYSTEM","-Xmx256m",*archive_options("java"+str(self.target)),"-cp",os.environ["JDK_HINTS_CLASSES"],"JdkHints",str(len(full[:pos].encode("utf-16-le"))//2),mode,name,*sorted(set(paths)-{name}),cwd=root,stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL)
-        try:raw,_=await asyncio.wait_for(proc.communicate(full.encode("utf8")),12)
-        finally:
-            if proc.returncode is None:proc.kill();await proc.wait()
-        if proc.returncode:raise web.HTTPServiceUnavailable()
+        classes=os.environ["JDK_HINTS_CLASSES"]
+        archive=archive_options("java"+str(self.target))
+        cursor=len(full[:pos].encode("utf-16-le"))//2
+        siblings=sorted(set(paths)-{name})
+        if os.getenv("LSP_JAVA_INTERACTIVE_WARM","0")=="1":
+            if self.java_interactive is None:
+                self.java_interactive=JavaInteractive(java,classes,archive,root)
+            try:raw=await self.java_interactive.hints(cursor,mode,name,siblings,full)
+            except (ValueError, OSError, EOFError, TimeoutError):
+                raise web.HTTPServiceUnavailable()
+        else:
+            proc=await asyncio.create_subprocess_exec(java,"--add-modules","ALL-SYSTEM","-Xmx256m",*archive,"-cp",classes,"JdkHints",str(cursor),mode,name,*siblings,cwd=root,stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL)
+            try:raw,_=await asyncio.wait_for(proc.communicate(full.encode("utf8")),12)
+            finally:
+                if proc.returncode is None:proc.kill();await proc.wait()
+            if proc.returncode:raise web.HTTPServiceUnavailable()
         found=[]
         if op=="completion":
             start=pos-len(re.search(r"[\w$]*$",full[:pos]).group(0))

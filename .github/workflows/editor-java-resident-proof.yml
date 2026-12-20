@@ -1,0 +1,58 @@
+name: Isolated per-editor-lease Java hints prototype
+
+on:
+  push:
+    branches:
+      - dot/verify-sc-editor-java-resident-18729ae
+
+permissions:
+  contents: read
+
+jobs:
+  exact-windows-jdk:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Verify exact pinned JDK25 and run the real framed resident Java host
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $lock = Get-Content -Raw deploy/windows-judge/runtime-lock.json | ConvertFrom-Json
+          if ($lock.jdk25.version -ne '25.0.5.1+2') {
+            throw 'unexpected runtime lock; this fixture must measure exact release versions'
+          }
+          $d = Join-Path $env:RUNNER_TEMP sc-java-resident-tools
+          New-Item -ItemType Directory -Path $d | Out-Null
+          foreach ($part in @('jdk25')) {
+            $archive = Join-Path $d "$part.zip"
+            $found = $lock.PSObject.Properties[$part].Value
+            Invoke-WebRequest -Uri $found.source -OutFile $archive -TimeoutSec 180
+            if ((Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash.ToLowerInvariant() -ne $found.sha256) {
+              throw "official archive digest differs: $part"
+            }
+            Expand-Archive -LiteralPath $archive -DestinationPath (Join-Path $d $part)
+          }
+          $root = Get-ChildItem -LiteralPath (Join-Path $d jdk25) -Directory
+          if (@($root).Count -ne 1) { throw 'official JDK archive root differs' }
+          $java = Join-Path $root[0].FullName 'bin/java.exe'
+          $javac = Join-Path $root[0].FullName 'bin/javac.exe'
+          if (-not (Test-Path -LiteralPath $java) -or -not (Test-Path -LiteralPath $javac)) { throw 'locked compiler paths differ' }
+          $classes = Join-Path $d "classes"
+          $null = New-Item -ItemType Directory -Path $classes
+          & $javac -d $classes deploy/editor-analysis/JdkHints.java
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m py_compile deploy/editor-analysis/java_interactive.py deploy/editor-analysis/worker.py tests/java-judge/editor_java_interactive_proof.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -I tests/java-judge/editor_java_interactive_proof.py --java $java --classes $classes | Tee-Object java-interactive-proof.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v6
+        with:
+          name: exact-windows-java-interactive-proof
+          path: java-interactive-proof.json
+          if-no-files-found: error

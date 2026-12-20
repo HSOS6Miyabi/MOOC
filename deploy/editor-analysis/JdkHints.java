@@ -1052,12 +1052,73 @@ public final class JdkHints {
    }
  }
 
+
+ // Experimental local worker protocol. One process belongs to a single lease
+ // and working directory; each request still creates a fresh compiler context.
+ static final int INTERACTIVE_MAGIC=0x53434a31, REQUEST_MAX=330_000, REPLY_MAX=1_000_000;
+ static String frameString(DataInputStream in,int max)throws Exception{
+   int n=in.readInt();
+   if(n<0||n>max||n>in.available())throw new IOException("invalid field length");
+   return StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(in.readNBytes(n))).toString();
+ }
+ static String sourceName(DataInputStream in)throws Exception{
+   String name=frameString(in,880);
+   if(name.length()>220||!name.endsWith(".java"))throw new IOException("invalid source name");
+   for(String part:name.split("/",-1))
+     if(part.equals(".")||part.equals("..")||!part.matches("[\\p{L}\\p{N}_.$-]+"))
+       throw new IOException("invalid source path");
+   return name;
+ }
+ static String hintLine(Hint h) {
+   return h.name()+"\t"+h.kind()+"\t"+h.signature()+"\t"+h.doc().replace("\t"," ").replace("\n"," ")+"\t"+h.params();
+ }
+ static void serveInteractive()throws Exception{
+   var wire=new DataInputStream(new BufferedInputStream(System.in));
+   var output=new DataOutputStream(new BufferedOutputStream(System.out));
+   var modes=List.of("completion","detail","signature");
+   for(int expected=1;expected<=64;expected++){
+     int length;
+     try{length=wire.readInt();}catch(EOFException done){return;}
+     if(length<28||length>REQUEST_MAX)throw new IOException("invalid request frame");
+     byte[] bytes=wire.readNBytes(length);
+     if(bytes.length!=length)throw new EOFException("partial request body");
+     var in=new DataInputStream(new ByteArrayInputStream(bytes));
+     if(in.readInt()!=INTERACTIVE_MAGIC||in.readInt()!=expected)throw new IOException("invalid request version or sequence");
+     int cursor=in.readInt(), mode=in.readInt();
+     if(mode<0||mode>=modes.size())throw new IOException("invalid request mode");
+     String file=sourceName(in);
+     int count=in.readInt();
+     if(count<0||count>19)throw new IOException("invalid sibling count");
+     var siblings=new String[count];
+     var names=new HashSet<String>();
+     names.add(file);
+     for(int i=0;i<count;i++){
+       siblings[i]=sourceName(in);
+       if(!names.add(siblings[i]))throw new IOException("duplicate source path");
+     }
+     String source=frameString(in,320_000);
+     if(in.available()!=0)throw new IOException("unexpected request data");
+     var payload=new ByteArrayOutputStream();
+     for(Hint hint:analyze(source,cursor,modes.get(mode),file,siblings).stream().limit(180).toList()){
+       byte[] row=(hintLine(hint)+"\n").getBytes(StandardCharsets.UTF_8);
+       if(payload.size()+row.length>REPLY_MAX-8)throw new IOException("interactive result too large");
+       payload.write(row);
+     }
+     output.writeInt(payload.size()+8);
+     output.writeInt(INTERACTIVE_MAGIC);
+     output.writeInt(expected);
+     payload.writeTo(output);
+     output.flush();
+   }
+ }
+
  public static void main(String[] args)throws Exception {
    if(Runtime.version().feature()!=21 && Runtime.version().feature()!=25)throw new IllegalStateException("Requires JDK 21");
+   if(args.length==1&&args[0].equals("--serve-interactive-v1")){serveInteractive();return;}
    if(args.length==2&&args[0].equals("--index")){index(Path.of(args[1]));return;}
    String text=new String(System.in.readNBytes(320001),StandardCharsets.UTF_8);
    if(args.length>=3&&args[1].equals("diagnostics")){staticDiagnostics(text,args[2],Arrays.copyOfRange(args,3,args.length));return;}
    for(Hint h:analyze(text,Integer.parseInt(args[0]),args.length>1?args[1]:"completion",args.length>2?args[2]:"Main.java",args.length>3?Arrays.copyOfRange(args,3,args.length):new String[0]).stream().limit(180).toList())
-     System.out.println(h.name()+"\t"+h.kind()+"\t"+h.signature()+"\t"+h.doc().replace("\t"," ").replace("\n"," ")+"\t"+h.params());
+     System.out.println(hintLine(h));
  }
 }
