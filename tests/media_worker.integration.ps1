@@ -680,7 +680,7 @@ try {
         '--env', "POSTGRES_USER=$($script:DbUser)",
         '--env', "POSTGRES_PASSWORD=$($script:DbPassword)",
         '--env', "POSTGRES_DB=$($script:DbName)",
-        'postgres:17-alpine'
+        'timescale/timescaledb:2.29.1-pg18@sha256:373eb0fee9c0f8e0b4b0d4e74c7d0dd463dce05de6b49982701c4b540e94cba0'
     )
 
     $dbReady = $false
