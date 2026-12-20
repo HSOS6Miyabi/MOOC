@@ -56,18 +56,27 @@ async fn list(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Va
         sqlx::query_scalar("SELECT provider_id FROM storage_default WHERE singleton")
             .fetch_one(&app.db)
             .await?;
-    let usage: Vec<(String, i64, i64, i64, i64)> = sqlx::query_as(
-        "SELECT provider_key,asset_count,logical_bytes,stored_bytes,recycled_bytes FROM storage_usage_current",
+    // Today's history point and the dashboard counters share one MVCC snapshot.
+    // Evaluating storage_usage_current twice repeats the full asset aggregation.
+    type UsageRow = (Value, bool, String, i64, i64, i64, i64);
+    let rows: Vec<UsageRow> = sqlx::query_as(
+        "SELECT to_jsonb(h),h.day=(now() AT TIME ZONE 'UTC')::date,
+                h.provider_key,h.asset_count,h.logical_bytes,h.stored_bytes,h.recycled_bytes
+         FROM (SELECT * FROM storage_usage_history
+                WHERE day>=((now() AT TIME ZONE 'UTC')::date-89) AND day<(now() AT TIME ZONE 'UTC')::date
+               UNION ALL SELECT (now() AT TIME ZONE 'UTC')::date,* FROM storage_usage_current) h
+         ORDER BY day,provider_key",
     )
     .fetch_all(&app.db)
     .await?;
-    let usage: std::collections::HashMap<_, _> = usage
-        .into_iter()
-        .map(|(key, count, logical, stored, recycled)| (key, (count, logical, stored, recycled)))
-        .collect();
-    let history: Vec<Value> = sqlx::query_scalar("SELECT to_jsonb(h) FROM (SELECT * FROM storage_usage_history WHERE day>=((now() AT TIME ZONE 'UTC')::date-89) AND day<(now() AT TIME ZONE 'UTC')::date UNION ALL SELECT (now() AT TIME ZONE 'UTC')::date,* FROM storage_usage_current) h ORDER BY day,provider_key")
-        .fetch_all(&app.db)
-        .await?;
+    let mut history = Vec::with_capacity(rows.len());
+    let mut usage = std::collections::HashMap::new();
+    for (point, today, key, count, logical, stored, recycled) in rows {
+        history.push(point);
+        if today {
+            usage.insert(key, (count, logical, stored, recycled));
+        }
+    }
     let local = usage.get("local").copied().unwrap_or_default();
     let providers: Vec<Value> = providers
         .iter()
