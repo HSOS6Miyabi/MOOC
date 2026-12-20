@@ -53,6 +53,7 @@ mod passkey_login;
 mod process;
 mod profile;
 mod profile_completion;
+mod profile_email_link;
 mod quality;
 mod question_data;
 mod rbac;
