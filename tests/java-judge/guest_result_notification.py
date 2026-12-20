@@ -3,6 +3,8 @@ from ctypes import wintypes
 import importlib.util
 from pathlib import Path
 import tempfile
+import json
+import statistics
 import threading
 import time
 
@@ -68,4 +70,43 @@ with tempfile.TemporaryDirectory() as directory:
         assert guest.wait_for_controller_result(result, lambda: publish(result), 2) == "fixture"
         result.unlink()
     assert handles() <= before + 1, (before, handles())
+def latency_sample(base, arm, offset):
+    result = base / "timed-result.json"
+    started_publish = []
+
+    def write():
+        time.sleep(offset)
+        temp = result.with_suffix(".tmp")
+        temp.write_text("fixture", "utf8")
+        started_publish.append(time.perf_counter())
+        temp.rename(result)
+
+    thread = threading.Thread(target=write)
+    if arm == "notification":
+        observed = guest.wait_for_controller_result(result, thread.start, 2)
+    else:
+        # Benchmark control only: model the exact shipped 250 ms result probe
+        # cadence on the same trusted synthetic fixture.
+        thread.start()
+        deadline = time.monotonic() + 2
+        while not result.is_file():
+            if time.monotonic() >= deadline:
+                raise TimeoutError("legacy control deadline")
+            time.sleep(0.25)
+        observed = result.read_text("utf8")
+    elapsed = 1000 * (time.perf_counter() - started_publish[0])
+    thread.join()
+    result.unlink()
+    assert observed == "fixture"
+    return elapsed
+
+with tempfile.TemporaryDirectory() as directory:
+    samples = {"legacy_250ms_probe": [], "notification": []}
+    for index, offset in enumerate([0.015, 0.060, 0.125, 0.195] * 3):
+        order = list(samples) if index % 2 == 0 else list(reversed(samples))
+        for arm in order:
+            samples[arm].append(latency_sample(Path(directory), arm, offset))
+    print(json.dumps({arm: {"n": len(values), "median_ms": round(statistics.median(values), 3),
+                            "worst_observed_ms": round(max(values), 3)}
+                      for arm, values in samples.items()}))
 print("native Windows rename, coalesced notifications, timeout, cancellation and handle cleanup passed")
