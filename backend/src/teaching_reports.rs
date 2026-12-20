@@ -163,14 +163,13 @@ struct Filter {
     scope: Option<String>,
     sort: Option<String>,
     direction: Option<String>,
-    #[serde(flatten)]
-    dates: UtcLogDays,
 }
 
 async fn list(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Query(filter): Query<Filter>,
+    Query(days): Query<UtcLogDays>,
 ) -> Result<Json<Value>> {
     admin(&app, &headers).await?;
     let page = filter.page.unwrap_or(1).clamp(1, 100000);
@@ -195,7 +194,7 @@ async fn list(
     } else {
         "DESC"
     };
-    let range = filter.dates.bounds()?;
+    let range = days.bounds()?;
     let dates = range.sql("r.generated_at", 6);
     let predicate = "($1='' OR r.period=$1)
         AND ($2='' OR strpos(lower(concat_ws(' ',r.name,r.payload->>'scope_name',c.name)),lower($2))>0)

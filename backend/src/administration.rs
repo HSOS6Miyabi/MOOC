@@ -195,22 +195,14 @@ async fn collections(
     Ok(Json(json!({"items":items,"total":total})))
 }
 
-#[derive(Deserialize)]
-struct LogFilters {
-    #[serde(flatten)]
-    base: Filters,
-    #[serde(flatten)]
-    days: UtcLogDays,
-}
-
 async fn jobs(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
-    Query(query): Query<LogFilters>,
+    Query(filters): Query<Filters>,
+    Query(days): Query<UtcLogDays>,
 ) -> Result<Json<Value>> {
     admin(&app, &headers).await?;
-    let range = query.days.bounds()?;
-    let filters = query.base;
+    let range = days.bounds()?;
     let (search, filter, offset) = filters.values();
     let secondary = filters.secondary();
     let order = filters.order(
@@ -362,11 +354,11 @@ async fn set_priorities(
 async fn audit(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
-    Query(query): Query<LogFilters>,
+    Query(filters): Query<Filters>,
+    Query(days): Query<UtcLogDays>,
 ) -> Result<Json<Value>> {
     admin(&app, &headers).await?;
-    let range = query.days.bounds()?;
-    let filters = query.base;
+    let range = days.bounds()?;
     let (search, _, offset) = filters.values();
     let secondary = filters.secondary();
     let order = filters.order(
