@@ -128,8 +128,8 @@ jobs:
     needs: browser-runtime
     runs-on: ubuntu-latest
     outputs:
-      backend-cache-key: ${{ steps.backend-binary-cache.outputs.cache-primary-key }}
-      frontend-dist-cache-key: ${{ steps.frontend-dist-cache.outputs.cache-primary-key }}
+      backend-artifact: ${{ steps.test-artifact.outputs.backend }}
+      frontend-artifact: ${{ steps.test-artifact.outputs.frontend }}
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
@@ -233,6 +233,33 @@ jobs:
         with:
           path: frontend/dist
           key: ${{ steps.frontend-dist-cache.outputs.cache-primary-key }}
+      - name: Package tested application for this run
+        id: test-artifact
+        run: |
+          set -euo pipefail
+          echo "backend=tested-smartcourse-backend-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+          echo "frontend=tested-smartcourse-frontend-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+          mkdir -p .local/test-artifacts/backend .local/test-artifacts/frontend
+          install -m 0755 target/debug/smartcourse .local/test-artifacts/backend/smartcourse
+          (cd .local/test-artifacts/backend && sha256sum smartcourse > SHA256SUMS)
+          tar -C frontend/dist -cf .local/test-artifacts/frontend/dist.tar .
+          (cd .local/test-artifacts/frontend && sha256sum dist.tar > SHA256SUMS)
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ${{ steps.test-artifact.outputs.backend }}
+          path: .local/test-artifacts/backend
+          if-no-files-found: error
+          compression-level: 3
+          include-hidden-files: true
+          retention-days: 7
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ${{ steps.test-artifact.outputs.frontend }}
+          path: .local/test-artifacts/frontend
+          if-no-files-found: error
+          compression-level: 3
+          include-hidden-files: true
+          retention-days: 7
       - name: Run frontend unit tests
         run: node --experimental-strip-types --experimental-transform-types --test frontend/tests/*.test.mjs
       - name: Validate deployment configuration
@@ -280,11 +307,13 @@ jobs:
         with:
           node-version: 22
       - name: Restore tested backend binary
-        uses: actions/cache/restore@v6
+        uses: actions/download-artifact@v7
         with:
+          name: ${{ needs.build-and-unit.outputs.backend-artifact }}
           path: .local/build-cache/backend
-          key: ${{ needs.build-and-unit.outputs.backend-cache-key }}
-          fail-on-cache-miss: true
+      - name: Verify tested backend checksum
+        working-directory: .local/build-cache/backend
+        run: sha256sum --check --strict SHA256SUMS
       - name: Materialize tested backend binary
         run: |
           mkdir -p target/debug
@@ -335,11 +364,13 @@ jobs:
           sparse-checkout: docker
           persist-credentials: false
       - name: Restore tested backend binary
-        uses: actions/cache/restore@v6
+        uses: actions/download-artifact@v7
         with:
+          name: ${{ needs.build-and-unit.outputs.backend-artifact }}
           path: .local/build-cache/backend
-          key: ${{ needs.build-and-unit.outputs.backend-cache-key }}
-          fail-on-cache-miss: true
+      - name: Verify tested backend checksum
+        working-directory: .local/build-cache/backend
+        run: sha256sum --check --strict SHA256SUMS
       - name: Prepare SmartCourse executable and database client
         run: |
           mkdir -p target/debug .local/real-dify
@@ -452,21 +483,27 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - name: Restore tested backend binary
-        uses: actions/cache/restore@v6
+        uses: actions/download-artifact@v7
         with:
+          name: ${{ needs.build-and-unit.outputs.backend-artifact }}
           path: .local/build-cache/backend
-          key: ${{ needs.build-and-unit.outputs.backend-cache-key }}
-          fail-on-cache-miss: true
+      - name: Verify tested backend checksum
+        working-directory: .local/build-cache/backend
+        run: sha256sum --check --strict SHA256SUMS
       - name: Materialize tested backend binary
         run: |
           mkdir -p target/debug
           install -m 0755 .local/build-cache/backend/smartcourse target/debug/smartcourse
       - name: Restore built frontend
-        uses: actions/cache/restore@v6
+        uses: actions/download-artifact@v7
         with:
-          path: frontend/dist
-          key: ${{ needs.build-and-unit.outputs.frontend-dist-cache-key }}
-          fail-on-cache-miss: true
+          name: ${{ needs.build-and-unit.outputs.frontend-artifact }}
+          path: .local/test-artifacts/frontend
+      - name: Verify tested frontend checksum
+        run: |
+          (cd .local/test-artifacts/frontend && sha256sum --check --strict SHA256SUMS)
+          mkdir -p frontend/dist
+          tar -C frontend/dist -xf .local/test-artifacts/frontend/dist.tar
       - name: Prepare integration tools
         run: |
           chmod +x target/debug/smartcourse
@@ -561,11 +598,13 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - name: Restore tested backend binary
-        uses: actions/cache/restore@v6
+        uses: actions/download-artifact@v7
         with:
+          name: ${{ needs.build-and-unit.outputs.backend-artifact }}
           path: .local/build-cache/backend
-          key: ${{ needs.build-and-unit.outputs.backend-cache-key }}
-          fail-on-cache-miss: true
+      - name: Verify tested backend checksum
+        working-directory: .local/build-cache/backend
+        run: sha256sum --check --strict SHA256SUMS
       - name: Materialize tested backend binary
         run: |
           mkdir -p target/debug
@@ -640,11 +679,13 @@ jobs:
           name: browser-runtime
           path: frontend/vendor/ffmpeg-core-mt
       - name: Restore tested backend binary
-        uses: actions/cache/restore@v6
+        uses: actions/download-artifact@v7
         with:
+          name: ${{ needs.build-and-unit.outputs.backend-artifact }}
           path: .local/build-cache/backend
-          key: ${{ needs.build-and-unit.outputs.backend-cache-key }}
-          fail-on-cache-miss: true
+      - name: Verify tested backend checksum
+        working-directory: .local/build-cache/backend
+        run: sha256sum --check --strict SHA256SUMS
       - name: Materialize tested backend binary
         run: |
           mkdir -p target/debug
@@ -824,11 +865,13 @@ jobs:
           name: browser-runtime
           path: frontend/vendor/ffmpeg-core-mt
       - name: Restore tested backend binary
-        uses: actions/cache/restore@v6
+        uses: actions/download-artifact@v7
         with:
+          name: ${{ needs.build-and-unit.outputs.backend-artifact }}
           path: .local/build-cache/backend
-          key: ${{ needs.build-and-unit.outputs.backend-cache-key }}
-          fail-on-cache-miss: true
+      - name: Verify tested backend checksum
+        working-directory: .local/build-cache/backend
+        run: sha256sum --check --strict SHA256SUMS
       - name: Materialize tested backend binary
         run: |
           mkdir -p target/debug
@@ -983,11 +1026,13 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - name: Restore tested backend binary
-        uses: actions/cache/restore@v6
+        uses: actions/download-artifact@v7
         with:
+          name: ${{ needs.build-and-unit.outputs.backend-artifact }}
           path: .local/build-cache/backend
-          key: ${{ needs.build-and-unit.outputs.backend-cache-key }}
-          fail-on-cache-miss: true
+      - name: Verify tested backend checksum
+        working-directory: .local/build-cache/backend
+        run: sha256sum --check --strict SHA256SUMS
       - name: Materialize tested backend binary
         run: |
           mkdir -p target/debug
@@ -1237,17 +1282,23 @@ jobs:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
         run: python3 -u tests/maintenance.integration.py
       - name: Restore tested backend binary
-        uses: actions/cache/restore@v6
+        uses: actions/download-artifact@v7
         with:
+          name: ${{ needs.build-and-unit.outputs.backend-artifact }}
           path: .local/build-cache/backend
-          key: ${{ needs.build-and-unit.outputs.backend-cache-key }}
-          fail-on-cache-miss: true
+      - name: Verify tested backend checksum
+        working-directory: .local/build-cache/backend
+        run: sha256sum --check --strict SHA256SUMS
       - name: Restore built frontend
-        uses: actions/cache/restore@v6
+        uses: actions/download-artifact@v7
         with:
-          path: frontend/dist
-          key: ${{ needs.build-and-unit.outputs.frontend-dist-cache-key }}
-          fail-on-cache-miss: true
+          name: ${{ needs.build-and-unit.outputs.frontend-artifact }}
+          path: .local/test-artifacts/frontend
+      - name: Verify tested frontend checksum
+        run: |
+          (cd .local/test-artifacts/frontend && sha256sum --check --strict SHA256SUMS)
+          mkdir -p frontend/dist
+          tar -C frontend/dist -xf .local/test-artifacts/frontend/dist.tar
       - name: Verify integrated backup management with real API and browser
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
@@ -1284,11 +1335,13 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - name: Restore tested backend binary
-        uses: actions/cache/restore@v6
+        uses: actions/download-artifact@v7
         with:
+          name: ${{ needs.build-and-unit.outputs.backend-artifact }}
           path: .local/build-cache/backend
-          key: ${{ needs.build-and-unit.outputs.backend-cache-key }}
-          fail-on-cache-miss: true
+      - name: Verify tested backend checksum
+        working-directory: .local/build-cache/backend
+        run: sha256sum --check --strict SHA256SUMS
       - name: Materialize tested backend binary
         run: |
           mkdir -p target/debug
@@ -1364,11 +1417,13 @@ jobs:
           name: browser-runtime
           path: frontend/vendor/ffmpeg-core-mt
       - name: Restore tested backend binary
-        uses: actions/cache/restore@v6
+        uses: actions/download-artifact@v7
         with:
+          name: ${{ needs.build-and-unit.outputs.backend-artifact }}
           path: .local/build-cache/backend
-          key: ${{ needs.build-and-unit.outputs.backend-cache-key }}
-          fail-on-cache-miss: true
+      - name: Verify tested backend checksum
+        working-directory: .local/build-cache/backend
+        run: sha256sum --check --strict SHA256SUMS
       - name: Materialize tested backend binary
         run: |
           mkdir -p target/debug
@@ -1451,11 +1506,13 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - name: Restore tested backend binary
-        uses: actions/cache/restore@v6
+        uses: actions/download-artifact@v7
         with:
+          name: ${{ needs.build-and-unit.outputs.backend-artifact }}
           path: .local/build-cache/backend
-          key: ${{ needs.build-and-unit.outputs.backend-cache-key }}
-          fail-on-cache-miss: true
+      - name: Verify tested backend checksum
+        working-directory: .local/build-cache/backend
+        run: sha256sum --check --strict SHA256SUMS
       - name: Materialize tested backend binary
         run: |
           mkdir -p target/debug
@@ -1500,16 +1557,22 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
-      - uses: actions/cache/restore@v6
+      - uses: actions/download-artifact@v7
         with:
+          name: ${{ needs.build-and-unit.outputs.backend-artifact }}
           path: .local/build-cache/backend
-          key: ${{ needs.build-and-unit.outputs.backend-cache-key }}
-          fail-on-cache-miss: true
-      - uses: actions/cache/restore@v6
+      - name: Verify tested backend checksum
+        working-directory: .local/build-cache/backend
+        run: sha256sum --check --strict SHA256SUMS
+      - uses: actions/download-artifact@v7
         with:
-          path: frontend/dist
-          key: ${{ needs.build-and-unit.outputs.frontend-dist-cache-key }}
-          fail-on-cache-miss: true
+          name: ${{ needs.build-and-unit.outputs.frontend-artifact }}
+          path: .local/test-artifacts/frontend
+      - name: Verify tested frontend checksum
+        run: |
+          (cd .local/test-artifacts/frontend && sha256sum --check --strict SHA256SUMS)
+          mkdir -p frontend/dist
+          tar -C frontend/dist -xf .local/test-artifacts/frontend/dist.tar
       - name: Prepare backend and browser
         run: |
           bash scripts/ci-install-packages.sh ldap-utils
