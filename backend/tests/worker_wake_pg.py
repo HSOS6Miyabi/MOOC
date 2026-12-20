@@ -1,5 +1,6 @@
 """Run transactional worker wake trigger fixtures in a new disposable loopback PostgreSQL."""
 import argparse
+import json
 import os
 from pathlib import Path
 import queue
@@ -94,7 +95,9 @@ def postgres(bin_dir):
             # Drive the actual Rust SQL's selection and claim with controlled
             # PostgreSQL row-lock contention; no notification on rollback.
             source=(MIGRATION.parents[1]/'src/worker.rs').read_text(encoding='utf-8')
-            selection=re.search(r'const ELIGIBLE_CLAIM: &str = r#"(.*?)"#;',source,re.S)[1]
+            template=re.search(r'const ELIGIBLE_CLAIM: &str = r#"(.*?)"#;',source,re.S)[1]
+            selection=template.replace("{ROLE_SCOPE}","TRUE")
+            judge_scope=re.search(r'const JUDGE_CLAIM_SCOPE: &str =\s*"([^"]+)";',source)[1]
             update=re.search(r'let claim_sql = format!\(\s*"([^"]+)"\s*\)',source,re.S)[1]
             waiting=re.search(r'const CLAIM_ROW_WAIT: &str = "([^"]+)";',source)[1]
             cutoff_statement=re.search(r'const CLAIM_CUTOFF: &str = "([^"]+)";',source)[1]
@@ -111,7 +114,7 @@ def postgres(bin_dir):
                 locker.stdin.write(f"BEGIN; SELECT id FROM jobs WHERE id='{JOB}' FOR UPDATE;\n")
                 locker.stdin.flush()
                 assert locker.stdout.readline().strip()==JOB,"fixture row was not locked"
-                assert not choose(update.replace("{ELIGIBLE_CLAIM}",selection)), "SKIP LOCKED claimed a held row"
+                assert not choose(update.replace("{eligible_claim}",selection)), "SKIP LOCKED claimed a held row"
                 assert choose(selection+" LIMIT 1")==JOB, "lock-free eligibility cannot identify held sole job"
                 env=dict(os.environ,PGAPPNAME="sc_worker_fixture_row_wait")
                 statement=waiting.replace("$1",f"'{JOB}'")
@@ -131,7 +134,7 @@ def postgres(bin_dir):
                 payload,errors=waiter.communicate(timeout=5)
                 assert waiter.returncode==0 and payload.strip()==JOB,errors
                 assert listen('SELECT 1;','ROLLBACK_NO_NOTIFY')==[], "rollback should not send an artificial notification"
-                assert choose(update.replace("{ELIGIBLE_CLAIM}",selection))==JOB+"|video|{}", "the one fresh claim did not take the released job"
+                assert choose(update.replace("{eligible_claim}",selection))==JOB+"|video|{}", "the one fresh claim did not take the released job"
                 assert listen('SELECT 1;','REFRESH_ONE_CLAIM')==['lease']
                 print('PASS sole SKIP LOCKED job wakes after a read-only rollback and is claimed once',flush=True)
             finally:
@@ -141,7 +144,7 @@ def postgres(bin_dir):
                         proc.communicate(timeout=5)
             # Advance the database clock across available_at after the initial
             # atomic claim. Use exact production SQL and the emitted cutoff.
-            claim_sql=update.replace("{ELIGIBLE_CLAIM}",selection)
+            claim_sql=update.replace("{eligible_claim}",selection)
             def timed_claim_with(bound_values):
                 lines=sql(f"BEGIN; {cutoff_statement}; PREPARE pick({types}) AS {claim_sql}; "
                           f"EXECUTE pick({bound_values}); COMMIT;").splitlines()
@@ -188,6 +191,35 @@ def postgres(bin_dir):
             assert timed_claim_with(capped)[1]==[queued+"|video|{}"]
             assert listen('SELECT 1;','CAP_ONE_CLAIM')==['lease']
             print('PASS capacity-blocked due row parks and claims once on committed slot release',flush=True)
+            # A generic prepared plan must use the dedicated priority index
+            # rather than scan older media work under the global claim lock.
+            # Seed only synthetic IDs, and avoid wall-clock timing assertions.
+            sql("""TRUNCATE jobs;
+                CREATE INDEX jobs_dispatch_priority ON jobs(priority DESC,created_at,id) WHERE status='queued';
+                INSERT INTO jobs (id,status,kind,priority,created_at,available_at,payload)
+                SELECT md5('dispatch-media:'||i)::uuid,'queued','document',0,
+                    now()-interval '1 day',now()-interval '1 day','{}'
+                FROM generate_series(1,12000) i;
+                INSERT INTO jobs (id,status,kind,priority,created_at,available_at,payload)
+                VALUES ('e628fb27-d9ff-45bf-80dd-bdc1a3d2a3b1','queued','judge',0,
+                   now(),now(),'{"judge_runtimes":["java:25"]}');""")
+            sql((MIGRATION.parent/'20261220203700_judge_dispatch_priority.sql').read_text(encoding='utf-8'))
+            sql("ANALYZE jobs")
+            judge_values=f"""'{LEASE}','[]',false,false,false,true,'["java:25"]',false,10,10,10,10,10,10"""
+            judge_selection=template.replace("{ROLE_SCOPE}",judge_scope)
+            def judge_query(select, prefix=""):
+                return sql("SET plan_cache_mode=force_generic_plan; "
+                           f"PREPARE judge_pick({types}) AS {select} LIMIT 1; "
+                           f"{prefix}EXECUTE judge_pick({judge_values});")
+            expected="e628fb27-d9ff-45bf-80dd-bdc1a3d2a3b1"
+            assert judge_query(judge_selection).strip()==judge_query(selection).strip()==expected
+            judge_plan=json.loads(judge_query(judge_selection,"EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "))[0]["Plan"]
+            def nodes(plan):
+                yield plan
+                for child in plan.get("Plans",[]):
+                    yield from nodes(child)
+            assert any(n.get("Index Name")=="jobs_judge_dispatch_priority" for n in nodes(judge_plan)), judge_plan
+            print('PASS dedicated judge generic plan claims same row via role-scoped priority index',flush=True)
         finally:
             if listener is not None:
                 listener.terminate()
