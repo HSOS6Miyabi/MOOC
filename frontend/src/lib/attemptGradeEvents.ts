@@ -1,11 +1,11 @@
 /** Follow visible grading changes without polling either status or answers. */
 export function subscribeAttemptGradeEvents(
- id:string,onUpdate:()=>void,onRevoked:()=>void,onUnavailable:()=>void,
+ id:string,onUpdate:()=>void,onRevoked:()=>void,onUnavailable:()=>void,onReady:()=>void=()=>{},
 ){
- if(typeof EventSource==='undefined'){onUnavailable();return ()=>{};}
- const delays=[350,1000,2500];
+ if(typeof EventSource==='undefined'){onUnavailable();return {stop:()=>{},reconnect:()=>false};}
+ const delays=[350,1000,2500],stableMs=30000;
  let source:EventSource|undefined,retry:number|undefined,handshake:number|undefined;
- let retries=0,stopped=false,suspended=false;
+ let retries=0,stopped=false,suspended=false,unavailable=false;
  const close=()=>{
   window.clearTimeout(retry);retry=undefined;
   window.clearTimeout(handshake);handshake=undefined;
@@ -19,10 +19,12 @@ export function subscribeAttemptGradeEvents(
   window.removeEventListener('pagehide',hide);
   window.removeEventListener('pageshow',show);
  };
- const retryOnce=()=>{
+ const notifyUnavailable=()=>{if(!unavailable){unavailable=true;onUnavailable();}};
+ const retryOnce=(stable=false)=>{
   close();
-  if(stopped||suspended||navigator.onLine===false)return;
-  if(retries>=delays.length){stop();onUnavailable();return;}
+  if(stable)retries=0;
+  if(stopped||suspended)return;
+  if(navigator.onLine===false||retries>=delays.length){notifyUnavailable();return;}
   retry=window.setTimeout(connect,delays[retries++]);
  };
  function connect(){
@@ -32,18 +34,26 @@ export function subscribeAttemptGradeEvents(
   try{current=new EventSource('/api/v1/attempts/'+encodeURIComponent(id)+'/updates');}
   catch{retryOnce();return;}
   source=current;
+  let readyAt:number|undefined;
   handshake=window.setTimeout(()=>{if(source===current)retryOnce();},12000);
   current.addEventListener('attempt',()=>{
    if(source!==current||stopped)return;
    window.clearTimeout(handshake);handshake=undefined;
+   if(readyAt===undefined){readyAt=Date.now();unavailable=false;onReady();}
    onUpdate();
   });
   current.addEventListener('end',()=>{if(source===current)stop();});
   current.addEventListener('revoked',()=>{if(source===current){stop();onRevoked();}});
-  current.addEventListener('error',()=>{if(source===current&&!stopped)retryOnce();});
+  current.addEventListener('error',()=>{
+   if(source===current&&!stopped)retryOnce(readyAt!==undefined&&Date.now()-readyAt>=stableMs);
+  });
  }
- function online(){if(!stopped&&!suspended&&!source&&retry===undefined)connect();}
- function offline(){close();}
+ function reconnect(){
+  if(stopped||suspended||source||navigator.onLine===false)return false;
+  close();retries=0;connect();return true;
+ }
+ function online(){if(retry===undefined)reconnect();}
+ function offline(){close();if(!stopped&&!suspended)notifyUnavailable();}
  function hide(event:PageTransitionEvent){
   if(event.persisted){suspended=true;close();}
   else stop();
@@ -54,5 +64,5 @@ export function subscribeAttemptGradeEvents(
  window.addEventListener('pagehide',hide);
  window.addEventListener('pageshow',show);
  connect();
- return stop;
+ return {stop,reconnect};
 }
