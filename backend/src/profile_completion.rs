@@ -102,11 +102,18 @@ pub async fn guard(
 struct EmailRequest {
     action: String,
     email: String,
-    code: Option<String>,
+    token: Option<String>,
 }
 
-fn code_hash(user: Uuid, email: &str, code: &str) -> String {
-    crate::integration::hash(&format!("{user}:{email}:{code}"))
+fn signing_key() -> Result<&'static [u8; 32]> {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    static KEY: std::sync::OnceLock<Option<[u8; 32]>> = std::sync::OnceLock::new();
+    KEY.get_or_init(|| {
+        let raw = std::env::var("PROFILE_EMAIL_SIGNING_KEY").ok()?;
+        URL_SAFE_NO_PAD.decode(raw.trim()).ok()?.try_into().ok()
+    })
+    .as_ref()
+    .ok_or_else(|| bad("邮箱验证尚未配置，请联系系统管理员"))
 }
 
 async fn complete(
@@ -128,55 +135,66 @@ async fn complete(
     }
     match body.action.as_str() {
         "send" => {
-            if !status.verification_required {
-                return Err(bad("当前配置不要求邮箱验证"));
+            if !status.verification_required || body.token.is_some() {
+                return Err(bad("当前配置或操作不允许发送邮箱验证链接"));
             }
+            let key = signing_key()?;
             if !crate::mail::configured(&app).await? {
                 return Err(bad("邮件服务尚未配置，请联系系统管理员"));
             }
-            let code = format!("{:08}", Uuid::new_v4().as_u128() % 100_000_000);
-            let mut tx = app.db.begin().await?;
-            sqlx::query("SELECT id FROM users WHERE id=$1 AND enabled FOR UPDATE")
-                .bind(user.id)
-                .fetch_one(&mut *tx)
-                .await?;
-            let changed = sqlx::query("INSERT INTO profile_email_challenges(user_id,email,code_hash,expires_at) VALUES($1,$2,$3,now()+interval '10 minutes') ON CONFLICT(user_id) DO UPDATE SET email=EXCLUDED.email,code_hash=EXCLUDED.code_hash,sent_at=now(),expires_at=EXCLUDED.expires_at,attempts=0 WHERE profile_email_challenges.sent_at<=now()-interval '60 seconds'")
-                .bind(user.id)
-                .bind(email)
-                .bind(code_hash(user.id, email, &code))
-                .execute(&mut *tx)
-                .await?;
-            if changed.rows_affected() != 1 {
-                return Err(Error(
-                    StatusCode::TOO_MANY_REQUESTS,
-                    "请在 60 秒后重新发送验证码".into(),
-                ));
-            }
-            tx.commit().await?;
-            crate::mail::send_verification_code(&app, email, &code).await?;
+            let mut link = url::Url::parse(&app.public_url)
+                .map_err(|_| bad("站点地址未正确配置，请联系系统管理员"))?;
+            let audience = link.origin().ascii_serialization();
+            let revision: i32 = sqlx::query_scalar(
+                "UPDATE users SET email_verification_last_sent_at=now() WHERE id=$1 AND enabled
+                 AND (email_verification_last_sent_at IS NULL OR
+                      email_verification_last_sent_at<=now()-interval '60 seconds')
+                 RETURNING email_verification_revision",
+            )
+            .bind(user.id)
+            .fetch_optional(&app.db)
+            .await?
+            .ok_or_else(|| Error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "请在 60 秒后重新发送验证链接".into(),
+            ))?;
+            let token = crate::profile_email_link::issue(
+                key, &audience, user.id, revision, email, chrono::Utc::now().timestamp(),
+            )
+            .ok_or_else(|| bad("无法生成邮箱验证链接"))?;
+            let fragment = url::form_urlencoded::Serializer::new(String::new())
+                .append_pair("profile-email-token", &token)
+                .append_pair("profile-email-address", email)
+                .finish();
+            link.set_fragment(Some(&fragment));
+            crate::mail::send_verification_link(&app, email, link.as_str()).await?;
         }
         "save" => {
             let mut tx = app.db.begin().await?;
-            let previous: String =
-                sqlx::query_scalar("SELECT email FROM users WHERE id=$1 AND enabled FOR UPDATE")
-                    .bind(user.id)
-                    .fetch_one(&mut *tx)
-                    .await?;
+            let (previous, revision): (String, i32) = sqlx::query_as(
+                "SELECT email,email_verification_revision FROM users WHERE id=$1 AND enabled FOR UPDATE",
+            )
+            .bind(user.id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(forbidden)?;
             if status.verification_required {
-                let code = body
-                    .code
-                    .as_deref()
-                    .filter(|s| s.len() == 8 && s.bytes().all(|b| b.is_ascii_digit()))
-                    .ok_or_else(|| bad("请输入 8 位邮箱验证码"))?;
-                let stored: Option<String> = sqlx::query_scalar("UPDATE profile_email_challenges SET attempts=attempts+1 WHERE user_id=$1 AND email=$2 AND expires_at>now() AND attempts<5 RETURNING code_hash")
-                    .bind(user.id)
-                    .bind(email)
-                    .fetch_optional(&mut *tx)
-                    .await?;
-                if stored.as_deref() != Some(code_hash(user.id, email, code).as_str()) {
-                    tx.commit().await?;
-                    return Err(bad("验证码错误、已失效或尝试次数已达上限，请重新发送"));
+                let audience = url::Url::parse(&app.public_url)
+                    .map_err(|_| forbidden())?
+                    .origin()
+                    .ascii_serialization();
+                if app.allowed_origins.browser_origin(&headers) != Some(audience.as_str()) {
+                    return Err(forbidden());
                 }
+                let token = body.token.as_deref().unwrap_or_default();
+                if !crate::profile_email_link::verify(
+                    signing_key()?, &audience, user.id, revision, email,
+                    chrono::Utc::now().timestamp(), token,
+                ) {
+                    return Err(bad("验证链接无效或已失效，请重新发送"));
+                }
+            } else if body.token.is_some() {
+                return Err(bad("当前配置不要求邮箱验证"));
             }
             sqlx::query("UPDATE users SET email=$2,profile_overrides=ARRAY(SELECT DISTINCT unnest(profile_overrides||ARRAY['email'])) WHERE id=$1")
                 .bind(user.id)
@@ -184,15 +202,12 @@ async fn complete(
                 .execute(&mut *tx)
                 .await?;
             if status.verification_required {
-                sqlx::query("UPDATE users SET email_verified_at=now() WHERE id=$1")
+                sqlx::query("UPDATE users SET email_verified_at=now(),
+                             email_verification_revision=email_verification_revision+1 WHERE id=$1")
                     .bind(user.id)
                     .execute(&mut *tx)
                     .await?;
             }
-            sqlx::query("UPDATE profile_email_challenges SET code_hash='',attempts=5,expires_at=now() WHERE user_id=$1")
-                .bind(user.id)
-                .execute(&mut *tx)
-                .await?;
             sqlx::query("INSERT INTO audit_log(id,actor_id,action,details) VALUES($1,$2,'profile_email_completed',$3)")
                 .bind(Uuid::new_v4())
                 .bind(user.id)
@@ -219,15 +234,5 @@ mod tests {
         assert!(!needs_email("user@example.test", false, false));
         assert!(needs_email("user@example.test", false, true));
         assert!(!needs_email("user@example.test", true, true));
-    }
-
-    #[test]
-    fn codes_are_bound_to_account_and_address() {
-        let user = Uuid::new_v4();
-        let code = "01234567";
-        let hash = code_hash(user, "a@example.test", code);
-        assert_ne!(hash, code_hash(user, "b@example.test", code));
-        assert_ne!(hash, code_hash(Uuid::new_v4(), "a@example.test", code));
-        assert_ne!(hash, code_hash(user, "a@example.test", "01234568"));
     }
 }
