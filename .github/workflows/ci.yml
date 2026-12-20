@@ -949,6 +949,12 @@ jobs:
           SMARTCOURSE_UI_RESULT: ${{ github.workspace }}/.local/ui-final-full-flow-ci.json
           SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual
         run: node frontend/tests/run_ui_final_full_flow.cjs
+      - name: Verify light editor palette in native desktop and mobile engines
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_EDITOR_ARTIFACT_DIR: ${{ github.workspace }}/.local/ui-visual/editor-light-palette
+        working-directory: frontend
+        run: node tests/code_editor_viewport_e2e.cjs
       - name: Run desktop and mobile browser compatibility
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
