@@ -4,7 +4,8 @@ type Sibling={name:string;content:string};
 type Resolution={detail?:string;documentation:string};
 type ResolutionSnapshot={name:string;doc:Doc;revision:number;text:string;offset:number;context:Sibling[]};
 type DiagnosticReply={type:string;rev?:number;data?:unknown};
-type DiagnosticJob={id:number;name:string;text:string;context:Sibling[];finish:(reply?:DiagnosticReply)=>void;cancel:(notify?:boolean)=>void};
+const FOREGROUND_INTERRUPTED=Symbol('foreground diagnostics interruption');
+type DiagnosticJob={id:number;name:string;text:string;context:Sibling[];finish:(reply?:DiagnosticReply,preempted?:boolean)=>void;cancel:(notify?:boolean,preempted?:boolean)=>void};
 const sameContext=(a:Sibling[],b:Sibling[])=>a.length===b.length&&a.every((f,i)=>f.name===b[i].name&&f.content===b[i].content);
 export type Role='connecting'|'offline'|'reader'|'writer';
 const RECONNECT_WINDOW_MS=30_000;
@@ -15,6 +16,7 @@ export class EditorSession {
  private diagnosticsOffered=false;
  private diagnostic?:DiagnosticJob;
  private interactive=0;
+ private diagnosticGeneration=0;
  get supportsDiagnostics(){return this.diagnosticsOffered&&!this.stopped&&this.role==='writer'&&this.socket?.readyState===WebSocket.OPEN;}
  private snapshotChanged=new Set<()=>void>();
  private resolved?:{snapshot:ResolutionSnapshot;items:Map<string,Resolution>};
@@ -169,24 +171,48 @@ export class EditorSession {
   if(op!=='completion'&&op!=='resolve'&&op!=='signature'&&op!=='hover')return this.askCurrent(name,text,offset,op,token,signal);
   if(signal?.aborted)return undefined;
   // Navigation/completion/signature/hover never wait behind a background diagnostic.
-  this.diagnostic?.cancel();this.interactive++;
-  try{return await this.askCurrent(name,text,offset,op,token,signal)}finally{this.interactive--}
+  this.interactive++;this.diagnostic?.cancel(true,true);
+  try{return await this.askCurrent(name,text,offset,op,token,signal)}finally{if(--this.interactive===0)this.signalSnapshot()}
  }
- private askDiagnostics(name:string,text:string,offset:number,signal?:AbortSignal):Promise<unknown[]|undefined>{
+ private waitForDiagnosticIdle(valid:()=>boolean,signal?:AbortSignal){
+  if(!this.interactive||!valid())return Promise.resolve();
+  return new Promise<void>(resolve=>{
+   const done=()=>{this.snapshotChanged.delete(changed);signal?.removeEventListener('abort',done);resolve()};
+   const changed=()=>{if(!this.interactive||!valid())done()};
+   this.snapshotChanged.add(changed);signal?.addEventListener('abort',done,{once:true});
+  });
+ }
+ private async askDiagnostics(name:string,text:string,offset:number,signal?:AbortSignal):Promise<unknown[]|undefined>{
   const doc=this.docs.get(name),socket=this.socket,epoch=this.accessEpoch;
-  if(!this.supportsDiagnostics||this.interactive||!doc||!this.validSnapshot(doc,text)||signal?.aborted)return Promise.resolve(undefined);
-  const id=++this.next,rev=doc.rev,context=this.siblings.filter(f=>f.name!==name).map(f=>({name:f.name,content:f.content}));
+  if(!doc)return;
+  const rev=doc.rev,context=this.siblings.filter(f=>f.name!==name).map(f=>({name:f.name,content:f.content}));
+  const eligible=()=>!signal?.aborted&&this.supportsDiagnostics&&this.socket===socket&&this.accessEpoch===epoch&&
+   this.docs.get(name)===doc&&doc.rev===rev&&this.validSnapshot(doc,text)&&
+   sameContext(context,this.siblings.filter(f=>f.name!==name));
+  if(!eligible())return;
+  const generation=++this.diagnosticGeneration;
+  const valid=()=>generation===this.diagnosticGeneration&&eligible();
+  // At most one event-driven resume of this exact snapshot. Never retry a timeout or failed result.
+  let resumed=false;
+  if(this.interactive){resumed=true;await this.waitForDiagnosticIdle(valid,signal);}
+  while(valid()&&!this.interactive){
+   const outcome=await this.sendDiagnostic(name,text,offset,rev,context,valid,signal);
+   if(outcome!==FOREGROUND_INTERRUPTED)return outcome;
+   if(resumed)return;
+   resumed=true;await this.waitForDiagnosticIdle(valid,signal);
+  }
+ }
+ private sendDiagnostic(name:string,text:string,offset:number,rev:number,context:Sibling[],valid:()=>boolean,signal?:AbortSignal){
+  const id=++this.next,socket=this.socket;
   this.diagnostic?.cancel();
-  return new Promise(resolve=>{
-   const finish=(reply?:DiagnosticReply)=>{
+  return new Promise<unknown[]|undefined|typeof FOREGROUND_INTERRUPTED>(resolve=>{
+   const finish=(reply?:DiagnosticReply,preempted=false)=>{
     if(this.diagnostic?.id!==id)return;
     this.diagnostic=undefined;window.clearTimeout(timer);signal?.removeEventListener('abort',onAbort);
-    const exact=reply?.type==='result'&&reply.rev===rev&&Array.isArray(reply.data)&&
-     !signal?.aborted&&this.supportsDiagnostics&&this.socket===socket&&this.accessEpoch===epoch&&doc.rev===rev&&
-     this.validSnapshot(doc,text)&&sameContext(context,this.siblings.filter(f=>f.name!==name));
-    resolve(exact?reply.data as unknown[]:undefined);
+    const exact=reply?.type==='result'&&reply.rev===rev&&Array.isArray(reply.data)&&valid();
+    resolve(preempted?FOREGROUND_INTERRUPTED:exact?reply.data as unknown[]:undefined);
    };
-   const cancel=(notify=true)=>{if(notify&&this.socket===socket)this.send({op:'cancel',id});finish()};
+   const cancel=(notify=true,preempted=false)=>{if(notify&&this.socket===socket)this.send({op:'cancel',id});finish(undefined,preempted)};
    const onAbort=()=>cancel();
    // Pyright cold analysis can use 16 s; allow 2 s for gateway/transport without retrying.
    const timer=window.setTimeout(onAbort,18_000);
