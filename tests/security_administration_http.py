@@ -37,7 +37,7 @@ def verify_admin_log_day_ranges(suffix, ids, cookies, names):
             for id_, stamp in zip(keys["audit"], stamps)
         ))
         many("jobs", "id,owner_id,kind,payload,status,priority,created_at,updated_at", (
-            f"('{id_}','{ids['admin']}','{marker}','{{}}','completed',12,'2001-01-01 00:00:00+00','{stamp}')"
+            f"('{id_}','{ids['admin']}','{marker}','{{}}','completed',2,'2001-01-01 00:00:00+00','{stamp}')"
             for id_, stamp in zip(keys["job"], stamps)
         ))
         many("ai_model_usage", "id,user_id,platform_role,feature,provider_name,model,status,created_at", (
@@ -58,7 +58,7 @@ def verify_admin_log_day_ranges(suffix, ids, cookies, names):
         audit_query = {"search": names["admin"], "secondary_filter": marker,
                        "sort": "created", "direction": "desc"}
         job_query = {"search": marker, "secondary_filter": marker, "filter": "completed",
-                     "priority": 12, "sort": "updated", "direction": "desc"}
+                     "priority": 2, "sort": "updated", "direction": "desc"}
         ai_query = {"search": marker, "status": "success", "feature": "assistant"}
         report_query = {"search": marker, "period": "custom", "scope": "school", "direction": "desc"}
         for path, kind, options in (
