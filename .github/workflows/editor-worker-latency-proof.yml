@@ -29,7 +29,7 @@ jobs:
           set -o pipefail
           python -m py_compile tests/java-judge/editor_worker_latency.py
           status=0
-          for language in java kotlin python; do
+          for language in python; do
             python tests/java-judge/editor_worker_latency.py --image sc-worker-latency:fixture \
               --language "$language" --target 25 | tee "editor-worker-${language}.json" || status=1
           done

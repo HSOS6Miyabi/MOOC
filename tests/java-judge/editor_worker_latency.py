@@ -24,7 +24,7 @@ EXAMPLES = {
     }),
     "python": ("probe.py", {
         "completion": ("values: list[int] = []\nvalues.ap@\n", "append"),
-        "signature": ("values: list[int] = []\nvalues.append(@)\n", "append"),
+        "signature": ("def signature_probe(signature_probe_index: int) -> None:\n    return None\n\nsignature_probe(@)\n", "signature_probe_index"),
         "hover": ("values: list[int] = []\nvalues.app@end(1)\n", "append"),
         "diagnostics": ("def probe() -> int:\n    return 'bad'@\n", None),
     }),
@@ -58,7 +58,7 @@ def require_result(op, language, output, marker):
     else:
         valid = isinstance(output, list) and len(output) > 0
     if not valid:
-        raise RuntimeError(f"no expected real {op} result for {language}")
+        raise RuntimeError(f"no expected real {op} result for {language}: {str(output)[:350]}")
 
 
 def sequence(base, token, language, target, repeats):
