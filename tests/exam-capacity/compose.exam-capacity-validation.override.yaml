@@ -5,8 +5,12 @@
 services:
   postgres:
     container_name: smartcourse-exam-capacity-validation-v2-postgres
-    image: postgres:17
+    image: timescale/timescaledb:2.29.1-pg18@sha256:373eb0fee9c0f8e0b4b0d4e74c7d0dd463dce05de6b49982701c4b540e94cba0
     environment:
+      # Keep the existing volume's exact PGDATA path. An old PG17
+      # cluster fails version validation instead of booting empty elsewhere.
+      PGDATA: /var/lib/postgresql/data
+      TIMESCALEDB_TELEMETRY: "off"
       POSTGRES_USER: exam_capacity_validation
       POSTGRES_PASSWORD: ${EXAM_CAPACITY_POSTGRES_PASSWORD:?Set EXAM_CAPACITY_POSTGRES_PASSWORD}
       POSTGRES_DB: exam_capacity_validation

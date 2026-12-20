@@ -51,7 +51,7 @@ API 在处理新请求时读取最新设置；Worker 在下一轮调度与清理
 
 | 变量 | 用途 |
 | --- | --- |
-| DATABASE_URL | PostgreSQL 连接地址 |
+| DATABASE_URL | 已启用 TimescaleDB（≥ 2.29.1 稳定版）的数据库连接地址，仍使用 PostgreSQL 协议 |
 | STORAGE_PATH | 本地文件存储和媒体处理临时目录 |
 | PUBLIC_URL | 浏览器访问地址，包含协议和端口 |
 | BIND_ADDRESS | 后端监听地址，开发使用 127.0.0.1:18300 |

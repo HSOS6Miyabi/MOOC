@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [string]$Distribution = 'Ubuntu2',
-    [string]$Image = 'postgres:16-alpine',
+    [string]$Image = 'timescale/timescaledb:2.29.1-pg18@sha256:373eb0fee9c0f8e0b4b0d4e74c7d0dd463dce05de6b49982701c4b540e94cba0',
     [string]$BaseContainer = 'smartcourse-backup-restore-test-pg',
     [string]$BaseVolume = 'smartcourse-backup-restore-test-data',
     [string]$DatabaseUser = 'backup_admin'
@@ -215,36 +215,46 @@ try {
         '--env', "POSTGRES_USER=$DatabaseUser",
         '--env', "POSTGRES_PASSWORD=$DatabasePassword",
         '--env', 'POSTGRES_DB=postgres',
-        '--volume', "${VolumeName}:/var/lib/postgresql/data",
+        '--env', 'TIMESCALEDB_TELEMETRY=off',
+        '--volume', "${VolumeName}:/var/lib/postgresql",
         $Image
     ) | Out-Null
 
+    # The PostgreSQL 18+ image expects a volume at its parent directory,
+    # and initial setup uses a temporary Unix-only server. A real TCP
+    # query inside the network namespace proves the final listener is ready.
     $Ready = $false
     for ($Attempt = 0; $Attempt -lt 60; $Attempt++) {
-        $PidOne = ''
+        $State = ''
         try {
-            $PidOne = ((Invoke-Docker -Arguments @('exec', $ContainerName, 'cat', '/proc/1/comm')) -join '').Trim()
-        }
-        catch {
-            $PidOne = ''
-        }
-        if ($PidOne -eq 'postgres') {
-            try {
-                $Probe = Invoke-Psql -Database 'postgres' -Sql 'SELECT 1'
-                if ($Probe -eq '1') {
+            $State = ((Invoke-Docker -Arguments @('inspect', '--format', '{{.State.Status}}', $ContainerName)) -join '').Trim()
+            if ($State -in @('exited', 'dead')) { break }
+            if ($State -eq 'running') {
+                $Probe = @(Invoke-Docker -Arguments @(
+                    'exec', $ContainerName, 'sh', '-c',
+                    'PGPASSWORD="$POSTGRES_PASSWORD" PGCONNECT_TIMEOUT=2 exec psql -X -w -h 127.0.0.1 -U "$POSTGRES_USER" -d postgres -v ON_ERROR_STOP=1 -Atc "SELECT 1"'
+                ))
+                if ((($Probe -join "")).Trim() -eq '1') {
                     $Ready = $true
                     break
                 }
             }
-            catch {
-                # The official image may briefly stop its initialization server
-                # before exec'ing the final postgres process.
-            }
+        }
+        catch {
+            # A failed query is not a ready container; retry for a bounded time.
         }
         Start-Sleep -Milliseconds 500
     }
     if (-not $Ready) {
-        throw 'The isolated PostgreSQL container did not reach its final ready state.'
+        try {
+            $Output = @(Invoke-Docker -Arguments @('logs', '--tail', '120', $ContainerName))
+            (($Output -join [Environment]::NewLine).Replace($DatabasePassword, '[REDACTED]')) |
+                Set-Content -LiteralPath (Join-Path $RunPath 'postgres-startup.log') -Encoding utf8
+        }
+        catch {
+            # Keep the original startup failure if diagnostic collection fails.
+        }
+        throw "The isolated PostgreSQL container did not reach its final ready state (state: $State)."
     }
 
     $PortBindings = ((Invoke-Docker -Arguments @('inspect', '--format', '{{json .HostConfig.PortBindings}}', $ContainerName)) -join '').Trim()

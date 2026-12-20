@@ -262,7 +262,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:17
+        image: timescale/timescaledb:2.29.1-pg18@sha256:373eb0fee9c0f8e0b4b0d4e74c7d0dd463dce05de6b49982701c4b540e94cba0
         env:
           POSTGRES_USER: smartcourse
           POSTGRES_PASSWORD: smartcourse-local-development
@@ -308,7 +308,7 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: postgres:17
+        image: timescale/timescaledb:2.29.1-pg18@sha256:373eb0fee9c0f8e0b4b0d4e74c7d0dd463dce05de6b49982701c4b540e94cba0
         env:
           POSTGRES_USER: smartcourse
           POSTGRES_PASSWORD: smartcourse-local-development
@@ -430,7 +430,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:17
+        image: timescale/timescaledb:2.29.1-pg18@sha256:373eb0fee9c0f8e0b4b0d4e74c7d0dd463dce05de6b49982701c4b540e94cba0
         env:
           POSTGRES_USER: smartcourse
           POSTGRES_PASSWORD: smartcourse-local-development
@@ -544,7 +544,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:17
+        image: timescale/timescaledb:2.29.1-pg18@sha256:373eb0fee9c0f8e0b4b0d4e74c7d0dd463dce05de6b49982701c4b540e94cba0
         env:
           POSTGRES_USER: smartcourse
           POSTGRES_PASSWORD: smartcourse-local-development
@@ -600,7 +600,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:17
+        image: timescale/timescaledb:2.29.1-pg18@sha256:373eb0fee9c0f8e0b4b0d4e74c7d0dd463dce05de6b49982701c4b540e94cba0
         env:
           POSTGRES_USER: smartcourse
           POSTGRES_PASSWORD: smartcourse-local-development
@@ -784,7 +784,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:17
+        image: timescale/timescaledb:2.29.1-pg18@sha256:373eb0fee9c0f8e0b4b0d4e74c7d0dd463dce05de6b49982701c4b540e94cba0
         env:
           POSTGRES_USER: smartcourse
           POSTGRES_PASSWORD: smartcourse-local-development
@@ -968,7 +968,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:17
+        image: timescale/timescaledb:2.29.1-pg18@sha256:373eb0fee9c0f8e0b4b0d4e74c7d0dd463dce05de6b49982701c4b540e94cba0
         env:
           POSTGRES_USER: smartcourse
           POSTGRES_PASSWORD: smartcourse-local-development
@@ -1221,7 +1221,7 @@ jobs:
       - uses: actions/checkout@v6
       - name: Run isolated backup and restore regression
         shell: pwsh
-        run: ./tests/backup-restore.integration.ps1 -Image 'postgres:17-alpine'
+        run: ./tests/backup-restore.integration.ps1 -Image 'timescale/timescaledb:2.29.1-pg18@sha256:373eb0fee9c0f8e0b4b0d4e74c7d0dd463dce05de6b49982701c4b540e94cba0'
       - name: Prepare maintenance browser regression
         uses: actions/setup-node@v6
         with:
@@ -1269,7 +1269,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:17
+        image: timescale/timescaledb:2.29.1-pg18@sha256:373eb0fee9c0f8e0b4b0d4e74c7d0dd463dce05de6b49982701c4b540e94cba0
         env:
           POSTGRES_USER: smartcourse
           POSTGRES_PASSWORD: smartcourse-local-development
@@ -1331,7 +1331,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:17
+        image: timescale/timescaledb:2.29.1-pg18@sha256:373eb0fee9c0f8e0b4b0d4e74c7d0dd463dce05de6b49982701c4b540e94cba0
         env:
           POSTGRES_USER: smartcourse
           POSTGRES_PASSWORD: smartcourse-local-development
@@ -1436,7 +1436,7 @@ jobs:
     timeout-minutes: 20
     services:
       postgres:
-        image: postgres:17
+        image: timescale/timescaledb:2.29.1-pg18@sha256:373eb0fee9c0f8e0b4b0d4e74c7d0dd463dce05de6b49982701c4b540e94cba0
         env:
           POSTGRES_USER: smartcourse
           POSTGRES_PASSWORD: smartcourse-local-development
@@ -1483,7 +1483,7 @@ jobs:
     timeout-minutes: 20
     services:
       postgres:
-        image: postgres:17
+        image: timescale/timescaledb:2.29.1-pg18@sha256:373eb0fee9c0f8e0b4b0d4e74c7d0dd463dce05de6b49982701c4b540e94cba0
         env:
           POSTGRES_USER: smartcourse
           POSTGRES_PASSWORD: smartcourse-local-development

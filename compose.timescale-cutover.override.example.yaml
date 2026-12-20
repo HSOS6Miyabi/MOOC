@@ -1,0 +1,6 @@
+# Operator-only: include after a separately approved cutover. Never point
+# this at the old PostgreSQL data volume.
+volumes:
+  postgres-data:
+    name: ${SMARTCOURSE_TIMESCALE_VOLUME:?Set the pre-provisioned TimescaleDB volume name}
+    external: true

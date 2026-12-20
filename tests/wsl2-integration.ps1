@@ -106,7 +106,7 @@ try {
     $report.checks.media_worker_lifecycle = $true
     Save-Report
 
-    & (Join-Path $repoRoot 'tests/backup-restore.integration.ps1') -Distribution $Distribution -Image 'postgres:17-alpine'
+    & (Join-Path $repoRoot 'tests/backup-restore.integration.ps1') -Distribution $Distribution -Image 'timescale/timescaledb:2.29.1-pg18@sha256:373eb0fee9c0f8e0b4b0d4e74c7d0dd463dce05de6b49982701c4b540e94cba0'
     $report.checks.backup_restore = $true
 
     $report.status = 'success'
