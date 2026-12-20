@@ -40,7 +40,8 @@ class JavaInteractive:
         # The stdout pipe is a binary transport. HotSpot unified logs
         # (including rejected optional AppCDS archives) must never share it.
         self.command = (java, "--add-modules", "ALL-SYSTEM", "-Xmx256m",
-                        "-Xlog:all=warning:stderr", "-XX:MaxMetaspaceSize=160m", "-XX:ReservedCodeCacheSize=48m",
+                        "-Xlog:all=off:stdout", "-Xlog:all=warning:stderr",
+                        "-XX:MaxMetaspaceSize=160m", "-XX:ReservedCodeCacheSize=48m",
                         *archive, "-cp", classes, "JdkHints", "--serve-interactive-v1")
         self.cwd = cwd
         self.lock = asyncio.Lock()
