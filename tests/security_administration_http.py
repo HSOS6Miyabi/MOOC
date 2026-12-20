@@ -5,6 +5,7 @@ import subprocess
 import uuid
 from http.cookies import SimpleCookie
 import urllib.request
+from urllib.parse import urlencode
 
 from integrations_http import ROOT, ORIGIN, sql, request, check, issue, call
 
@@ -58,6 +59,9 @@ def main():
             request("PATCH", "/admin/security/accounts/" + ids["teacher"], 403,
                     cookie=cookies[r], origin=ORIGIN,
                     data={"enabled": False, "confirm_username": names["teacher"]})
+        for r in ("teacher", "student"):
+            request("GET", "/admin/security/records/logins", 403, cookie=cookies[r])
+        request("GET", "/admin/security/records/logins", 401)
         request("GET", "/admin/security/policy", 401)
         admin("PATCH", "policy", 400, {"previous": initial,
                                      "policy": dict(initial, login_window_seconds=0)})
@@ -260,6 +264,33 @@ def main():
               "failed and blocked login attempts recorded")
         check(all(v["ip"] != "203.0.113.99" for v in logs) and password not in json.dumps(logs),
               "untrusted proxy headers and passwords excluded")
+        # Fixed UTC day and marked rows isolate default and literal-search semantics.
+        login_fixture = [str(uuid.uuid4()) for _ in range(4)]
+        fixture_names = [f"MiXeD-{suffix}%p", f"MiXeD-{suffix}_u", f"MiXeD-{suffix} x",
+                         f"MiXeD-{suffix}%outside"]
+        sql("INSERT INTO security_login_events(id,user_id,username,method,outcome,status,created_at) VALUES " +
+            ",".join(f"('{event}','{ids['student']}','{name}','local','{outcome}',200,'{created}')"
+                     for event, name, outcome, created in
+                     zip(login_fixture, fixture_names, ("success", "failure", "success", "success"),
+                         ("2040-01-02 00:00:00+00", "2040-01-02 09:00:00+00",
+                          "2040-01-02 23:59:59.999999+00", "2040-01-03 00:00:00+00")))
+        def dated_logins(**query):
+            params = {"date_from": "2040-01-02", "date_to": "2040-01-02", **query}
+            return admin("GET", "records/logins?" + urlencode(params))
+
+        default = dated_logins()
+        check(default == dated_logins(search="", filter="") and default["total"] == 3 and
+              [row["id"] for row in default["items"]] == login_fixture[2::-1],
+              "default login list equals explicit empty filters and preserves inclusive UTC day and order")
+        for needle, expected in ((f"mixed-{suffix}%", 0), (f"mixed-{suffix}_", 1),
+                                 (f"mixed-{suffix} ", 2)):
+            page = dated_logins(search=needle)
+            check(page["total"] == 1 and page["items"][0]["id"] == login_fixture[expected],
+                  "login text preserves case-folding and literal percent, underscore and whitespace")
+        failure = dated_logins(filter="failure")
+        check(failure["total"] == 1 and failure["items"][0]["id"] == login_fixture[1],
+              "filter-only login query keeps the original outcome predicate")
+
         records = admin("GET", "records/alerts?filter=unread")
         count = admin("GET", "records/alerts?count_only=true")
         check(count == {"unread": records["unread"]},
