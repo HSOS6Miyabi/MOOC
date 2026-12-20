@@ -12,6 +12,41 @@ const KOTLIN: &str = "2.5.0";
 const PYTHON: &str = "3.15.3";
 pub(crate) const LEGACY_JAVA: &str = "java:21";
 
+/// Operator reason from known judge producers, never inferred from output text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i16)]
+pub(crate) enum InfrastructureFailure {
+    Timeout = 1,
+    Protocol = 2,
+    UnsupportedRuntime = 3,
+}
+
+fn response_protocol_error(error: anyhow::Error) -> anyhow::Error {
+    error.context(InfrastructureFailure::Protocol)
+}
+
+impl std::fmt::Display for InfrastructureFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Timeout => f.write_str("judge infrastructure timeout"),
+            Self::Protocol => f.write_str("judge response protocol error"),
+            Self::UnsupportedRuntime => f.write_str("unsupported programming runtime"),
+        }
+    }
+}
+
+pub(crate) fn infrastructure_failure(error: &anyhow::Error) -> Option<InfrastructureFailure> {
+    error
+        .downcast_ref::<InfrastructureFailure>()
+        .copied()
+        .or_else(|| {
+            error
+                .downcast_ref::<reqwest::Error>()
+                .filter(|error| error.is_timeout())
+                .map(|_| InfrastructureFailure::Timeout)
+        })
+}
+
 fn runtime_key(lang: Language, target: i64) -> Option<&'static str> {
     match (lang, target) {
         (Language::Java, 21) => Some(LEGACY_JAVA),
@@ -285,7 +320,8 @@ async fn execute(
     anyhow::ensure!(!base.is_empty(), "尚未配置判题服务");
     let java_version = config.text("JAVA_RUNTIME_VERSION");
     let key = runtime_key(lang, jdk_target)
-        .ok_or_else(|| anyhow::anyhow!("Unsupported programming runtime"))?;
+        .ok_or_else(|| anyhow::anyhow!("Unsupported programming runtime"))
+        .map_err(|error| error.context(InfrastructureFailure::UnsupportedRuntime))?;
     let advanced = key != LEGACY_JAVA;
     if advanced {
         // Recheck the same endpoint immediately before dispatch. A stale heartbeat cannot
@@ -310,13 +346,16 @@ async fn execute(
         .timeout(std::time::Duration::from_secs(185))
         .json(&request)
         .send()
-        .await?;
-    let mut result = decode_response(&response_bytes(response, MAX_CAPTURE_ENVELOPE).await?)?;
+        .await
+        .map_err(|error| error.without_url())?;
+    let bytes = response_bytes(response, MAX_CAPTURE_ENVELOPE).await?;
+    let mut result = decode_response(&bytes).map_err(response_protocol_error)?;
     if advanced {
-        anyhow::ensure!(
-            exact_runtime_receipt(&result["runtime"], lang, jdk_target, version),
-            "Judge did not attest the exact runtime: {key}"
-        );
+        if !exact_runtime_receipt(&result["runtime"], lang, jdk_target, version) {
+            return Err(response_protocol_error(anyhow::anyhow!(
+                "Judge did not attest the exact runtime: {key}"
+            )));
+        }
     }
     if let Some(r) = result.get("runtime") {
         let clean = |x: &Value| {
@@ -888,6 +927,27 @@ pub async fn judge(app: &App, payload: &Value) -> anyhow::Result<Value> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn infrastructure_reasons_use_source_types_not_text() {
+        use super::{InfrastructureFailure, infrastructure_failure, response_protocol_error};
+
+        assert_eq!(
+            infrastructure_failure(&anyhow::anyhow!("judge response protocol error")),
+            None
+        );
+        assert_eq!(infrastructure_failure(&anyhow::anyhow!("任务执行超时")), None);
+        assert_eq!(
+            infrastructure_failure(&response_protocol_error(anyhow::anyhow!("invalid response"))),
+            Some(InfrastructureFailure::Protocol)
+        );
+        assert_eq!(
+            infrastructure_failure(
+                &anyhow::anyhow!("opaque").context(InfrastructureFailure::UnsupportedRuntime)
+            ),
+            Some(InfrastructureFailure::UnsupportedRuntime)
+        );
+    }
+
     #[test]
     fn legacy_advertisement_only_enables_java_21() {
         let rows = serde_json::json!([{"language":"java","version":"21.0.0"}]);
