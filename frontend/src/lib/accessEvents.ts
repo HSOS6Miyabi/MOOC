@@ -4,6 +4,7 @@ export type SiteChange='notifications'|'admin_alerts'|'branding'|'features'|'adm
 export function subscribeAccessEvents(onAccess:(data:string,reconnected:boolean)=>void,onSessionEnd:()=>void,onDisconnected?:()=>void,onSite?:(topic:SiteChange)=>void) {
   if(typeof EventSource==='undefined')return ()=>{};
   const delays=[350,1000,2500,5000,8000];
+  const stableMs=30000;
   let source:EventSource|undefined,retry:number|undefined,handshake:number|undefined;
   let failures=0,stopped=false,suspended=false,notifiedDisconnected=false,seenSnapshot=false;
   const drop=()=>{
@@ -23,9 +24,10 @@ export function subscribeAccessEvents(onAccess:(data:string,reconnected:boolean)
   const notifyDisconnected=()=>{
     if(!notifiedDisconnected){notifiedDisconnected=true;onDisconnected?.();}
   };
-  const reconnect=()=>{
+  const reconnect=(stable=false)=>{
     notifyDisconnected();
     drop();
+    if(stable)failures=0;
     if(stopped||suspended||navigator.onLine===false||failures>=delays.length)return;
     retry=window.setTimeout(connect,delays[failures++]);
   };
@@ -36,12 +38,13 @@ export function subscribeAccessEvents(onAccess:(data:string,reconnected:boolean)
     try{current=new EventSource('/api/v1/access-events?permissions=true&site=true');}
     catch{reconnect();return;}
     source=current;
-    let first=true;
+    let first=true,readyAt:number|undefined;
     handshake=window.setTimeout(()=>{if(source===current)reconnect();},12000);
     const apply=(event:Event)=>{
       if(source!==current||stopped)return;
       window.clearTimeout(handshake);handshake=undefined;
-      failures=0;notifiedDisconnected=false;
+      if(readyAt===undefined)readyAt=Date.now();
+      notifiedDisconnected=false;
       const reconnected=first&&seenSnapshot;first=false;seenSnapshot=true;
       onAccess((event as MessageEvent<string>).data,reconnected);
     };
@@ -58,7 +61,9 @@ export function subscribeAccessEvents(onAccess:(data:string,reconnected:boolean)
       if(source!==current||stopped)return;
       notifyDisconnected();stop();onSessionEnd();
     });
-    current.addEventListener('error',()=>{if(source===current&&!stopped)reconnect();});
+    current.addEventListener('error',()=>{
+      if(source===current&&!stopped)reconnect(readyAt!==undefined&&Date.now()-readyAt>=stableMs);
+    });
   }
   function online(){if(stopped||suspended||source)return;drop();failures=0;connect();}
   function offline(){drop();notifyDisconnected();}
