@@ -273,7 +273,7 @@ def main():
                      for event, name, outcome, created in
                      zip(login_fixture, fixture_names, ("success", "failure", "success", "success"),
                          ("2040-01-02 00:00:00+00", "2040-01-02 09:00:00+00",
-                          "2040-01-02 23:59:59.999999+00", "2040-01-03 00:00:00+00")))
+                          "2040-01-02 23:59:59.999999+00", "2040-01-03 00:00:00+00"))))
         def dated_logins(**query):
             params = {"date_from": "2040-01-02", "date_to": "2040-01-02", **query}
             return admin("GET", "records/logins?" + urlencode(params))
