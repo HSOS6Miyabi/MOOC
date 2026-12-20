@@ -288,6 +288,14 @@ async function main(){
   const original=await api('a',assessmentPath+'/attempts');
   const originalAttempt=original.items.find(i=>i.id===attempts.a);
   check(originalAttempt.evaluation_score===88&&originalAttempt.score==null,'comprehensive score independent from original grade');
+  // Add a wrong-policy row only in this synthetic fixture. The primary key
+  // allows it, but the roster must not see it or fail on two published rows.
+  const other=(await api('teacher',classPath+'/assessments','POST',{...assessment,title:'Roster scope fixture'})).id;
+  sql('BEGIN; INSERT INTO evaluation_policies(assessment_id,weights,rubric,peer_count,state) SELECT '+lit(other)+",weights,rubric,peer_count,'published' FROM evaluation_policies WHERE assessment_id="+lit(aid)+'; INSERT INTO evaluation_participants(assessment_id,attempt_id,user_id,submission,result) VALUES ('+[other,attempts.a,users.a,'{}','{"final_score":47}'].map(lit).join(',')+'); COMMIT;');
+  const scoped=(await api('a',assessmentPath+'/attempts')).items;
+  check(scoped.length===1&&scoped[0].id===attempts.a&&scoped[0].evaluation_score===88&&scoped[0].score==null,'published roster stays scoped to the own attempt and assessment');
+  const managed=(await api('teacher',assessmentPath+'/attempts')).items;
+  check(managed.length===3&&managed.find(i=>i.id===attempts.a).evaluation_score===88,'teacher roster excludes grades from another assessment policy');
   check(errors.length===0,'no browser JavaScript errors: '+errors.join('; '));
   console.log('COURSE_ASSISTANT_EVALUATION_PASSED '+checks+' checks');
 }
