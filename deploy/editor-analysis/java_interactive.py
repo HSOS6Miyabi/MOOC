@@ -37,8 +37,10 @@ def request_frame(sequence, cursor, mode, file, siblings, text):
 
 class JavaInteractive:
     def __init__(self, java, classes, archive, cwd):
+        # The stdout pipe is a binary transport. HotSpot unified logs
+        # (including rejected optional AppCDS archives) must never share it.
         self.command = (java, "--add-modules", "ALL-SYSTEM", "-Xmx256m",
-                        "-XX:MaxMetaspaceSize=160m", "-XX:ReservedCodeCacheSize=48m",
+                        "-Xlog:all=warning:stderr", "-XX:MaxMetaspaceSize=160m", "-XX:ReservedCodeCacheSize=48m",
                         *archive, "-cp", classes, "JdkHints", "--serve-interactive-v1")
         self.cwd = cwd
         self.lock = asyncio.Lock()
@@ -111,8 +113,11 @@ class JavaInteractive:
         process = self.process
         process.stdin.write(request_frame(self.sequence, cursor, mode, file, siblings, text))
         await process.stdin.drain()
-        (length,) = struct.unpack("!I", await process.stdout.readexactly(4))
+        header = await process.stdout.readexactly(4)
+        (length,) = struct.unpack("!I", header)
         if not 8 <= length <= _REPLY_MAX:
+            if os.getenv("LSP_JAVA_INTERACTIVE_TEST_TRACE") == "1":
+                print("non-protocol Java stdout prefix:", header.hex(), flush=True)
             raise ValueError("interactive response size")
         data = await process.stdout.readexactly(length)
         if struct.unpack("!II", data[:8]) != (_MAGIC, self.sequence):
