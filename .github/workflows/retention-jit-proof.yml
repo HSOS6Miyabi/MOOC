@@ -1,0 +1,24 @@
+name: SmartCourse retention LLVM JIT proof
+on:
+  push:
+    branches: [dot/verify-retention-jit-8b540bca]
+permissions:
+  contents: read
+jobs:
+  retention-jit:
+    if: ${{ github.ref == 'refs/heads/dot/verify-retention-jit-8b540bca' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Test isolated production-shaped retention SQL
+        run: bash tests/retention-jit-probe/run.sh
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: retention-jit-proof
+          path: retention-jit-output/
+          if-no-files-found: error
+          retention-days: 7
