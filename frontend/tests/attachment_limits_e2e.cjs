@@ -169,11 +169,23 @@ async function main(){
   await editor.getByText(/当前每个附件最多 2 MiB/).waitFor();
   await limit.fill('1');
   await editor.getByText(/当前每个附件最多 1 MiB/).waitFor();
-  const questionPicker=editor.locator('input[type=file]');
-  await questionPicker.setInputFiles(questionFile);
-  await editor.getByText('附件不能超过 1 MiB。',{exact:true}).waitFor();
+  const questionPicker=editor.locator('.question-attachment-editor input[type=file]');
+  const isUploadStart=request=>request.method()==='POST'&&['/api/v1/storage/uploads','/api/v1/uploads','/api/v1/assets'].includes(new URL(request.url()).pathname);
+  const rejectedUploads=[];
+  const recordRejectedUpload=request=>{if(isUploadStart(request))rejectedUploads.push(new URL(request.url()).pathname);};
+  teacher.on('request',recordRejectedUpload);
+  try{
+   await questionPicker.setInputFiles(questionFile);
+   await editor.getByText(`${questionFile.name}：附件不能超过 1 MiB。`,{exact:true}).and(editor.getByRole('alert')).waitFor();
+   assert.deepEqual(rejectedUploads,[]);
+   assert(await questionPicker.isDisabled());
+  }finally{teacher.off('request',recordRejectedUpload);}
   await limit.fill('2');
-  await questionPicker.setInputFiles(questionFile);
+  const start=teacher.waitForResponse(response=>response.request().method()==='POST'&&new URL(response.url()).pathname==='/api/v1/storage/uploads');
+  await editor.getByRole('button',{name:'继续上传剩余附件',exact:true}).click();
+  const questionUpload=await start;
+  assert(questionUpload.ok());
+  assert.equal((await questionUpload.json()).mode,'s3');
   await editor.getByText('附件已上传。',{exact:true}).waitFor({timeout:120000});
   await editor.getByText(questionFile.name,{exact:true}).waitFor();
   await limit.fill('1');
