@@ -1043,19 +1043,32 @@ WEBVTT
                 '-v', 'ON_ERROR_STOP=1', '-c',
                 "SET application_name='$claimLockName'; SELECT pg_advisory_lock(1935897187,1); SELECT pg_sleep(60);"
             )
-            $lockDeadline = [DateTimeOffset]::UtcNow.AddSeconds(30)
+            $heldClaimLockSql = "SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a USING (pid) WHERE a.application_name='$claimLockName' AND a.datname=current_database() AND l.locktype='advisory' AND l.classid=1935897187 AND l.objid=1 AND l.objsubid=2 AND l.granted;"
+            $holderDeadline = [DateTimeOffset]::UtcNow.AddSeconds(10)
             do {
-                $waiters = [int]((Invoke-Docker -DockerArgs ($psqlArgs + @("SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND classid=1935897187 AND objid=1 AND objsubid=2 AND NOT granted;"))) -join '')
-                if ($waiters -ge 2) { break }
-                Start-Sleep -Milliseconds 300
-            } while ([DateTimeOffset]::UtcNow -lt $lockDeadline)
-            Assert-True ($waiters -ge 2) 'both worker instances coordinate job claims through the same transaction lock'
+                $heldClaimLock = [int]((Invoke-Docker -DockerArgs ($psqlArgs + @($heldClaimLockSql))) -join '')
+                if ($heldClaimLock -eq 1) { break }
+                Start-Sleep -Milliseconds 200
+            } while ([DateTimeOffset]::UtcNow -lt $holderDeadline)
+            Assert-True ($heldClaimLock -eq 1) 'fixture holds the transaction claim lock before queuing jobs'
+
+            # Idle workers wait for committed queue notifications rather than
+            # acquiring the claim lock on an empty queue. Give both real work.
             $concurrentJobIds = @()
             foreach ($index in 1..2) {
                 $upload = Upload-Asset -Path (Join-Path $fixtureDirectory $manifest.docx.file) -Session $script:Session
                 Assert-Status $upload 200 "upload document for distributed concurrency check $index"
                 $concurrentJobIds += Get-JobIdForAsset -AssetId ([string]$upload.Json.id)
             }
+
+            $waiterSql = "SELECT count(DISTINCT l.pid) FROM pg_locks l JOIN pg_stat_activity a USING (pid) WHERE a.datname=current_database() AND l.locktype='advisory' AND l.classid=1935897187 AND l.objid=1 AND l.objsubid=2 AND NOT l.granted;"
+            $lockDeadline = [DateTimeOffset]::UtcNow.AddSeconds(30)
+            do {
+                $waiters = [int]((Invoke-Docker -DockerArgs ($psqlArgs + @($waiterSql))) -join '')
+                if ($waiters -ge 2) { break }
+                Start-Sleep -Milliseconds 300
+            } while ([DateTimeOffset]::UtcNow -lt $lockDeadline)
+            Assert-True ($waiters -ge 2) 'both worker instances coordinate job claims through the same transaction lock'
             foreach ($jobId in $concurrentJobIds) {
                 Assert-True ((Get-Job -JobId $jobId).status -eq 'queued') 'claim lock holds queued document until the transaction is available'
             }
