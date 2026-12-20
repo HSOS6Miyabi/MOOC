@@ -38,7 +38,7 @@ async fn list(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Query(query): Query<Filters>,
-    Query(days): Query<UtcLogDays>,
+    Query(log_days): Query<UtcLogDays>,
 ) -> Result<Json<Value>> {
     crate::notifications::admin(&app, &headers).await?;
     let search = query.search.unwrap_or_default();
@@ -63,7 +63,7 @@ async fn list(
     {
         return Err(bad("调用记录查询条件无效"));
     }
-    let range = days.bounds()?;
+    let range = log_days.bounds()?;
     let default_dates = if range.from.is_none() && range.until.is_none() {
         "r.created_at>=now()-make_interval(days=>$1)"
     } else {
