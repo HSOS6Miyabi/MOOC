@@ -255,21 +255,23 @@ async fn send(
     Ok(())
 }
 
-pub async fn send_verification_code(app: &App, to: &str, code: &str) -> Result<()> {
+pub async fn send_verification_link(app: &App, to: &str, link: &str) -> Result<()> {
     let config = load(app).await?;
     config.validate()?;
     if !config.enabled {
         return Err(bad("邮件服务尚未启用"));
     }
-    let plain = format!("您的邮箱验证码为 {code}，10 分钟内有效。请勿向他人透露验证码。");
+    let hint = "验证链接 24 小时内有效。需要登录申请验证时使用的账号，请勿转发。";
+    let escaped = link.replace('&', "&amp;").replace('"', "&quot;")
+        .replace('<', "&lt;").replace('>', "&gt;").replace('\'', "&#39;");
     let content = crate::managed_templates::MailContent {
         subject: "电子邮箱验证".to_owned(),
-        html: format!("<p>{plain}</p>"),
-        plain,
+        html: format!("<p><a href=\"{escaped}\">验证电子邮箱</a></p><p>{hint}</p>"),
+        plain: format!("{hint}\n\n{link}"),
     };
     send(&config, to, &content)
         .await
-        .map_err(|_| bad("验证码发送失败，请检查邮箱地址或联系系统管理员"))
+        .map_err(|_| bad("验证链接发送失败，请检查邮箱地址或联系系统管理员"))
 }
 
 pub async fn test(
