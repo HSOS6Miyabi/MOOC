@@ -2856,10 +2856,17 @@ async fn run(
     let runtime = crate::judging::required_runtime(question)?;
     let files = if request_id.is_some() {
         let validated = body["files"].as_array().ok_or(bad("代码文件列表无效"))?;
-        Value::Array(validated.iter().map(|file| json!({
-            "name":file["name"],
-            "content":file["content"]
-        })).collect())
+        Value::Array(
+            validated
+                .iter()
+                .map(|file| {
+                    json!({
+                        "name":file["name"],
+                        "content":file["content"]
+                    })
+                })
+                .collect(),
+        )
     } else {
         body["files"].clone()
     };
@@ -2889,7 +2896,10 @@ async fn run(
         .await?;
         if let Some((job_id, matches)) = prior {
             if !matches {
-                return Err(Error(StatusCode::CONFLICT, "此运行请求编号已用于不同的输入。".into()));
+                return Err(Error(
+                    StatusCode::CONFLICT,
+                    "此运行请求编号已用于不同的输入。".into(),
+                ));
             }
             tx.commit().await?;
             return Ok(Json(json!({"job_id":job_id})));
@@ -2906,13 +2916,15 @@ async fn run(
         ));
     }
     let job = Uuid::new_v4();
-    sqlx::query("INSERT INTO jobs(id,kind,payload,owner_id,class_id) VALUES($1,'java_run',$2,$3,$4)")
-        .bind(job)
-        .bind(payload)
-        .bind(user.id)
-        .bind(class_id)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "INSERT INTO jobs(id,kind,payload,owner_id,class_id) VALUES($1,'java_run',$2,$3,$4)",
+    )
+    .bind(job)
+    .bind(payload)
+    .bind(user.id)
+    .bind(class_id)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(Json(json!({"job_id":job})))
 }
