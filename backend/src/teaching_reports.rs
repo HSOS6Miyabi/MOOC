@@ -1,6 +1,6 @@
 use crate::{
     App,
-    domain::{Result, bad, missing, required},
+    domain::{Result, UtcLogDays, bad, missing, required},
     local_accounts::{admin, audit},
 };
 use axum::{
@@ -163,6 +163,8 @@ struct Filter {
     scope: Option<String>,
     sort: Option<String>,
     direction: Option<String>,
+    #[serde(flatten)]
+    dates: UtcLogDays,
 }
 
 async fn list(
@@ -193,6 +195,8 @@ async fn list(
     } else {
         "DESC"
     };
+    let range = filter.dates.bounds()?;
+    let dates = range.sql("r.generated_at", 6);
     let predicate = "($1='' OR r.period=$1)
         AND ($2='' OR strpos(lower(concat_ws(' ',r.name,r.payload->>'scope_name',c.name)),lower($2))>0)
         AND ($3='' OR $3=CASE
@@ -202,7 +206,7 @@ async fn list(
             ELSE 'school' END)";
     let result: Value = sqlx::query_scalar(&format!(
         "WITH matching AS MATERIALIZED (
-            SELECT r.id,{column} AS sort_value FROM teaching_reports r LEFT JOIN classes c ON c.id=r.class_id WHERE {predicate}
+            SELECT r.id,{column} AS sort_value FROM teaching_reports r LEFT JOIN classes c ON c.id=r.class_id WHERE {predicate} AND {dates}
         ), page_rows AS (
             SELECT id,sort_value FROM matching ORDER BY sort_value {direction},id LIMIT $5 OFFSET $4
         ), totals AS (
@@ -226,6 +230,8 @@ async fn list(
     .bind(scope)
     .bind((page - 1) * page_size)
     .bind(page_size)
+    .bind(range.from)
+    .bind(range.until)
     .fetch_one(&app.db)
     .await?;
     Ok(Json(result))

@@ -1,11 +1,11 @@
 use crate::{
     App,
-    domain::{Result, bad},
+    domain::{Result, UtcLogDays, bad},
     local_accounts::{admin, audit},
 };
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::HeaderMap,
     routing::{get, patch},
 };
@@ -111,12 +111,17 @@ async fn history(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Path(key): Path<String>,
+    Query(days): Query<UtcLogDays>,
 ) -> Result<Json<Value>> {
     admin(&app, &headers).await?;
-    let items: Vec<Value> = sqlx::query_scalar(
-        "SELECT to_jsonb(r) FROM scheduled_task_runs r WHERE task_key=$1 ORDER BY id DESC LIMIT 100",
-    )
+    let range = days.bounds()?;
+    let dates = range.sql("r.started_at", 2);
+    let items: Vec<Value> = sqlx::query_scalar(&format!(
+        "SELECT to_jsonb(r) FROM scheduled_task_runs r WHERE task_key=$1 AND {dates} ORDER BY id DESC LIMIT 100"
+    ))
     .bind(key)
+    .bind(range.from)
+    .bind(range.until)
     .fetch_all(&app.db)
     .await?;
     Ok(Json(json!({"items":items})))

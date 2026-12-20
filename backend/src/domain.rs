@@ -7,6 +7,61 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+/// Calendar-day query bounds matching the existing security-log UI: UTC start,
+/// inclusive first day, exclusive midnight immediately after the final day.
+/// This does not alter retention or interpret a report's coverage period.
+#[derive(serde::Deserialize)]
+pub(crate) struct UtcLogDays {
+    date_from: Option<chrono::NaiveDate>,
+    date_to: Option<chrono::NaiveDate>,
+}
+
+pub(crate) struct UtcLogBounds {
+    pub(crate) from: Option<chrono::DateTime<chrono::Utc>>,
+    pub(crate) until: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+impl UtcLogDays {
+    pub(crate) fn bounds(self) -> Result<UtcLogBounds> {
+        if self
+            .date_from
+            .zip(self.date_to)
+            .is_some_and(|(from, to)| from > to)
+        {
+            return Err(bad("开始日期不能晚于结束日期"));
+        }
+        let midnight = |day: chrono::NaiveDate| day.and_time(chrono::NaiveTime::MIN).and_utc();
+        let next = self
+            .date_to
+            .map(|day| day.succ_opt().ok_or_else(|| bad("结束日期超出范围")))
+            .transpose()?;
+        Ok(UtcLogBounds {
+            from: self.date_from.map(midnight),
+            until: next.map(midnight),
+        })
+    }
+}
+
+impl UtcLogBounds {
+    // Field names are selected by each Rust endpoint and must never come from
+    // input. Inactive bound slots keep their bound SQL types without repeating
+    // an optional OR against a hot timestamp column in prepared generic plans.
+    pub(crate) fn sql(&self, fixed_column: &str, first_param: usize) -> String {
+        let last_param = first_param + 1;
+        let start = if self.from.is_some() {
+            format!("{fixed_column} >= ${first_param}::timestamptz")
+        } else {
+            format!("${first_param}::timestamptz IS NULL")
+        };
+        let end = if self.until.is_some() {
+            format!("{fixed_column} < ${last_param}::timestamptz")
+        } else {
+            format!("${last_param}::timestamptz IS NULL")
+        };
+        format!("{start} AND {end}")
+    }
+}
 #[derive(Debug)]
 pub struct Error(pub StatusCode, pub String);
 impl IntoResponse for Error {
@@ -373,5 +428,52 @@ mod tests {
             assert!(item.get(key).is_none(), "{key} should be removed");
         }
         assert_eq!(public_questions(&questions, true), questions);
+    }
+}
+
+#[cfg(test)]
+mod utc_log_day_tests {
+    use super::*;
+
+    #[test]
+    fn leap_day_uses_utc_half_open_bounds() {
+        let dates: UtcLogDays = serde_json::from_value(json!({
+            "date_from": "2004-02-29",
+            "date_to": "2004-02-29"
+        }))
+        .unwrap();
+        let bounds = dates.bounds().unwrap();
+        assert_eq!(
+            bounds.from.unwrap().to_rfc3339(),
+            "2004-02-29T00:00:00+00:00"
+        );
+        assert_eq!(
+            bounds.until.unwrap().to_rfc3339(),
+            "2004-03-01T00:00:00+00:00"
+        );
+        assert_eq!(
+            bounds.sql("r.created_at", 3),
+            "r.created_at >= $3::timestamptz AND r.created_at < $4::timestamptz"
+        );
+    }
+
+    #[test]
+    fn only_supplied_bounds_need_a_timestamp_comparison() {
+        let dates: UtcLogDays =
+            serde_json::from_value(json!({"date_to":"2004-02-29"})).unwrap();
+        let bounds = dates.bounds().unwrap();
+        assert_eq!(
+            bounds.sql("r.created_at", 2),
+            "$2::timestamptz IS NULL AND r.created_at < $3::timestamptz"
+        );
+        let reversed: UtcLogDays = serde_json::from_value(json!({
+            "date_from":"2004-03-01",
+            "date_to":"2004-02-29"
+        }))
+        .unwrap();
+        assert!(reversed.bounds().is_err());
+        assert!(
+            serde_json::from_value::<UtcLogDays>(json!({"date_from":"2003-02-29"})).is_err()
+        );
     }
 }

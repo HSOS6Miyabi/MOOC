@@ -1,6 +1,6 @@
 use crate::{
     App,
-    domain::{Result, bad, missing},
+    domain::{Result, UtcLogDays, bad, missing},
 };
 use axum::{
     Json, Router,
@@ -32,6 +32,8 @@ struct Filters {
     days: Option<i32>,
     page: Option<i64>,
     page_size: Option<i64>,
+    #[serde(flatten)]
+    dates: UtcLogDays,
 }
 
 async fn list(
@@ -62,16 +64,26 @@ async fn list(
     {
         return Err(bad("调用记录查询条件无效"));
     }
-    let from = "FROM ai_model_usage r LEFT JOIN users u ON u.id=r.user_id LEFT JOIN classes c ON c.id=r.class_id WHERE r.created_at>=now()-make_interval(days=>$1) AND ($2='' OR (CASE WHEN r.status='pending' AND r.created_at<now()-interval '15 minutes' THEN 'interrupted' ELSE r.status END)=$2) AND ($3='' OR r.feature=$3) AND strpos(lower(concat_ws(' ',r.id::text,r.request_group::text,r.job_id::text,r.provider_name,r.model,u.username,u.display_name,c.name,r.error_code)),lower($4))>0";
-    let total: i64 = sqlx::query_scalar(&format!("SELECT count(*) {from}"))
+    let range = query.dates.bounds()?;
+    let default_dates = if range.from.is_none() && range.until.is_none() {
+        "r.created_at>=now()-make_interval(days=>$1)"
+    } else {
+        "$1::integer IS NOT NULL"
+    };
+    let total_dates = range.sql("r.created_at", 5);
+    let page_dates = range.sql("r.created_at", 7);
+    let from = format!("FROM ai_model_usage r LEFT JOIN users u ON u.id=r.user_id LEFT JOIN classes c ON c.id=r.class_id WHERE {default_dates} AND ($2='' OR (CASE WHEN r.status='pending' AND r.created_at<now()-interval '15 minutes' THEN 'interrupted' ELSE r.status END)=$2) AND ($3='' OR r.feature=$3) AND strpos(lower(concat_ws(' ',r.id::text,r.request_group::text,r.job_id::text,r.provider_name,r.model,u.username,u.display_name,c.name,r.error_code)),lower($4))>0");
+    let total: i64 = sqlx::query_scalar(&format!("SELECT count(*) {from} AND {total_dates}"))
         .bind(days)
         .bind(&status)
         .bind(&feature)
         .bind(&search)
+        .bind(range.from)
+        .bind(range.until)
         .fetch_one(&app.db)
         .await?;
     let items: Vec<Value> = sqlx::query_scalar(&format!(
-        "SELECT {FIELDS} {from} ORDER BY r.created_at DESC,r.id DESC LIMIT $6 OFFSET $5"
+        "SELECT {FIELDS} {from} AND {page_dates} ORDER BY r.created_at DESC,r.id DESC LIMIT $6 OFFSET $5"
     ))
     .bind(days)
     .bind(status)
@@ -79,6 +91,8 @@ async fn list(
     .bind(search)
     .bind((page - 1) * page_size)
     .bind(page_size)
+    .bind(range.from)
+    .bind(range.until)
     .fetch_all(&app.db)
     .await?;
     Ok(Json(json!({"items":items,"total":total})))
