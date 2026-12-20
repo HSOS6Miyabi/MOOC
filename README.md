@@ -6,6 +6,7 @@
 
 ## 项目文档
 
+- [当前需求与验收台账](docs/CURRENT_REQUIREMENTS.md)
 - [实施台账](docs/IMPLEMENTATION.md)
 - [系统设计](docs/ARCHITECTURE.md)
 - [功能实施记录](docs/REQUIREMENTS.md)
@@ -18,11 +19,11 @@
 - [接口说明](docs/API.md)
 - [机构账号、课程模板与教学报表](docs/INSTITUTION_MANAGEMENT.md)
 
-系统包含教学班、CAS/LDAP、共享课程与资料、Markdown 编辑、图片和 Office 预览、视频处理、讨论、作业考试、异步 Java 21 判题、代码质量审阅、相似度分析、AI 助教、Dify 知识库接入、智慧学情分析、智能预警与教学干预、AI 教师工作台、课程建设指标、系统管理、跨教学班事务中心和安全考试。实际测试状态以实施台账和测试记录为准。
+系统包含教学班、CAS/LDAP、共享课程与资料、Markdown 编辑、图片和 Office 预览、视频处理、讨论、作业考试、隔离式异步判题、代码质量审阅、相似度分析、AI 助教、Dify 知识库接入、智慧学情分析、智能预警与教学干预、AI 教师工作台、课程建设指标、系统管理、跨教学班事务中心和安全考试。实际测试状态以实施台账和测试记录为准。
 
 ## 本地开发
 
-根据 `.env.example` 配置 PostgreSQL 17、管理员令牌和公开地址。
+根据 `.env.example` 配置已启用 TimescaleDB 的 PostgreSQL 18、管理员令牌和公开地址。使用锁定镜像，并核对[数据库部署边界](docs/DEPLOY_TIMESCALEDB.md)；普通 PostgreSQL 不是受支持的本地或正式部署配置。
 
 后端：
 
