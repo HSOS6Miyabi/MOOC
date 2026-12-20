@@ -90,7 +90,7 @@ def run_case(image, arm, language, target, repeats):
     container = docker(
         "run", "-d", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges",
         "--tmpfs", "/tmp:rw,nosuid,nodev,size=256m", "--cpus=2", "--memory=3g",
-        "-p", "127.0.0.1::8082", "-e", "LSP_WORKER_SECRET=" + token,
+        "-p", "127.0.0.1::8082", "-e", "LSP_WORKER_SECRET=" + token, "-e", "LSP_STATIC_DIAGNOSTICS=1",
         *([] if arm == "baked" else [
             "-e", "SC_PREWARM_DIR=/tmp/nonexistent-prewarm", "-e", "NODE_DISABLE_COMPILE_CACHE=1",
         ]),
