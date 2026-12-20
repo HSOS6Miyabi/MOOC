@@ -123,15 +123,53 @@ mod tests {
         let token = issue(&key, audience, account, 7, email, now).unwrap();
         assert!(verify(&key, audience, account, 7, email, now, &token));
         assert!(!verify(&[8; 32], audience, account, 7, email, now, &token));
-        assert!(!verify(&key, "https://other.example.test", account, 7, email, now, &token));
+        assert!(!verify(
+            &key,
+            "https://other.example.test",
+            account,
+            7,
+            email,
+            now,
+            &token
+        ));
         assert!(!verify(&key, audience, Uuid::nil(), 7, email, now, &token));
         assert!(!verify(&key, audience, account, 8, email, now, &token));
-        assert!(!verify(&key, audience, account, 7, "other@example.test", now, &token));
+        assert!(!verify(
+            &key,
+            audience,
+            account,
+            7,
+            "other@example.test",
+            now,
+            &token
+        ));
         assert!(!verify(&key, audience, account, 7, email, now - 31, &token));
         assert!(!verify(
-            &key, audience, account, 7, email, now + LIFETIME_SECONDS, &token
+            &key,
+            audience,
+            account,
+            7,
+            email,
+            now + LIFETIME_SECONDS,
+            &token
         ));
-        assert!(!verify(&key, audience, account, 7, email, now, &(token + ".")));
-        assert!(!verify(&key, audience, account, 7, email, now, &"a".repeat(2049)));
+        assert!(!verify(
+            &key,
+            audience,
+            account,
+            7,
+            email,
+            now,
+            &(token + ".")
+        ));
+        assert!(!verify(
+            &key,
+            audience,
+            account,
+            7,
+            email,
+            now,
+            &"a".repeat(2049)
+        ));
     }
 }
