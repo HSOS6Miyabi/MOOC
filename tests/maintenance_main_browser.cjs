@@ -3,6 +3,20 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
 const {chromium}=require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE||'playwright');
+const {setTimeout:delay}=require('node:timers/promises');
+
+async function settledMaintenanceReads(page,stateReads,pending){
+ const deadline=performance.now()+5000;
+ let last='',stableSince=0;
+ while(performance.now()<deadline){
+  const events=await page.evaluate(()=>window.fixtureMaintenanceEvents);
+  const reads=stateReads(),snapshot=events+':'+reads,now=performance.now();
+  if(snapshot!==last||pending.size){last=snapshot;stableSince=now;}
+  if(!pending.size&&now-stableSince>=250)return reads;
+  await delay(25);
+ }
+ assert.fail('the backup-triggered maintenance reads did not settle before forcing stream outage');
+}
 
 (async()=>{
  const origin=process.env.MAINTENANCE_TEST_ORIGIN,service=process.env.MAINTENANCE_TEST_SERVICE;
@@ -15,14 +29,26 @@ const {chromium}=require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE||'playwright
   const page=await context.newPage(),errors=[],mainCalls=[];
   const eventPath='/api/v1/admin/maintenance/events';
   const stateRoute=url=>url.origin===origin&&url.pathname==='/api/v1/admin/maintenance/state';
-  const stateReads=()=>mainCalls.filter(r=>r.method()==='GET'&&stateRoute(new URL(r.url()))).length;
-  page.on('request',r=>{if(new URL(r.url()).pathname.startsWith('/api/v1/admin/maintenance/'))mainCalls.push(r);});
+  const isStateRead=r=>r.method()==='GET'&&stateRoute(new URL(r.url()));
+  const stateReads=()=>mainCalls.filter(isStateRead).length;
+  const pendingStateReads=new Set();
+  page.on('request',r=>{
+   if(new URL(r.url()).pathname.startsWith('/api/v1/admin/maintenance/'))mainCalls.push(r);
+   if(isStateRead(r))pendingStateReads.add(r);
+  });
+  for(const event of ['requestfinished','requestfailed'])page.on(event,r=>pendingStateReads.delete(r));
   // Bind the real EventSource to the isolated service; capture its instance only for fault injection.
   await page.addInitScript(expectedPath=>{
    const Native=window.EventSource;
    window.fixtureMaintenanceStreams=[];
+   window.fixtureMaintenanceEvents=0;
    window.EventSource=class extends Native{
-    constructor(...args){super(...args);if(new URL(this.url).pathname===expectedPath)window.fixtureMaintenanceStreams.push(this);}
+    constructor(...args){
+     super(...args);
+     if(new URL(this.url).pathname!==expectedPath)return;
+     window.fixtureMaintenanceStreams.push(this);
+     for(const event of ['ready','refresh'])this.addEventListener(event,()=>window.fixtureMaintenanceEvents++);
+    }
    };
   },eventPath);
   const live=()=>page.waitForFunction(()=>window.fixtureMaintenanceStreams.at(-1)?.readyState===EventSource.OPEN);
@@ -118,17 +144,25 @@ const {chromium}=require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE||'playwright
   await page.getByText('完整备份申请已取消。',{exact:true}).waitFor();
   await consolePage.locator('#pending-plan').waitFor({state:'hidden'});
 
+  const submitted=page.waitForResponse(r=>r.url()===origin+'/api/v1/admin/maintenance/backup'&&r.request().method()==='POST');
   await page.getByRole('button',{name:'立即备份数据库',exact:true}).click();
+  const accepted=await submitted;
+  assert(accepted.ok(),'the online backup POST must succeed');
+  const job=await accepted.json();
+  assert(typeof job.id==='string'&&job.id.length>0,'the accepted backup must identify its job');
   await page.getByText('数据库备份已提交。',{exact:true}).waitFor();
-  await page.getByRole('region',{name:'维护任务表'}).getByRole('row').filter({hasText:'数据库备份'}).first().getByText('已完成',{exact:true}).waitFor({timeout:60000});
-  const interruptedReads=stateReads();
+  const jobRow=page.getByRole('region',{name:'维护任务表'}).getByRole('row').filter({has:page.getByText(job.id,{exact:true})});
+  await jobRow.getByText('已完成',{exact:true}).waitFor({timeout:60000});
   await page.route(origin+eventPath,r=>r.abort());
+  // Let the accepted job's SSE-triggered reads (including coalesced follow-ups) drain before closing.
+  const interruptedReads=await settledMaintenanceReads(page,stateReads,pendingStateReads);
   await page.evaluate(()=>{
    const source=window.fixtureMaintenanceStreams.at(-1);
    source.close();
    source.dispatchEvent(new Event('error')); // end the real socket and block actual reconnect attempts
   });
   await page.getByRole('alert').filter({hasText:/实时维护状态连接中断/}).waitFor({timeout:15000});
+  assert.equal(stateReads(),interruptedReads,'stream reconnection attempts must not read maintenance state');
   await page.clock.fastForward(15000);
   assert.equal(stateReads(),interruptedReads,'stream outage must never fall back to state polling');
   // Keep the existing explicit health-check failure coverage; only a user refresh may read here.
