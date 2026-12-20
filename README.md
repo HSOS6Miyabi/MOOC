@@ -1,6 +1,6 @@
 # 智慧课程平台（SmartCourse）
 
-面向学校及培训机构的智慧课程平台。后端使用 Rust/Axum/Tokio/SQLx/PostgreSQL，前端使用 React、TypeScript、Vite、React Router、TanStack Query、Tailwind CSS 和 shadcn 风格公共组件，部署使用 Docker Compose。
+面向学校及培训机构的智慧课程平台。后端使用 Rust/Axum/Tokio/SQLx/TimescaleDB，前端使用 React、TypeScript、Vite、React Router、TanStack Query、Tailwind CSS 和 shadcn 风格公共组件，部署使用 Docker Compose。
 
 首页以全屏主题轮播、互动产品示例、实时三维知识空间和滚动教学场景介绍课程资源、AI 教学助手、实践考核与学情分析。支持章节导航、移动端访问、静态图形兼容模式及统一的动态效果设置。登录后进入原有教学空间。
 
@@ -47,6 +47,9 @@ smartcourse worker
 媒体 Worker 设置 `WORKER_ROLE=media`；Java 判题和代码审阅 Worker 设置 `WORKER_ROLE=judge`。开发环境支持 Windows PowerShell 7 + WSL2 Docker，也支持原生 Linux。
 
 ## 容器部署
+
+数据库必须使用 TimescaleDB 2.29.1 或以上稳定版本；普通 PostgreSQL 不再支持。
+全新部署使用已锁定的 TimescaleDB 容器。已有实例请先阅读[迁移与切换说明](docs/DEPLOY_TIMESCALEDB.md)，不要直接用新镜像重启旧数据卷。
 
 ### 使用 Docker Hub 镜像
 
