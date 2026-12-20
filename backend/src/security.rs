@@ -555,7 +555,7 @@ async fn records(
         "logins" => (
             "security_login_events e LEFT JOIN users u ON u.id=e.user_id",
             "to_jsonb(e)||jsonb_build_object('display_name',u.display_name,'avatar_asset_id',u.avatar_asset_id)",
-            "strpos(lower(e.username||' '||e.ip||' '||e.user_agent),lower($1))>0 AND ($2='' OR e.outcome=$2)",
+            "($1='' OR strpos(lower(e.username||' '||e.ip||' '||e.user_agent),lower($1))>0) AND ($2='' OR e.outcome=$2)",
             "e.created_at DESC,e.id",
         ),
         "alerts" => (
