@@ -218,10 +218,14 @@ public final class JdkHints {
    private final Trees trees;
    private final CompilationUnitTree unit;
    private final int length;
+   private final Types types;
    private int remaining;
+   private boolean certifyUnboxing=true;
+   private int divisorFoldNodes=4096;
+   private final Set<Tree> reportedIntegralZeroOperations=Collections.newSetFromMap(new IdentityHashMap<>());
 
-   RuntimeAdvisories(Trees trees,CompilationUnitTree unit,int length,int limit) {
-     this.trees=trees;this.unit=unit;this.length=length;this.remaining=limit;
+   RuntimeAdvisories(Trees trees,Types types,CompilationUnitTree unit,int length,int limit) {
+     this.trees=trees;this.types=types;this.unit=unit;this.length=length;this.remaining=limit;
    }
 
    private static TreePath child(TreePath parent,Tree tree) {
@@ -306,6 +310,109 @@ public final class JdkHints {
      };
    }
 
+   private TypeKind primitiveOperand(TreePath path) {
+     var type=path==null?null:trees.getTypeMirror(path);
+     if(type==null)return TypeKind.NONE;
+     if(type.getKind().isPrimitive())return type.getKind();
+     if(type.getKind()==TypeKind.DECLARED)try {
+       return types.unboxedType(type).getKind();
+     } catch(IllegalArgumentException notAWrapper) { /* Attribution did not identify a wrapper. */ }
+     return TypeKind.NONE;
+   }
+
+   private boolean integralOperand(TreePath path) {
+     return switch(primitiveOperand(path)) {
+       case BYTE,SHORT,CHAR,INT,LONG -> true;
+       default -> false;
+     };
+   }
+
+   // Called only from a context that performs this primitive conversion.
+   // Reference equality, String concatenation and values of unknown aliases
+   // must not become unboxing diagnostics.
+   private Tree nullUnboxing(TreePath path,boolean condition) {
+     if(!certifyUnboxing||typeKind(path)!=TypeKind.DECLARED)return null;
+     if(condition?primitiveOperand(path)!=TypeKind.BOOLEAN:!integralOperand(path))return null;
+     return literalNull(path);
+   }
+
+   private boolean reportNullUnboxing(TreePath path,boolean condition) {
+     Tree literal=nullUnboxing(path,condition);
+     if(literal==null)return false;
+     warn(literal,"Known null value is unboxed.");
+     return true;
+   }
+
+   private boolean readsPrimitiveWithoutCall(TreePath path) {
+     if(integralLiteral(path,12)!=null)return true;
+     while(path!=null&&path.getLeaf() instanceof ParenthesizedTree par)path=child(path,par.getExpression());
+     return integral(path)&&path.getLeaf() instanceof IdentifierTree
+         &&trees.getElement(path) instanceof VariableElement value
+         &&(value.getKind()==ElementKind.LOCAL_VARIABLE||value.getKind()==ElementKind.PARAMETER);
+   }
+
+   // The old reachability hint may recognize a type constant referenced via
+   // a value expression. Proving earlier evaluation safe for a new unboxing
+   // advisory is stricter: never cross an evaluated qualifier or call.
+   private Boolean safeBooleanChoice(TreePath path,int depth) {
+     if(path==null||depth<=0)return null;
+     Tree node=path.getLeaf();
+     if(node instanceof ParenthesizedTree par)return safeBooleanChoice(child(path,par.getExpression()),depth-1);
+     if(node instanceof LiteralTree||node instanceof IdentifierTree
+         ||node instanceof MemberSelectTree member&&trees.getElement(child(path,member.getExpression())) instanceof TypeElement)
+       return knownBoolean(path,depth);
+     if(node instanceof UnaryTree unary&&node.getKind()==Tree.Kind.LOGICAL_COMPLEMENT) {
+       Boolean value=safeBooleanChoice(child(path,unary.getExpression()),depth-1);
+       return value==null?null:!value;
+     }
+     if(node instanceof BinaryTree binary&&(node.getKind()==Tree.Kind.CONDITIONAL_AND||node.getKind()==Tree.Kind.CONDITIONAL_OR)) {
+       Boolean left=safeBooleanChoice(child(path,binary.getLeftOperand()),depth-1);
+       if(left==null)return null;
+       if(left!=(node.getKind()==Tree.Kind.CONDITIONAL_AND))return left;
+       return safeBooleanChoice(child(path,binary.getRightOperand()),depth-1);
+     }
+     return null;
+   }
+
+   private boolean conditionStopsAtUnboxing(TreePath path,int depth) {
+     if(path==null||depth<=0||!certifyUnboxing)return false;
+     if(nullUnboxing(path,true)!=null)return true;
+     Tree node=path.getLeaf();
+     if(node instanceof ParenthesizedTree par)return conditionStopsAtUnboxing(child(path,par.getExpression()),depth-1);
+     if(node instanceof UnaryTree unary&&node.getKind()==Tree.Kind.LOGICAL_COMPLEMENT)
+       return conditionStopsAtUnboxing(child(path,unary.getExpression()),depth-1);
+     if(node instanceof BinaryTree binary&&(node.getKind()==Tree.Kind.CONDITIONAL_AND||node.getKind()==Tree.Kind.CONDITIONAL_OR)) {
+       TreePath left=child(path,binary.getLeftOperand());
+       if(conditionStopsAtUnboxing(left,depth-1))return true;
+       Boolean flag=safeBooleanChoice(left,depth-1);
+       return flag!=null&&flag==(node.getKind()==Tree.Kind.CONDITIONAL_AND)
+           &&conditionStopsAtUnboxing(child(path,binary.getRightOperand()),depth-1);
+     }
+     return false;
+   }
+
+   private boolean conditionStopsStatement(TreePath path) {
+     Tree statement=path.getLeaf();
+     if(statement instanceof IfTree branch)return conditionStopsAtUnboxing(child(path,branch.getCondition()),16);
+     if(statement instanceof WhileLoopTree loop)return conditionStopsAtUnboxing(child(path,loop.getCondition()),16);
+     if(statement instanceof ForLoopTree loop&&loop.getInitializer().isEmpty())
+       return conditionStopsAtUnboxing(child(path,loop.getCondition()),16);
+     return false;
+   }
+
+   private Void scanWithUnboxingGate(Tree tree,Void unused,boolean canProve) {
+     boolean previous=certifyUnboxing;
+     certifyUnboxing=previous&&canProve;
+     try{return scan(tree,unused);}
+     finally{certifyUnboxing=previous;}
+   }
+
+   private boolean scanBooleanOperand(ExpressionTree value,Void unused,boolean canProve) {
+     int before=remaining;
+     scanWithUnboxingGate(value,unused,canProve);
+     return remaining!=before||canProve&&reportNullUnboxing(child(getCurrentPath(),value),true);
+   }
+
    // Parentheses, signs and primitive integral casts only. No names or inferred
    // dataflow. Preserve Java's narrowing and int/long wraparound.
    private Long integralLiteral(TreePath path,int limit) {
@@ -340,12 +447,89 @@ public final class JdkHints {
      return null;
    }
 
+   private static Long intoIntegralWidth(long value,TypeKind type) {
+     return switch(type) {
+       case BYTE -> (long)(byte)value;
+       case SHORT -> (long)(short)value;
+       case CHAR -> (long)(char)value;
+       case INT -> (long)(int)value;
+       case LONG -> value;
+       default -> null;
+     };
+   }
+
+   // A narrow fold for divisor proofs only. Every evaluated operand must be
+   // pure and integral. Do not algebraically drop a call, unboxing, or a
+   // failing subexpression. Bound work per proof and per source snapshot.
+   private Long foldIntegralDivisor(TreePath path,int depth,int[] proofNodes) {
+     if(path==null||depth<=0||proofNodes[0]<=0||divisorFoldNodes<=0||!integral(path))return null;
+     proofNodes[0]--;divisorFoldNodes--;
+     Tree tree=path.getLeaf();
+     TypeKind width=typeKind(path);
+     if(tree instanceof LiteralTree)return integralLiteral(path,1);
+     if(tree instanceof ParenthesizedTree par)
+       return foldIntegralDivisor(child(path,par.getExpression()),depth-1,proofNodes);
+     if(tree instanceof TypeCastTree cast) {
+       Long operand=foldIntegralDivisor(child(path,cast.getExpression()),depth-1,proofNodes);
+       return operand==null?null:intoIntegralWidth(operand,width);
+     }
+     if(tree instanceof IdentifierTree||tree instanceof MemberSelectTree) {
+       if(!(trees.getElement(path) instanceof VariableElement variable))return null;
+       // A qualifying expression can be evaluated even for a static constant.
+       if(tree instanceof MemberSelectTree member
+           &&(!variable.getModifiers().contains(Modifier.STATIC)
+               ||!(trees.getElement(child(path,member.getExpression())) instanceof TypeElement)))return null;
+       Object value=variable.getConstantValue();
+       if(value instanceof Number n)return intoIntegralWidth(n.longValue(),width);
+       if(value instanceof Character c)return intoIntegralWidth(c.charValue(),width);
+       return null;
+     }
+     if(tree instanceof UnaryTree unary) {
+       Long operand=foldIntegralDivisor(child(path,unary.getExpression()),depth-1,proofNodes);
+       if(operand==null)return null;
+       return switch(tree.getKind()) {
+         case UNARY_PLUS -> intoIntegralWidth(operand,width);
+         case UNARY_MINUS -> intoIntegralWidth(-operand,width);
+         case BITWISE_COMPLEMENT -> intoIntegralWidth(~operand,width);
+         default -> null;
+       };
+     }
+     if(!(tree instanceof BinaryTree binary)||(width!=TypeKind.INT&&width!=TypeKind.LONG))return null;
+     Long left=foldIntegralDivisor(child(path,binary.getLeftOperand()),depth-1,proofNodes);
+     if(left==null)return null;
+     Long right=foldIntegralDivisor(child(path,binary.getRightOperand()),depth-1,proofNodes);
+     if(right==null)return null;
+     long a=left,b=right;
+     boolean wide=width==TypeKind.LONG;
+     return switch(tree.getKind()) {
+       case PLUS -> intoIntegralWidth(a+b,width);
+       case MINUS -> intoIntegralWidth(a-b,width);
+       case MULTIPLY -> intoIntegralWidth(a*b,width);
+       case DIVIDE -> b==0?null:intoIntegralWidth(a/b,width);
+       case REMAINDER -> b==0?null:intoIntegralWidth(a%b,width);
+       case AND -> intoIntegralWidth(a&b,width);
+       case OR -> intoIntegralWidth(a|b,width);
+       case XOR -> intoIntegralWidth(a^b,width);
+       case LEFT_SHIFT -> wide?a<<(int)b:(long)((int)a<<(int)b);
+       case RIGHT_SHIFT -> wide?a>>(int)b:(long)((int)a>>(int)b);
+       case UNSIGNED_RIGHT_SHIFT -> wide?a>>>(int)b:(long)((int)a>>>(int)b);
+       default -> null;
+     };
+   }
+
    private void checkZeroDivisor(ExpressionTree left,ExpressionTree right,boolean remainder) {
      TreePath path=getCurrentPath();
      // Compound assignment has the LHS result type even when its arithmetic
      // promotes to double (e.g. int n; n /= 0.0). Check both operands instead.
-     if(integral(child(path,left))&&Long.valueOf(0).equals(integralLiteral(child(path,right),12)))
+     if(!integral(child(path,left)))return;
+     TreePath divisor=child(path,right);
+     Long value=integralLiteral(divisor,12);
+     if(value==null)value=foldIntegralDivisor(divisor,16,new int[]{96});
+     if(Long.valueOf(0).equals(value)) {
+       int before=remaining;
        warn(right,remainder?"Integer remainder by zero.":"Integer division by zero.");
+       if(remaining<before)reportedIntegralZeroOperations.add(path.getLeaf());
+     }
    }
 
    private Long freshArrayLength(TreePath path) {
@@ -378,8 +562,11 @@ public final class JdkHints {
      if(path==null||depth<=0)return false;
      Tree tree=path.getLeaf();
      if(tree.getKind()==Tree.Kind.RETURN||tree.getKind()==Tree.Kind.THROW)return true;
-     if(tree instanceof SynchronizedTree sync)
-       return terminalNullOperand(child(path,sync.getExpression()),12)!=null;
+     if(tree instanceof SynchronizedTree sync) {
+       TreePath lock=child(path,sync.getExpression());
+       return terminalNullOperand(lock,12)!=null||lockOperandStopsAtUnboxing(lock,12)
+           ||provenLockArithmeticFailure(lock,12);
+     }
      if(tree instanceof BlockTree block){
        for(var stmt:block.getStatements()){
          if(returnsOrThrows(child(path,stmt),depth-1))return true;
@@ -505,26 +692,55 @@ public final class JdkHints {
    @Override public Void visitBlock(BlockTree node,Void unused){
      for(var statement:node.getStatements()){
        scan(statement,unused);
-       if(remaining<=0||directTransfer(statement)||returnsOrThrows(child(getCurrentPath(),statement),32))break;
+       TreePath statementPath=child(getCurrentPath(),statement);
+       if(remaining<=0||directTransfer(statement)||conditionStopsStatement(statementPath)||returnsOrThrows(statementPath,32))break;
      }
      return null;
    }
 
    @Override public Void visitIf(IfTree node,Void unused){
-     scan(node.getCondition(),unused);
-     Boolean test=knownBoolean(child(getCurrentPath(),node.getCondition()),32);
-     if(test!=null)scan(test?node.getThenStatement():node.getElseStatement(),unused);
+     if(scanBooleanOperand(node.getCondition(),unused,true))return null;
+     TreePath condition=child(getCurrentPath(),node.getCondition());
+     Boolean test=knownBoolean(condition,32);
+     if(test!=null)scanWithUnboxingGate(test?node.getThenStatement():node.getElseStatement(),unused,
+                                      safeBooleanChoice(condition,16)!=null);
      return null;
    }
 
    @Override public Void visitConditionalExpression(ConditionalExpressionTree node,Void unused){
-     scan(node.getCondition(),unused);
-     Boolean test=knownBoolean(child(getCurrentPath(),node.getCondition()),32,true);
-     if(test!=null)scan(test?node.getTrueExpression():node.getFalseExpression(),unused);
+     if(scanBooleanOperand(node.getCondition(),unused,true))return null;
+     TreePath condition=child(getCurrentPath(),node.getCondition());
+     Boolean test=knownBoolean(condition,32,true);
+     if(test!=null)scanWithUnboxingGate(test?node.getTrueExpression():node.getFalseExpression(),unused,
+                                      safeBooleanChoice(condition,16)!=null);
      return null;
    }
 
+   @Override public Void visitUnary(UnaryTree node,Void unused){
+     if(node.getKind()!=Tree.Kind.LOGICAL_COMPLEMENT)return super.visitUnary(node,unused);
+     scanBooleanOperand(node.getExpression(),unused,true);
+     return null;
+   }
+
+   private boolean integerArithmetic(TreePath binary,TreePath left,TreePath right) {
+     return switch(binary.getLeaf().getKind()) {
+       case PLUS,MINUS,MULTIPLY,DIVIDE,REMAINDER -> integral(binary)&&integralOperand(left)&&integralOperand(right);
+       default -> false;
+     };
+   }
+
    @Override public Void visitBinary(BinaryTree node,Void unused){
+     TreePath parent=getCurrentPath(),leftPath=child(parent,node.getLeftOperand()),rightPath=child(parent,node.getRightOperand());
+     if(integerArithmetic(parent,leftPath,rightPath)) {
+       if(earlierAdvisory(node.getLeftOperand(),unused)||reportNullUnboxing(leftPath,false))return null;
+       boolean safePrior=readsPrimitiveWithoutCall(leftPath);
+       int before=remaining;
+       scanWithUnboxingGate(node.getRightOperand(),unused,safePrior);
+       if(remaining!=before||safePrior&&reportNullUnboxing(rightPath,false))return null;
+       if(node.getKind()==Tree.Kind.DIVIDE||node.getKind()==Tree.Kind.REMAINDER)
+         checkZeroDivisor(node.getLeftOperand(),node.getRightOperand(),node.getKind()==Tree.Kind.REMAINDER);
+       return null;
+     }
      if(node.getKind()==Tree.Kind.DIVIDE||node.getKind()==Tree.Kind.REMAINDER) {
        if(!earlierAdvisory(node.getLeftOperand(),unused)&&!earlierAdvisory(node.getRightOperand(),unused))
          checkZeroDivisor(node.getLeftOperand(),node.getRightOperand(),node.getKind()==Tree.Kind.REMAINDER);
@@ -532,10 +748,63 @@ public final class JdkHints {
      }
      if(node.getKind()!=Tree.Kind.CONDITIONAL_AND&&node.getKind()!=Tree.Kind.CONDITIONAL_OR)
        return super.visitBinary(node,unused);
-     scan(node.getLeftOperand(),unused);
-     Boolean left=knownBoolean(child(getCurrentPath(),node.getLeftOperand()),32);
-     if(left!=null&&left==(node.getKind()==Tree.Kind.CONDITIONAL_AND))scan(node.getRightOperand(),unused);
+     if(scanBooleanOperand(node.getLeftOperand(),unused,true))return null;
+     Boolean left=knownBoolean(leftPath,32);
+     if(left!=null&&left==(node.getKind()==Tree.Kind.CONDITIONAL_AND))
+       scanBooleanOperand(node.getRightOperand(),unused,safeBooleanChoice(leftPath,16)!=null);
      return null;
+   }
+
+   // Only a structurally certified failure while evaluating the lock can
+   // stop the block and its following statements, not an arbitrary advisory.
+   private boolean lockOperandStopsAtUnboxing(TreePath path,int depth) {
+     if(path==null||depth<=0||!certifyUnboxing)return false;
+     Tree tree=path.getLeaf();
+     if(tree instanceof ParenthesizedTree par)return lockOperandStopsAtUnboxing(child(path,par.getExpression()),depth-1);
+     if(tree instanceof TypeCastTree cast)return lockOperandStopsAtUnboxing(child(path,cast.getExpression()),depth-1);
+     if(tree instanceof ConditionalExpressionTree branch) {
+       TreePath condition=child(path,branch.getCondition());
+       if(conditionStopsAtUnboxing(condition,depth-1))return true;
+       Boolean selected=safeBooleanChoice(condition,depth-1);
+       return selected!=null&&lockOperandStopsAtUnboxing(
+           child(path,selected?branch.getTrueExpression():branch.getFalseExpression()),depth-1);
+     }
+     if(tree instanceof BinaryTree binary) {
+       TreePath left=child(path,binary.getLeftOperand()),right=child(path,binary.getRightOperand());
+       if(integerArithmetic(path,left,right)) {
+         if(nullUnboxing(left,false)!=null||lockOperandStopsAtUnboxing(left,depth-1))return true;
+         return readsPrimitiveWithoutCall(left)
+             &&(nullUnboxing(right,false)!=null||lockOperandStopsAtUnboxing(right,depth-1));
+       }
+     }
+     // A bare boxed-null reference is a value until conversion. Only these
+     // already-typed Boolean operators require conversion by themselves.
+     return (tree.getKind()==Tree.Kind.CONDITIONAL_AND||tree.getKind()==Tree.Kind.CONDITIONAL_OR
+         ||tree.getKind()==Tree.Kind.LOGICAL_COMPLEMENT)&&conditionStopsAtUnboxing(path,depth-1);
+   }
+
+   // Reuse an already emitted, attributed integral zero warning. Rewalk only
+   // certainly evaluated lock shapes; do not infer execution of an unknown
+   // branch, a call target, or an arbitrary nested expression.
+   private boolean provenLockArithmeticFailure(TreePath path,int depth) {
+     if(path==null||depth<=0||reportedIntegralZeroOperations.isEmpty())return false;
+     Tree expression=path.getLeaf();
+     if(reportedIntegralZeroOperations.contains(expression))return true;
+     if(expression instanceof ParenthesizedTree par)
+       return provenLockArithmeticFailure(child(path,par.getExpression()),depth-1);
+     if(expression instanceof TypeCastTree cast)
+       return provenLockArithmeticFailure(child(path,cast.getExpression()),depth-1);
+     if(expression instanceof ConditionalExpressionTree branch) {
+       Boolean choice=safeBooleanChoice(child(path,branch.getCondition()),depth-1);
+       return choice!=null&&provenLockArithmeticFailure(
+           child(path,choice?branch.getTrueExpression():branch.getFalseExpression()),depth-1);
+     }
+     if(expression instanceof BinaryTree binary) {
+       TreePath left=child(path,binary.getLeftOperand()),right=child(path,binary.getRightOperand());
+       return integerArithmetic(path,left,right)
+           &&(provenLockArithmeticFailure(left,depth-1)||provenLockArithmeticFailure(right,depth-1));
+     }
+     return false;
    }
 
    // Certify only these direct lock expressions. An advisory in a nested
@@ -583,20 +852,26 @@ public final class JdkHints {
    @Override public Void visitSynchronized(SynchronizedTree node,Void unused) {
      scan(node.getExpression(),unused);
      TreePath lock=child(getCurrentPath(),node.getExpression());
-     if(terminalNullOperand(lock,12)==null&&!monitorCannotEnter(lock,12))scan(node.getBlock(),unused);
+     if(terminalNullOperand(lock,12)==null&&!lockOperandStopsAtUnboxing(lock,12)
+         &&!provenLockArithmeticFailure(lock,12)&&!monitorCannotEnter(lock,12))
+       scan(node.getBlock(),unused);
      return null;
    }
 
    @Override public Void visitWhileLoop(WhileLoopTree node,Void unused){
-     scan(node.getCondition(),unused);
-     if(Boolean.TRUE.equals(knownBoolean(child(getCurrentPath(),node.getCondition()),32)))scan(node.getStatement(),unused);
+     if(scanBooleanOperand(node.getCondition(),unused,true))return null;
+     TreePath condition=child(getCurrentPath(),node.getCondition());
+     if(Boolean.TRUE.equals(knownBoolean(condition,32)))scanWithUnboxingGate(node.getStatement(),unused,
+                                                                          safeBooleanChoice(condition,16)!=null);
      return null;
    }
 
    @Override public Void visitForLoop(ForLoopTree node,Void unused){
      scan(node.getInitializer(),unused);
-     scan(node.getCondition(),unused);
-     if(node.getCondition()==null||Boolean.TRUE.equals(knownBoolean(child(getCurrentPath(),node.getCondition()),32)))scan(node.getStatement(),unused);
+     TreePath condition=child(getCurrentPath(),node.getCondition());
+     if(scanBooleanOperand(node.getCondition(),unused,node.getInitializer().isEmpty()))return null;
+     if(condition==null||Boolean.TRUE.equals(knownBoolean(condition,32)))scanWithUnboxingGate(node.getStatement(),unused,
+         condition==null||safeBooleanChoice(condition,16)!=null);
      return null; // Updates may not run after the body.
    }
 
@@ -703,7 +978,7 @@ public final class JdkHints {
      }
      if(node instanceof IfTree branch) {
        TreePath test=child(path,branch.getCondition());
-       checkValue(test,types.getPrimitiveType(TypeKind.BOOLEAN));
+       // The eager condition walk reports a proven Boolean unboxing once.
        Boolean flag=literalBoolean(test,16);
        return flag!=null&&walk(child(path,flag?branch.getThenStatement():branch.getElseStatement()),returned,depth-1);
      }
@@ -769,7 +1044,7 @@ public final class JdkHints {
      if(count<120&&diagnostics.getDiagnostics().stream().noneMatch(row->row.getKind()==Diagnostic.Kind.ERROR)){
        Trees trees=Trees.instance(task);
        for(var unit:units)if(unit.getSourceFile()!=null&&input.toUri().equals(unit.getSourceFile().toUri())) {
-         var advisories=new RuntimeAdvisories(trees,unit,text.length(),Math.min(32,120-count));
+         var advisories=new RuntimeAdvisories(trees,task.getTypes(),unit,text.length(),Math.min(32,120-count));
          advisories.scan(unit,null);
          new DirectNullAdvisories(advisories,task.getTypes()).scan(unit,null);
        }
