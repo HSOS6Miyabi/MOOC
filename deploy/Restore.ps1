@@ -81,7 +81,22 @@ try {
     Get-ChildItem -LiteralPath $Files -Force | ForEach-Object {
         Copy-Item -LiteralPath $_.FullName -Destination $Target -Recurse
     }
-    Invoke-Docker @('exec',$Container,'pg_restore','-U',$DatabaseUser,'-d',$Database,'--no-owner','--single-transaction','--exit-on-error',$RemoteDump)
+    $Sql = @('exec',$Container,'psql','-U',$DatabaseUser,'-d',$Database,'-X','-v','ON_ERROR_STOP=1','-c')
+    Invoke-Docker ($Sql + 'CREATE EXTENSION IF NOT EXISTS timescaledb')
+    Invoke-Docker ($Sql + 'SELECT public.timescaledb_pre_restore()')
+    try {
+        Invoke-Docker @('exec',$Container,'pg_restore','-U',$DatabaseUser,'-d',$Database,'--no-owner','--single-transaction','--exit-on-error',$RemoteDump)
+    }
+    catch {
+        try {
+            Invoke-Docker ($Sql + 'SELECT public.timescaledb_post_restore()')
+        }
+        catch {
+            Write-Warning 'Unable to reset TimescaleDB restore mode; run timescaledb_post_restore() before using this database.'
+        }
+        throw
+    }
+    Invoke-Docker ($Sql + 'SELECT public.timescaledb_post_restore()')
 }
 catch {
     if (Test-Path -LiteralPath $Target) {
