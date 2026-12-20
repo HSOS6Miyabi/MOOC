@@ -9,6 +9,21 @@ from kotlin_semantic import KotlinSemantic
 from python_semantic import PythonSemantic
 from prewarm import archive_options,kotlin_classpath,read_ahead
 
+_HOTSPOT_STDOUT = re.compile(
+    r"^\[[0-9]+(?:\.[0-9]+)?s\]\[(?:trace|debug|info|warning|error) *\]"
+    r"\[[a-z0-9_]+(?:,[a-z0-9_]+)* *\](?: |$)"
+)
+
+def java_hint_fields(line):
+    """Separate HotSpot unified log records from helper rows on successful exits."""
+    if _HOTSPOT_STDOUT.match(line):
+        return None
+    parts=line.split("\t")
+    if not parts[0] or len(parts)>5:
+        return None
+    # Keep historical short rows, including labels without a tab.
+    return parts+[""]*(5-len(parts))
+
 def lf_text(text):
     return text.replace("\r\n","\n").replace("\r","\n")
 
@@ -223,8 +238,8 @@ class Slot:
             start=pos-len(re.search(r"[\w$]*$",full[:pos]).group(0))
             unqualified=not full[:start].rstrip().endswith(".")
         for line in raw.decode().splitlines():
-            parts=line.split("\t");parts+=[""]*(5-len(parts))
-            if len(parts)!=5 or not parts[0] or (lookup and lookup!=parts[0]):continue
+            parts=java_hint_fields(line)
+            if parts is None or (lookup and lookup!=parts[0]):continue
             label,kind,sig,doc,params=parts
             parameters=[dict(label=v) for v in params.split("|") if v]
             if op=="signature" and kind=="method":
