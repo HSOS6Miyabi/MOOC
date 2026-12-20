@@ -137,6 +137,32 @@ fn verification_url(raw: &str) -> Result<url::Url> {
     Ok(url)
 }
 
+fn configured_verification_url(
+    primary: &str,
+    configured: Option<&str>,
+    allowed_origins: &crate::origins::AllowedOrigins,
+) -> Result<url::Url> {
+    let raw = configured
+        .filter(|value| !value.is_empty())
+        .unwrap_or(primary);
+    let url = verification_url(raw)?;
+    if !allowed_origins.contains(&url.origin().ascii_serialization()) {
+        return Err(bad("邮箱验证站点地址不在允许来源列表中"));
+    }
+    Ok(url)
+}
+
+fn app_verification_url(app: &App) -> Result<url::Url> {
+    let configured = match std::env::var("PROFILE_EMAIL_PUBLIC_ORIGIN") {
+        Ok(value) => Some(value),
+        Err(std::env::VarError::NotPresent) => None,
+        Err(std::env::VarError::NotUnicode(_)) => {
+            return Err(bad("邮箱验证站点地址未正确配置"));
+        }
+    };
+    configured_verification_url(&app.public_url, configured.as_deref(), &app.allowed_origins)
+}
+
 async fn complete(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
@@ -163,7 +189,7 @@ async fn complete(
             if !crate::mail::configured(&app).await? {
                 return Err(bad("邮件服务尚未配置，请联系系统管理员"));
             }
-            let mut link = verification_url(&app.public_url)?;
+            let mut link = app_verification_url(&app)?;
             let audience = link.origin().ascii_serialization();
             let revision: i32 = sqlx::query_scalar(
                 "UPDATE users SET email_verification_last_sent_at=now() WHERE id=$1 AND enabled
@@ -274,9 +300,24 @@ mod tests {
             "ftp://localhost",
             "https://user@school.example.test",
             "https://school.example.test/?redirect=elsewhere",
+            "https://school.example.test/lab/terminal/",
         ] {
             assert!(verification_url(raw).is_err(), "{raw}");
         }
+    }
+
+    #[test]
+    fn independent_public_email_origin_must_be_explicitly_allowlisted() {
+        let primary = "http://internal.example.test";
+        let external = "https://school.example.test";
+        let origins = crate::origins::AllowedOrigins::parse(primary, external).unwrap();
+        assert!(configured_verification_url(primary, None, &origins).is_err());
+        let url = configured_verification_url(primary, Some(external), &origins).unwrap();
+        assert_eq!(url.origin().ascii_serialization(), external);
+        assert!(
+            configured_verification_url(primary, Some("https://other.example.test"), &origins)
+                .is_err()
+        );
     }
 
     #[test]
