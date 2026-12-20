@@ -1,6 +1,7 @@
 """Opt-in interactive javac host. A process never crosses an editor lease."""
 import asyncio
 import contextlib
+import os
 import struct
 
 _MAGIC = 0x53434A31
@@ -90,7 +91,9 @@ class JavaInteractive:
         if self.process is None:
             spawn = asyncio.create_task(asyncio.create_subprocess_exec(
                 *self.command, cwd=self.cwd, stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, limit=_REPLY_MAX,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=None if os.getenv("LSP_JAVA_INTERACTIVE_TEST_TRACE")=="1" else asyncio.subprocess.DEVNULL,
+                limit=_REPLY_MAX,
             ))
             self.starting = spawn
             try:

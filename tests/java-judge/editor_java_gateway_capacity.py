@@ -50,7 +50,7 @@ async def start_worker(stack, image, secret, resident):
         "--cap-drop=ALL", "--security-opt=no-new-privileges", "--pids-limit=96",
         "--memory=1400m", "--cpus=1.5", "--tmpfs", "/tmp:rw,nosuid,nodev,noexec,size=256m",
         "-p", "127.0.0.1::8082", "-e", "LSP_WORKER_SECRET=" + secret,
-        "-e", "LSP_STATIC_DIAGNOSTICS=1",
+        "-e", "LSP_STATIC_DIAGNOSTICS=1", "-e", "LSP_JAVA_INTERACTIVE_TEST_TRACE=1",
         "-e", "LSP_JAVA_INTERACTIVE_WARM=" + ("1" if resident else "0"), image)
     stack.push_async_callback(asyncio.to_thread, docker, "rm", "-f", container)
     record = (json.loads(await asyncio.to_thread(docker, "inspect", container)))[0]
@@ -173,7 +173,7 @@ window.fixtureFocus=()=>{
 async def arm(args, resident):
     async with AsyncExitStack() as stack:
         secret = secrets.token_urlsafe(32)
-        os.environ.update(LSP_ORIGINS=ORIGIN,LSP_WORKER_SECRET=secret,LSP_STATIC_DIAGNOSTICS="1")
+        os.environ.update(LSP_ORIGINS=ORIGIN,LSP_WORKER_SECRET=secret,LSP_STATIC_DIAGNOSTICS="1",LSP_DIAGNOSTICS="1")
         hosts=[await start_worker(stack,args.image,secret,resident) for _ in range(2)]
         containers=[x[0] for x in hosts]
         gateway=Gateway(auth=authorize,workers=[x[1] for x in hosts],resume_ttl=0.35)
@@ -201,7 +201,13 @@ async def arm(args, resident):
                 for op in MARKED:
                     replies=await asyncio.gather(*(ask(peer,op,index) for peer in ws))
                     for role,(value,ms) in enumerate(replies):
-                        assert not (isinstance(value,dict) and value.get("type")=="unavailable")
+                        if isinstance(value,dict) and value.get("type")=="unavailable":
+                            for container in containers:
+                                logs = await asyncio.to_thread(subprocess.run,
+                                    ["docker","logs","--tail","30",container],
+                                    capture_output=True,text=True,timeout=5)
+                                print(logs.stdout,logs.stderr,file=sys.stderr)
+                            raise AssertionError(("unexpected available-lane failure",resident,op,index,role,value))
                         semantic[(index,op,role)]=value
                         (first if index==0 and op=="completion" else steady[op]).append(ms)
             extra=await connection(sessions,client,"browser-fixture")

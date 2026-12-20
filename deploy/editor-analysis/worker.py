@@ -240,7 +240,9 @@ class Slot:
             if self.java_interactive is None:
                 self.java_interactive=JavaInteractive(java,classes,archive,root)
             try:raw=await self.java_interactive.hints(cursor,mode,name,siblings,full)
-            except (ValueError, OSError, EOFError, TimeoutError):
+            except (ValueError, OSError, EOFError, TimeoutError) as error:
+                if os.getenv("LSP_JAVA_INTERACTIVE_TEST_TRACE")=="1":
+                    print("java-interactive failure:",type(error).__name__,str(error),flush=True)
                 raise web.HTTPServiceUnavailable()
         else:
             proc=await asyncio.create_subprocess_exec(java,"--add-modules","ALL-SYSTEM","-Xmx256m",*archive,"-cp",classes,"JdkHints",str(cursor),mode,name,*siblings,cwd=root,stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL)
