@@ -998,7 +998,11 @@ jobs:
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
         working-directory: frontend
-        run: node tests/video_job_sse_e2e.cjs
+        shell: bash
+        run: |
+          node tests/video_job_sse_e2e.cjs
+          SMARTCOURSE_VIDEO_STATUS_WIDTH=320 node tests/video_job_sse_e2e.cjs
+          SMARTCOURSE_VIDEO_STATUS_WIDTH=1440 node tests/video_job_sse_e2e.cjs
       - name: Verify native editor hint preferences and latency
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright

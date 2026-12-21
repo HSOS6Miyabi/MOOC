@@ -67,7 +67,19 @@ function UploadBlockFile({label,accept,subtitle=false,onAsset,onBusy,disabled}:{
    <div className="upload-transfer-meta"><span role="status">{task.file.name} · {task.failed?'未完成':task.phase+' '+task.percent+'%'}</span>
     {!task.failed&&<progress max={100} value={task.percent} aria-label={task.phase+'进度'}/>}
    </div>
-   <div className="upload-transfer-actions">{task.failed?<><button type="button" className="secondary" disabled={disabled} onClick={()=>void start(task.file)}>重试</button><button type="button" className="secondary" onClick={()=>{setTask(undefined);setError('');}}>关闭提示</button></>:<button type="button" className="secondary" onClick={()=>control.current?.abort()}>取消上传</button>}</div>
+   <div className="upload-transfer-actions" onFocus={event=>{
+    const button=event.target;if(!(button instanceof HTMLButtonElement))return;
+    requestAnimationFrame(()=>{
+     if(!button.isConnected||document.activeElement!==button)return;
+     const save=button.closest('.course-author-page')?.querySelector('.course-author-save');
+     if(!save)return;
+     const r=button.getBoundingClientRect(),b=save.getBoundingClientRect();
+     // A fixed save bar is not visible to native focus scrolling. Reveal only the
+     // focused transfer button if this actual local bar overlaps it.
+     if(r.bottom>b.top&&r.top<b.bottom&&r.right>b.left&&r.left<b.right)
+      button.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
+    });
+   }}>{task.failed?<><button type="button" className="secondary" disabled={disabled} onClick={()=>void start(task.file)}>重试</button><button type="button" className="secondary" onClick={()=>{setTask(undefined);setError('');}}>关闭提示</button></>:<button type="button" className="secondary" onClick={()=>control.current?.abort()}>取消上传</button>}</div>
   </div>}
   <ErrorMessage message={error}/>
  </div>;

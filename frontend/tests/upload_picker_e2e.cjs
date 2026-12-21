@@ -44,13 +44,18 @@ const output=process.env.SMARTCOURSE_EDITOR_ARTIFACT_DIR||process.env.SMARTCOURS
    const input=doc.getByLabel('上传文档',{exact:true});await input.setInputFiles([]);assert.equal((await received()).document.length,2);assert.equal(await input.inputValue(),'');
   });
   await check('keyboard Enter invokes native chooser',async()=>{
-   const b=video.getByRole('button',{name:'选择视频文件'});await b.focus();
-   assert.equal(await b.evaluate(e=>document.activeElement===e),true);
-   const chooser=page.waitForEvent('filechooser');await page.keyboard.press('Enter');
-   await (await chooser).setFiles({name:'demo.mp4',mimeType:'video/mp4',buffer:Buffer.from('synthetic')});
+   const b=video.getByRole('button',{name:'选择视频文件'}),input=video.getByLabel('视频文件',{exact:true});
+   async function choose(key,file){
+    await page.bringToFront();await b.focus();
+    await page.waitForFunction(e=>document.hasFocus()&&document.activeElement===e&&!e.disabled,await b.elementHandle());
+    assert.equal(await b.evaluate(e=>document.activeElement===e),true);
+    const chooser=page.waitForEvent('filechooser');await b.press(key);
+    const native=await chooser;assert(await native.element().evaluate((el,expected)=>el===expected,await input.elementHandle()),'keyboard opens the actual video native input');
+    await native.setFiles(file);await page.waitForFunction(el=>el.value==='',await input.elementHandle());
+   }
+   await choose('Enter',{name:'demo.mp4',mimeType:'video/mp4',buffer:Buffer.from('synthetic')});
    await video.getByText(/demo.mp4/).waitFor();
-   await video.getByRole('button',{name:'选择视频文件'}).focus();
-   const nextChooser=page.waitForEvent('filechooser');await page.keyboard.press('Space');await (await nextChooser).setFiles({name:'next.webm',mimeType:'video/webm',buffer:Buffer.from('synthetic')});
+   await choose('Space',{name:'next.webm',mimeType:'video/webm',buffer:Buffer.from('synthetic')});
    await video.getByText(/next.webm/).waitFor();
   });
   await check('same original accept/multiple properties and selected summary',async()=>{
