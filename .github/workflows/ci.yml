@@ -1009,6 +1009,12 @@ jobs:
           SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual/admin-date-filters
         working-directory: frontend
         run: node tests/admin_date_filters_e2e.cjs
+      - name: Verify attendance history UTC filters and live snapshot without refetch
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual/attendance-history
+        working-directory: frontend
+        run: node tests/attendance_history_e2e.cjs
       - name: Verify question attachment and runtime-data upload interactions
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
