@@ -1108,8 +1108,8 @@ COMMIT;
         Assert-True (@($large.Json.courses | Where-Object { $_.started -ne 1000 -or $_.active_seconds -ne 90000 }).Count -eq 0) 'all course activity totals are exact'
         Assert-True (@($large.Json.daily).Count -eq 3 -and [double]$large.Json.daily[0].active_seconds -eq 3000000) 'daily aggregation counts each activity event once'
         $payloadBytes = [System.Text.Encoding]::UTF8.GetByteCount($large.Text)
-        Assert-True ($watch.Elapsed.TotalMilliseconds -lt 5000 -and $payloadBytes -lt 1048576) 'large statistics response stays below five seconds and one MiB'
         Write-Output ("Learning statistics scale: students=1000 courses=100 progress=100000 events=300000 latency_ms={0:N2} response_bytes={1}" -f $watch.Elapsed.TotalMilliseconds,$payloadBytes)
+        Assert-True ($watch.Elapsed.TotalMilliseconds -lt 5000 -and $payloadBytes -lt 1048576) 'large statistics response stays below five seconds and one MiB'
         $scaleExamId = [guid]::NewGuid().ToString()
         Invoke-DbSql -Sql @"
 BEGIN;
@@ -1132,8 +1132,8 @@ COMMIT;
         Assert-True (@($largeExam.Json.questions).Count -eq 20 -and @($largeExam.Json.questions | Where-Object { $_.count -ne 5000 -or $_.rate -ne 100 }).Count -eq 0) 'large question summary preserves exact counts'
         Assert-True (@($largeExam.Json.scatter).Count -le 2000 -and $largeExam.Json.assessments[0].submitted -eq 1000 -and $largeExam.Json.assessments[0].expected_students -eq 1000) 'scatter is bounded and participation counts distinct students'
         $examBytes = [System.Text.Encoding]::UTF8.GetByteCount($largeExam.Text)
-        Assert-True ($watch.Elapsed.TotalMilliseconds -lt 5000 -and $examBytes -lt 1048576) 'large assessment summary responds within five seconds and one MiB'
         Write-Output ("Assessment statistics scale: students=1000 attempts=5000 grades=100000 latency_ms={0:N2} response_bytes={1}" -f $watch.Elapsed.TotalMilliseconds,$examBytes)
+        Assert-True ($watch.Elapsed.TotalMilliseconds -lt 5000 -and $examBytes -lt 1048576) 'large assessment summary responds within five seconds and one MiB'
         $filtered = Invoke-Api -Method GET -Path "/api/v1/classes/$scaleClass/statistics?summary=true&chapter=First&search=Scale%20Student%201000" -Cookie $teacherCookie
         Assert-Status $filtered 200 'large statistics apply chapter and student search together'
         Assert-True (@($filtered.Json.students).Count -eq 1 -and @($filtered.Json.courses).Count -eq 50 -and $filtered.Json.students[0].active_seconds -eq 4500 -and $filtered.Json.students[0].completed -eq 25 -and $filtered.Json.daily[0].active_seconds -eq 1500) 'all summaries and daily activity honor the same filters'

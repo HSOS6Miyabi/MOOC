@@ -182,7 +182,11 @@ async function main(){
   const ssoInput=ssoLogoPicker.locator('input[type=file]'),ssoButton=ssoLogoPicker.getByRole('button',{name:'选择 Logo',exact:true});
   async function chooseSsoLogo(payload){
    check(await ssoInput.getAttribute('accept')==='image/*,.svg'&&await ssoInput.isHidden(),'institution logo preserves native selection policy');
-   await ssoButton.focus();const opened=page.waitForEvent('filechooser');await page.keyboard.press('Enter');await (await opened).setFiles(payload);
+   await page.bringToFront();await ssoButton.waitFor({state:'visible'});await ssoButton.focus();
+   await page.waitForFunction(el=>document.hasFocus()&&document.activeElement===el&&!el.disabled,await ssoButton.elementHandle());
+   const opened=page.waitForEvent('filechooser');await ssoButton.press('Enter');const native=await opened;
+   assert.equal(await native.element().evaluate((el,expected)=>el===expected,await ssoInput.elementHandle()),true,'native chooser belongs to institution logo input');
+   await native.setFiles(payload);
    check(await ssoInput.inputValue()==='','institution logo clears native selection for retry');
    await page.waitForFunction(()=>!document.querySelector('.sso-appearance-editor .upload-picker-button')?.disabled,{},{timeout:60000});
    check(await ssoButton.evaluate(el=>document.activeElement===el),'institution logo reading retains picker keyboard focus');
