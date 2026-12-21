@@ -1671,7 +1671,24 @@ async (sourcePage, capture = async () => {}) => {
   });
   await teacher.getByLabel('开始时间').fill(startAt);
   await teacher.getByLabel('统一结束时间').fill(endAt);
-  await teacher.getByLabel('安全考试名单导入').fill(config.users.student.studentNo);
+  const rosterInput=teacher.getByLabel('读取名单文件',{exact:true});
+  const rosterButton=teacher.getByRole('button',{name:'读取名单文件',exact:true});
+  check('teacher roster native file accept is unchanged',await rosterInput.getAttribute('accept')==='.txt,.csv,text/plain,text/csv');
+  const rosterChooser=teacher.waitForEvent('filechooser');
+  await rosterButton.click();
+  await (await rosterChooser).setFiles({name:'fixture-roster.txt',mimeType:'text/plain',buffer:Buffer.from(String(config.users.student.studentNo))});
+  await teacher.waitForFunction(studentNo=>document.querySelector('textarea[aria-label="安全考试名单导入"]')?.value===String(studentNo),config.users.student.studentNo);
+  check('teacher roster selection reads the local text and clears the native selection',await rosterInput.inputValue()==='');
+  const beforeRosterViewport=teacher.viewportSize();
+  for(const width of [320,390,1440]){
+    await teacher.setViewportSize({width,height:width===1440?900:844});
+    await rosterButton.scrollIntoViewIfNeeded();
+    const box=await rosterButton.boundingBox();
+    check('teacher roster picker touch target '+width,Boolean(box&&box.height>=44),box);
+    check('teacher roster picker does not overflow '+width,await teacher.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    await capture(teacher,'roster-picker-'+width);
+  }
+  await teacher.setViewportSize(beforeRosterViewport);
   await teacher.getByRole('button', { name: '校验并导入名单' }).click();
   await teacher.waitForFunction(() => document.body.innerText.includes('已选择 1 人'));
   await capture(teacher, '42-secure-roster');

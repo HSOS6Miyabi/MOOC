@@ -1,0 +1,53 @@
+/* Shared native file-picker and transfer presentation. Do not alter upload policy. */
+.upload-picker{
+ --upload-bg:var(--workspace-theme-surface,var(--surface,#f8fafc));
+ --upload-fg:var(--workspace-theme-text,var(--text,#182b43));
+ --upload-muted:var(--workspace-theme-muted,var(--muted-foreground,#52647a));
+ --upload-border:var(--workspace-theme-border,var(--border,#bac9dc));
+ --upload-accent:var(--workspace-theme-accent,#2563eb);
+ --upload-active:var(--workspace-theme-active,#edf4ff);
+ display:grid;gap:8px;box-sizing:border-box;min-width:0;max-width:100%;
+ padding:12px;border:1px dashed var(--upload-border);border-radius:12px;
+ background:var(--upload-bg);color:var(--upload-fg);transition:border-color .15s;
+}
+.upload-picker-content{display:flex;align-items:center;gap:12px;min-width:0;flex-wrap:wrap}
+.upload-picker-copy{display:grid;gap:3px;min-width:0;flex:1 1 155px;overflow-wrap:anywhere}
+.upload-picker-title{font-size:.94rem;line-height:1.35}
+.upload-picker-help,.upload-picker-selection{display:block;line-height:1.45;font-size:.8rem;overflow-wrap:anywhere;min-width:0}
+.upload-picker-help{color:var(--upload-muted)}
+.upload-picker-selection{font-weight:500;color:var(--upload-fg)}
+.upload-picker-icon{width:44px;height:44px;display:grid;place-items:center;flex:none;
+ border-radius:10px;background:var(--upload-active);color:var(--upload-accent)}
+.upload-picker-button.secondary{
+ display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:44px;
+ max-width:100%;flex:none;padding:8px 14px;white-space:normal;overflow-wrap:anywhere;
+ border:1px solid var(--upload-border);border-radius:9px;
+ color:var(--upload-fg);background:var(--workspace-theme-raised,#fff);
+}
+.upload-picker-button:focus-visible{outline:2px solid var(--upload-accent);outline-offset:3px}
+.upload-picker:not(.upload-picker-disabled):hover,.upload-picker-hover{
+ border-color:var(--upload-accent);background:var(--upload-active)}
+.upload-picker-disabled .upload-picker-button{cursor:not-allowed;opacity:.58}
+.upload-picker-error{color:var(--error,#b42318);overflow-wrap:anywhere;font-size:.82rem}
+:root[data-theme=dark] .upload-picker-error{color:#fca5a5}
+.upload-picker-compact{border:0;background:transparent;padding:0;display:inline-grid;width:auto}
+.upload-picker-compact .upload-picker-content{flex-wrap:wrap;gap:8px}
+.upload-picker-compact:not(.upload-picker-disabled):hover{background:transparent}
+.upload-picker-compact .upload-picker-copy:empty{display:none}
+.upload-picker-compact .upload-picker-copy{flex:0 1 auto}
+.upload-transfer{
+ min-width:0;display:grid;gap:8px;padding:10px 12px;border:1px solid var(--workspace-theme-border,var(--border,#d8e2ef));
+ border-radius:10px;background:var(--workspace-theme-surface,#f8fafc);color:var(--workspace-theme-text,#182b43);
+}
+.upload-transfer-meta{display:grid;gap:6px;min-width:0;overflow-wrap:anywhere}
+.upload-transfer progress{box-sizing:border-box;display:block;width:100%;height:9px;accent-color:var(--workspace-theme-accent,#2563eb)}
+.upload-transfer-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.upload-transfer-actions button{min-height:44px;white-space:normal}
+@media(max-width:480px){
+ .upload-picker:not(.upload-picker-compact) .upload-picker-button.secondary{width:100%;flex:1 1 100%}
+ .upload-picker-content{gap:9px}
+ .upload-picker-copy{flex-basis:120px}
+ .upload-transfer-actions{flex-wrap:wrap}
+}
+@media(prefers-reduced-motion:reduce){.upload-picker{transition:none}}
+@media(forced-colors:active){.upload-picker-button:focus-visible{outline:2px solid Highlight}.upload-picker-hover{border-color:Highlight}}
