@@ -100,6 +100,11 @@ fn compile_reason(message: &str) -> (&'static str, &'static str) {
         || message.contains("缺少分号")
     {
         ("missing_semicolon", "此处缺少分号。")
+    } else if message.contains("not a statement") || message.contains("compiler.err.not.stmt") {
+        (
+            "not_a_statement",
+            "此处不是有效的语句。请检查表达式、赋值或方法调用。",
+        )
     } else if message.contains("cannot find symbol")
         || message.contains("unresolved reference")
         || message.contains("unresolved_reference")
@@ -405,6 +410,36 @@ mod tests {
             "private-declaration",
         ] {
             assert!(!public.contains(segment));
+        }
+    }
+
+    #[test]
+    fn javac_not_a_statement_and_semicolon_keep_public_locations_and_fixed_reasons() {
+        let files = json!([{"name":"Solution.java"}]);
+        let staged = vec![
+            json!({"name":"student/Solution.java"}),
+            json!({"name":"tests/Hidden.java"}),
+        ];
+        let text = concat!(
+            "C:/fixture/student/Solution.java:4:9: compiler.err.not.stmt\n",
+            "C:/fixture/student/Solution.java:4:15: compiler.err.expected: ';'\n",
+            "C:/fixture/tests/Hidden.java:1:9: compiler.err.not.stmt\n",
+            "C:/fixture/student/Solution.java:5:9: error: not a statement PRIVATE_FIXTURE_MARKER\n",
+        );
+        let out = compile(Language::Java, text, &files, &staged);
+        assert_eq!(out.len(), 3);
+        assert_eq!(
+            out[0],
+            json!({"file":"Solution.java","line":4,"column":9,"code":"not_a_statement","message":"此处不是有效的语句。请检查表达式、赋值或方法调用。"})
+        );
+        assert_eq!(
+            out[1],
+            json!({"file":"Solution.java","line":4,"column":15,"code":"missing_semicolon","message":"此处缺少分号。"})
+        );
+        assert_eq!(out[2]["code"], "not_a_statement");
+        let public = serde_json::to_string(&out).unwrap();
+        for hidden in ["C:/fixture", "Hidden.java", "PRIVATE_FIXTURE_MARKER"] {
+            assert!(!public.contains(hidden));
         }
     }
 

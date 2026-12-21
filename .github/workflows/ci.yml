@@ -1019,6 +1019,14 @@ jobs:
           SMARTCOURSE_EDITOR_ARTIFACT_DIR: ${{ github.workspace }}/.local/ui-visual/editor-hints
         working-directory: frontend
         run: node tests/editor_preferences_e2e.cjs
+      - name: Verify compact static diagnostics and native hover across viewports
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual/static-diagnostics
+        working-directory: frontend
+        run: |
+          node tests/static_diagnostics_browser_e2e.cjs
+          test "$(find "$SMARTCOURSE_VISUAL_DIR" -maxdepth 1 -name '*.png' | wc -l)" -eq 8
       - name: Verify administrator compound UTC date filters and CSV
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright

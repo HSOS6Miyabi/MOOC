@@ -16,7 +16,7 @@ export function useMonacoStaticDiagnostics(ref:RefObject<monaco.editor.IStandalo
   const clear=()=>{if(!model.isDisposed())monaco.editor.setModelMarkers(model,OWNER,[]);};
   if(!snapshot||model.getValue(monaco.editor.EndOfLinePreference.LF)!==snapshot.text){clear();return;}
   monaco.editor.setModelMarkers(model,OWNER,snapshot.findings.map(item=>({
-   ...range(item),severity:severity[item.severity],message:item.message,source:'静态诊断',
+   ...range(item),severity:severity[item.severity],message:item.message,
   })));
   // Clear immediately on a model transaction, before React acknowledges the text.
   const edit=model.onDidChangeContent(clear);
