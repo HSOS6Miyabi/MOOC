@@ -11,6 +11,17 @@ let checks=0;
 
 function check(value,message){assert(value,message);checks++;console.log('[check] '+message);}
 function json(route,status,value){return route.fulfill({status,contentType:'application/json',body:JSON.stringify(value)});}
+async function chooseAvatarFile(page,button,file){
+ await page.bringToFront();
+ await button.focus();
+ await page.waitForFunction(()=>document.hasFocus()&&document.activeElement?.matches('.upload-picker-button:not(:disabled)'));
+ const chooser=page.waitForEvent('filechooser');
+ await button.press('Enter');
+ const native=await chooser;
+ assert(await native.element().evaluate(el=>el.matches('.upload-picker input[type=file]')&&el.getAttribute('aria-label')==='选择头像图片'),'native chooser must belong to avatar picker');
+ await native.setFiles(file);
+}
+
 
 async function installAppApiMocks(page){
  await page.route('**/api/v1/**',async route=>{
@@ -131,8 +142,7 @@ async function verifyAvatarPickerGeometry(browser,width){
    return canvas.toDataURL('image/png').split(',')[1];
   });
   const image={name:'geometry.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')};
-  await button.focus();
-  const chooser=page.waitForEvent('filechooser');await page.keyboard.press('Enter');await (await chooser).setFiles(image);
+  await chooseAvatarFile(page,button,image);
   await dialog.locator('.avatar-crop-stage canvas').waitFor();
   for(const name of ['重置裁剪','取消','保存头像']){
    const action=dialog.getByRole('button',{name,exact:true});
@@ -144,10 +154,10 @@ async function verifyAvatarPickerGeometry(browser,width){
   const changed=Number(await zoom.inputValue());check(changed>1,width+'px keyboard crop changes zoom');
   await dialog.getByLabel('选择头像图片').setInputFiles([]);
   check(Number(await zoom.inputValue())===changed,width+'px cancelling selection preserves crop');
-  await button.focus();const invalid=page.waitForEvent('filechooser');await page.keyboard.press('Enter');await (await invalid).setFiles({name:'empty.png',mimeType:'image/png',buffer:Buffer.alloc(0)});
+  await chooseAvatarFile(page,button,{name:'empty.png',mimeType:'image/png',buffer:Buffer.alloc(0)});
   await dialog.getByText('图片不能为空。',{exact:true}).waitFor();
   check(Number(await zoom.inputValue())===changed&&await button.evaluate(el=>document.activeElement===el),width+'px invalid file retains crop and picker focus');
-  await button.focus();const retry=page.waitForEvent('filechooser');await page.keyboard.press('Enter');await (await retry).setFiles(image);
+  await chooseAvatarFile(page,button,image);
   await page.waitForFunction(()=>document.querySelector('.avatar-crop-controls input[type=range]')?.value==='1');
   check(await button.evaluate(el=>document.activeElement===el),width+'px same-file retry keeps picker focus');
   await zoom.focus();await page.keyboard.press('ArrowRight');await dialog.getByRole('button',{name:'重置裁剪',exact:true}).focus();await page.keyboard.press('Space');
