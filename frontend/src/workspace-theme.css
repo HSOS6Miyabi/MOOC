@@ -112,3 +112,15 @@
 :root[data-theme-surface=workspace][data-theme=dark] .workspace .java-files-toolbar :is(
  button:focus-visible,.theme-quick-switch:focus-within
 ){outline:2px solid var(--workspace-theme-accent);outline-offset:1px}
+
+/* The classroom's wrapped mobile rail used a light surface in dark mode.
+   Keep the scope to the labelled classroom navigation and its owners. */
+:root[data-theme-surface=workspace] .workspace .classroom-owner .identity-account {
+ color:#526479;
+}
+:root[data-theme-surface=workspace][data-theme=dark] .workspace :is(.classroom-owner,.classroom-grid .class-owner) :is(.identity-name,.identity-account) {
+ color:var(--workspace-theme-muted);
+}
+:root[data-theme-surface=workspace][data-theme=dark] .workspace .tabs[aria-label="教学班功能"] {
+ background:var(--workspace-theme-surface);
+}
