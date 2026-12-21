@@ -1783,12 +1783,18 @@ jobs:
         run: |
           set -euo pipefail
           prior="$(mktemp -d)"
-          trap 'rm -f -- "$prior"/*.sql; rmdir -- "$prior"' EXIT
+          current="$(mktemp -d)"
+          trap 'rm -f -- "$prior"/*.sql "$current"/*.sql; rmdir -- "$prior" "$current"' EXIT
           for migration in backend/migrations/*.sql; do
             version="$(basename -- "$migration" | cut -d_ -f1)"
-            if [[ "$version" < 20261221040010 ]]; then cp -- "$migration" "$prior/"; fi
+            if [[ "$version" != 20261221040010 && "$version" != 20261221040011 ]]; then
+              cp -- "$migration" "$current/"
+              if [[ "$version" != 20261221032100 ]]; then cp -- "$migration" "$prior/"; fi
+            fi
           done
-          SMARTCOURSE_EMAIL_CI_PG_URL="$DATABASE_URL" SMARTCOURSE_EMAIL_CI_PRIOR_DIR="$prior" \
+          [[ $(find "$prior" -maxdepth 1 -name '*.sql' | wc -l) = 84 ]]
+          [[ $(find "$current" -maxdepth 1 -name '*.sql' | wc -l) = 85 ]]
+          SMARTCOURSE_EMAIL_CI_PG_URL="$DATABASE_URL" SMARTCOURSE_EMAIL_CI_PRIOR_DIR="$prior" SMARTCOURSE_EMAIL_CI_CURRENT_DIR="$current" \
             cargo test --locked -p smartcourse --test profile_email_upgrade -- --ignored --nocapture
 
   full-validation:
