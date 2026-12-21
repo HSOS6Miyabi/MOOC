@@ -1,0 +1,108 @@
+'use strict';
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const os=require('node:os');
+const path=require('node:path');
+const {chromium}=require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE||'playwright');
+const {variants,actualAttempt,goToEntry,fixturePlugin}=require('./code_editor_viewport_e2e.cjs');
+
+// The default deterministic transport fixture represents delayed provider
+// replies. A local run may supply the same fields from an actual JDK helper
+// result. Neither fixture executes student code or visits a live classroom.
+const fixture=process.env.SMARTCOURSE_REAL_JAVA_DOCS_FIXTURE?JSON.parse(fs.readFileSync(process.env.SMARTCOURSE_REAL_JAVA_DOCS_FIXTURE,'utf8')):[
+ {label:'arraycopy',kind:2,detail:'arraycopy (java.lang.Object,int,java.lang.Object,int,int)void',documentation:'Synthetic provider array documentation.'},
+ {label:'clearProperty',kind:2,detail:'clearProperty (java.lang.String)java.lang.String',documentation:'Synthetic provider property documentation.'},
+ {label:'err',kind:5,detail:'err java.io.PrintStream',documentation:''},
+];
+const items=fixture.map((item,i)=>({...item,token:'selected-doc-'+i}));
+const details=(page)=>page.locator('.suggest-details-container .suggest-details').filter({visible:true});
+const preference='smartcourse.editor.display.v1';
+
+async function immediateSelectedDetails(browser,base,artifacts){
+ for(const mode of ['auto','manual']){
+  const context=await browser.newContext({viewport:{width:1440,height:900},colorScheme:'light'}),page=await context.newPage();
+  let current=variants.java.source,revision=0;
+  const pending=[],ready=[];
+  try{
+   if(mode==='manual')await page.addInitScript(key=>localStorage.setItem(key,JSON.stringify({autoDocumentation:false})),preference);
+   await page.routeWebSocket(url=>url.pathname.startsWith('/editor-ws/'),route=>route.onMessage(payload=>{
+    const m=JSON.parse(payload.toString()),send=value=>route.send(JSON.stringify(value));
+    if(!m.op){send({type:'ready',role:'writer'});ready.push(true);}
+    else if(m.op==='read')send({type:'state',name:m.name,rev:revision,text:current});
+    else if(m.op==='update'){current=m.text;send({type:'ack',name:m.name,rev:++revision});}
+    else if(m.op==='completion'&&m.id)send({type:'result',id:m.id,rev:revision,data:current.slice(0,m.offset).endsWith('System.')?items.map(({documentation,...row})=>row):[]});
+    else if(m.op==='resolve'&&m.id){
+     const found=items.find(i=>i.token===m.token);assert.ok(found,'only selected provider token can resolve');
+     pending.push({token:m.token,reply:()=>send({type:'result',id:m.id,rev:revision,data:{detail:found.detail,documentation:found.documentation}})});
+    }else if(m.id)send({type:'result',id:m.id,rev:revision,data:null});
+   }));
+   const {input,errors}=await actualAttempt(page,base,variants.java,current,'light',0,false,true);
+   await goToEntry(page,input);
+   await page.keyboard.type('System.');
+   const list=page.locator('.suggest-widget.visible').first();
+   await list.waitFor({timeout:10000});
+   const active=list.locator('.monaco-list-row.focused');
+   await active.filter({hasText:items[0].label}).waitFor();
+   assert(ready.length>0);
+   if(mode==='manual'){
+    assert.equal(await details(page).count(),0,'manual preference must not expand documentation');
+    await page.keyboard.press('Control+Space');
+   }
+   // Do not reply to resolve until the genuine initial selected signature is
+   // visible. Baseline waits for resolve or renders only a loading placeholder.
+   await details(page).filter({hasText:items[0].detail}).waitFor({timeout:3000});
+   if(mode==='auto'){
+    const listBox=await list.boundingBox(),detailBox=await details(page).boundingBox();
+    assert(listBox&&detailBox&&detailBox.x>=listBox.x+listBox.width-3,'wide desktop details must be to the right when there is space');
+   }
+   const awaitPending=async token=>{
+    for(let i=0;i<100&&!pending.some(p=>p.token===token);i++)await page.waitForTimeout(25);
+    const p=pending.find(p=>p.token===token);assert(p,'expected genuine selected resolution request '+token);return p;
+   };
+   const first=await awaitPending(items[0].token);
+   if(mode==='auto'){
+    if(artifacts)await page.screenshot({path:path.join(artifacts,'immediate-initial-detail.png'),animations:'disabled'});
+    await page.keyboard.press('ArrowDown');
+    await active.filter({hasText:items[1].label}).waitFor();
+    await details(page).filter({hasText:items[1].detail}).waitFor({timeout:3000});
+    const second=await awaitPending(items[1].token);
+    second.reply();
+    await details(page).filter({hasText:items[1].documentation}).waitFor({timeout:5000});
+    // The canceled first result deliberately arrives after the active one.
+    first.reply();await page.waitForTimeout(150);
+    assert((await details(page).innerText()).includes(items[1].documentation));
+    assert(!(await details(page).innerText()).includes(items[0].documentation));
+    assert.equal(pending.filter(p=>p.token===items[1].token).length,1,'do not duplicate provider requests');
+    if(artifacts)await page.screenshot({path:path.join(artifacts,'immediate-selected-document.png'),animations:'disabled'});
+    if(items[2]&&!items[2].documentation){
+     await page.keyboard.press('ArrowDown');await active.filter({hasText:items[2].label}).waitFor();
+     await details(page).filter({hasText:items[2].detail}).waitFor({timeout:3000});
+     const third=await awaitPending(items[2].token);third.reply();await page.waitForTimeout(150);
+     assert(!(await details(page).innerText()).includes(items[1].documentation),'no previous or invented docs for a provider row without documentation');
+    }
+    // Preserve Monaco's ordinary pointer selection/acceptance, rather than
+    // intercepting row clicks for the documentation panel.
+    await list.locator('.monaco-list-row').filter({hasText:items[1].label}).click();
+    await list.waitFor({state:'hidden'});await page.locator('.view-line').filter({hasText:'System.'+items[1].label}).first().waitFor();
+   }else{
+    first.reply();await details(page).filter({hasText:items[0].documentation}).waitFor({timeout:5000});
+   }
+   if(mode==='manual')await page.keyboard.press('Escape');await list.waitFor({state:'hidden'});
+   assert.equal(await details(page).count(),0);
+   assert.deepEqual(errors,[]);
+   console.log('PASS selected completion details '+mode+': initial real provider signature before resolve, actual selected doc after reply, native dismissal');
+  }finally{await context.close();}
+ }
+}
+module.exports={immediateSelectedDetails};
+if(require.main===module)(async()=>{
+ const {createServer}=await import('vite'),{default:react}=await import('@vitejs/plugin-react');
+ const root=path.resolve(__dirname,'..'),dependencies=fs.realpathSync(path.join(root,'node_modules'));
+ const cacheDir=fs.mkdtempSync(path.join(os.tmpdir(),'smartcourse-immediate-docs-'));
+ const artifacts=process.env.SMARTCOURSE_EDITOR_ARTIFACT_DIR;if(artifacts)fs.mkdirSync(artifacts,{recursive:true});
+ const vite=await createServer({configFile:false,root,cacheDir,plugins:[fixturePlugin,react()],optimizeDeps:{entries:['tests/code_editor_mock.html']},server:{host:'127.0.0.1',port:0,hmr:false,fs:{allow:[root,dependencies]}}});
+ let browser;
+ try{await vite.listen();browser=await chromium.launch({headless:true,...(process.env.SMARTCOURSE_CHROMIUM_EXECUTABLE?{executablePath:process.env.SMARTCOURSE_CHROMIUM_EXECUTABLE}:{})});
+  await immediateSelectedDetails(browser,'http://127.0.0.1:'+vite.httpServer.address().port,artifacts);
+ }finally{await browser?.close();await vite.close();fs.rmSync(cacheDir,{force:true,recursive:true});}
+})().catch(e=>{console.error(e);process.exitCode=1;});

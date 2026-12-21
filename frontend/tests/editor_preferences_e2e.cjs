@@ -6,6 +6,7 @@ const path=require('node:path');
 const {chromium}=require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE||'playwright');
 const {variants,fixturePlugin,actualAttempt,goToEntry,hasEditorText}=require('./code_editor_viewport_e2e.cjs');
 
+const {immediateSelectedDetails}=require('./editor_immediate_docs_e2e.cjs');
 const key='smartcourse.editor.display.v1';
 const editorScript={
  name:'editor-preferences-fixture',enforce:'pre',
@@ -371,6 +372,7 @@ async function runCase(browser,base,width,artifacts){
   const base='http://127.0.0.1:'+vite.httpServer.address().port;
   browser=await chromium.launch({headless:true,...(process.env.SMARTCOURSE_CHROMIUM_EXECUTABLE?
    {executablePath:process.env.SMARTCOURSE_CHROMIUM_EXECUTABLE}:{})});
+  await immediateSelectedDetails(browser,base,artifacts);
   for(const width of [1440,320,390])await runCase(browser,base,width,artifacts);
   for(const width of [1440,390])for(const variant of Object.values(variants))for(const auto of [true,false])await hintBehavior(browser,base,width,variant,auto);
  }finally{await browser?.close();await vite.close();fs.rmSync(cacheDir,{force:true,recursive:true});}

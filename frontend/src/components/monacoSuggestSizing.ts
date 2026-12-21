@@ -7,7 +7,15 @@ type SuggestDetails={
  _userSize?:Dimension;
  _placeAtAnchor?:(anchor:DOMRect,size:Dimension,preferAlignAtTop:boolean)=>void;
 };
+type SuggestCompletion={detail?:string;documentation?:unknown};
+type SuggestItem={completion:SuggestCompletion};
+type FocusedSuggestion={item:SuggestItem};
+type SuggestEvent<T>=(listener:(value:T)=>void)=>{dispose:()=>void};
 type SuggestView={
+ onDidFocus?:SuggestEvent<FocusedSuggestion>;
+ getFocusedItem?:()=>FocusedSuggestion|undefined;
+ _isDetailsVisible?:()=>boolean;
+ showDetails?:(loading:boolean)=>void;
  getLayoutInfo?:()=>SuggestLayout;
  _details?:SuggestDetails;
 };
@@ -76,4 +84,37 @@ export function installWideSuggestions(instance:editor.IStandaloneCodeEditor,hos
   if(idle!==undefined)view.cancelIdleCallback(idle);
   restore?.();
  };
+}
+
+// Monaco 0.52 waits for completionItem/resolve before showing the selected
+// row's details (and renders its loading-only UI after 250ms). Display any
+// real initial detail/doc immediately, then let Monaco's own cancelable
+// resolution replace it with the selected provider's full documentation.
+// Never issue a second resolve or move the focus/selection ourselves.
+export function installImmediateSuggestionDetails(instance:editor.IStandaloneCodeEditor){
+ const controller=instance.getContribution('editor.contrib.suggestController') as unknown as
+  {widget?:{value?:SuggestView};model?:{onDidTrigger?:SuggestEvent<unknown>}}|null;
+ if(!controller?.model?.onDidTrigger)return ()=>{};
+ let dispose:(()=>void)|undefined;
+ // The controller's existing trigger listener creates its idle widget first.
+ // Attach only when suggestions are used, not during editor cold start.
+ const trigger=controller.model.onDidTrigger(()=>{
+  if(dispose)return;
+  const widget=controller.widget?.value;
+  if(!widget?.onDidFocus||!widget.getFocusedItem||!widget._isDetailsVisible||!widget.showDetails)return;
+  const show=widget.showDetails;
+  const hasDetail=(item:SuggestItem|undefined)=>!!(item?.completion.detail||item?.completion.documentation);
+  const display=function(this:SuggestView,loading:boolean){
+   // Keep the selected row's genuine information visible while resolving.
+   // When there is no provider detail yet, retain Monaco's native loading UI.
+   show.call(this,loading&&!hasDetail(this.getFocusedItem?.()?.item));
+  };
+  widget.showDetails=display;
+  const focused=widget.onDidFocus(({item})=>{
+   if(widget._isDetailsVisible?.()&&widget.getFocusedItem?.()?.item===item)
+    widget.showDetails?.(!hasDetail(item));
+  });
+  dispose=()=>{focused.dispose();if(widget.showDetails===display)widget.showDetails=show;};
+ });
+ return ()=>{trigger.dispose();dispose?.();};
 }

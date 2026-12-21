@@ -27,7 +27,7 @@ import EditorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker';
 import {EDITOR_FONTS,useEditorPreferences} from '../lib/editorPreferences';
 import type {EngineProps} from './CodeEditor';
 import './monacoHelpSizing.css';
-import {installWideSuggestions} from './monacoSuggestSizing';
+import {installImmediateSuggestionDetails,installWideSuggestions} from './monacoSuggestSizing';
 import {useMonacoStaticDiagnostics} from '../lib/monacoStaticDiagnostics';
 import {sourceCompletions} from './javaCompletions';
 
@@ -197,6 +197,7 @@ export default memo(function DesktopCodeEditor({positions,semantic,filename,comm
   const signatureLayout=instance.onDidLayoutChange(sizeSignature);
   sizeSignature();
   const disposeWideSuggestions=installWideSuggestions(instance,host.current);
+  const disposeImmediateDetails=installImmediateSuggestionDetails(instance);
   colored.current=instance.createDecorationsCollection();
   // Monaco emits its selection foreground class only in high-contrast modes.
   // An editor-owned collection naturally follows the real cursor ranges
@@ -260,6 +261,7 @@ export default memo(function DesktopCodeEditor({positions,semantic,filename,comm
    colored.current?.clear();colored.current=null;
    signatureLayout.dispose();
    host.current?.style.removeProperty('--sc-signature-space');
+   disposeImmediateDetails();
    disposeWideSuggestions();
    instance.dispose();
    for(const record of models.current.values())record.model.dispose();
