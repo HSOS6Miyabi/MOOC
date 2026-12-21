@@ -113,7 +113,12 @@ def main():
     def diff(a,b):return {k:[round(b[k][i]-a[k][i],6) for i in range(4)] for k in a}
     with connect() as writer,connect() as reader:
         assert writer.execute('SELECT current_database(),current_user').fetchone()==('sc_batch_job_fixture','sc_fixture')
-        assert writer.execute('SELECT inet_server_addr()::text').fetchone()[0]=='127.0.0.1'
+        # Docker publishes only the host loopback port, while PostgreSQL sees the
+        # current disposable container's separately verified internal address.
+        from ipaddress import IPv4Address
+        expected_server=IPv4Address(os.environ['SC_BATCH_FIXTURE_SERVER_ADDR'])
+        assert expected_server.is_private and not expected_server.is_loopback and not expected_server.is_unspecified
+        assert IPv4Address(writer.execute('SELECT host(inet_server_addr())').fetchone()[0])==expected_server
         assert {'timescaledb','pg_stat_statements'}<=set(x[0] for x in writer.execute('SELECT extname FROM pg_extension'))
         assert 'pg_stat_statements' in writer.execute('SHOW shared_preload_libraries').fetchone()[0]
         assert writer.execute("SELECT count(*) FROM pg_tables WHERE schemaname='public'").fetchone()[0]==0
