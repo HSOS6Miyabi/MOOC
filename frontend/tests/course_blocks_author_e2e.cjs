@@ -87,7 +87,8 @@ async function main(){
    const ctx=await browser.newContext({viewport:{width,height:900},hasTouch:width<600,isMobile:width<600,deviceScaleFactor:1});
    const page=await ctx.newPage(),panics=[],writes=[],uploads=[],unexpected=[];
    page.setDefaultTimeout(30000);page.on('pageerror',e=>panics.push(e.message));
-   let listing=[{...legacyItem}],allowSave=false;
+   let listing=[{...legacyItem}],allowSave=false,uploadMode='hold',releaseUpload;
+   const uploadGate=new Promise(resolve=>releaseUpload=resolve);
    const file={id:assetId,name:'附件说明.txt',url:'/api/v1/assets/'+assetId,media_type:'text/plain',state:'ready',size:5,metadata:{}};
    await page.route('**/api/v1/**',async route=>{
     const req=route.request(),method=req.method(),pathname=new URL(req.url()).pathname;
@@ -95,7 +96,10 @@ async function main(){
     if(method==='GET'&&pathname===baseApi)return route.fulfill({json:{items:listing}});
     if(method==='POST'&&pathname==='/api/v1/storage/uploads')return route.fulfill({json:{mode:'proxy'}});
     if(method==='POST'&&pathname==='/api/v1/assets'){
-     uploads.push(req.postDataBuffer().toString());return route.fulfill({json:file});
+     uploads.push(req.postDataBuffer().toString());
+     if(uploadMode==='hold'){await uploadGate;return route.fulfill({json:file}).catch(()=>{});}
+     if(uploadMode==='fail')return route.fulfill({status:500,json:{error:'fixture doc failure'}});
+     return route.fulfill({json:file});
     }
     if(method==='GET'&&pathname==='/api/v1/assets/'+assetId+'/metadata')return route.fulfill({json:file});
     if(method==='PATCH'&&pathname===baseApi+'/fixture-item'){
@@ -127,9 +131,35 @@ async function main(){
    await video.getByLabel('视频播放链接').fill('https://example.invalid/fixture.mp4');
    await page.getByRole('button',{name:'添加文档',exact:true}).click();
    const doc=label(cards,'document');
-   await doc.locator('input[type=file]').setInputFiles({name:'notes.txt',mimeType:'text/plain',buffer:Buffer.from('hello fixture')});
+   const picker=doc.getByRole('button',{name:'选择文件',exact:true});
+   await picker.focus();await page.waitForFunction(el=>document.activeElement===el&&!el.disabled,await picker.elementHandle());
+   const chooser=page.waitForEvent('filechooser'),pendingUpload=page.waitForRequest(r=>r.method()==='POST'&&new URL(r.url()).pathname==='/api/v1/assets');
+   await picker.press('Enter');
+   const native=await chooser,input=doc.locator('input[type=file]');
+   assert(await native.element().evaluate((el,expected)=>el===expected,await input.elementHandle()),'native chooser must belong to this document block');
+   await native.setFiles({name:'notes.txt',mimeType:'text/plain',buffer:Buffer.from('hello fixture')});
+   await page.waitForFunction(el=>el.value==='',await input.elementHandle());
+   await pendingUpload;
+   const cancelDoc=doc.getByRole('button',{name:'取消上传',exact:true});await cancelDoc.waitFor();await cancelDoc.focus();
+   // Native focus, then wait for the application’s own layout adjustment; do not
+   // artificially scroll the target in the test.
+   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+   const focusHit=await cancelDoc.evaluate(el=>{const r=el.getBoundingClientRect();return {hit:el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)),x:r.x,y:r.y,width:r.width,height:r.height};});
+   assert(focusHit.hit&&focusHit.width>=44&&focusHit.height>=44,'focused document cancellation must not be obscured: '+width+' '+JSON.stringify(focusHit));
+   assert(await page.getByRole('button',{name:'保存内容',exact:true}).isDisabled());
+   if(process.env.SMARTCOURSE_AUTHOR_SCREENSHOTS){
+    fs.mkdirSync(process.env.SMARTCOURSE_AUTHOR_SCREENSHOTS,{recursive:true});
+    await page.screenshot({path:path.join(process.env.SMARTCOURSE_AUTHOR_SCREENSHOTS,'course-document-cancel-'+width+'.png')});
+   }
+   await page.keyboard.press('Space');
+   await doc.getByText('已取消上传，原文件未改变。',{exact:true}).waitFor();
+   uploadMode='fail';releaseUpload();
+   await doc.getByRole('button',{name:'重试',exact:true}).click();
+   await doc.getByText('fixture doc failure',{exact:true}).waitFor();
+   uploadMode='ok';await doc.getByRole('button',{name:'重试',exact:true}).click();
    await doc.getByText('附件说明.txt',{exact:true}).waitFor();
-   assert.equal(uploads.length,1);assert.match(uploads[0],/hello fixture/);
+   assert.equal(uploads.length,3);for(const bytes of uploads)assert.match(bytes,/hello fixture/);
+   console.log('PASS course document cancel focused-hit, failure, retry and same bytes',width,focusHit);
    await page.getByRole('button',{name:'添加代码',exact:true}).click();
    const code=label(cards,'code');
    await code.getByRole('button',{name:'新建文件',exact:true}).click();
