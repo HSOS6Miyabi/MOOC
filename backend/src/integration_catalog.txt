@@ -195,7 +195,7 @@ GET /notifications|Read the authenticated user's messages and unread count||befo
 POST /notifications/{id}/read|Mark the authenticated user's message as read||
 POST /notifications/read-all|Mark all of the authenticated user's messages as read||
 GET /admin/announcement-audiences|List available departments and active classes for targeted announcements||
-GET /admin/announcements|List published announcements and delivery counts||search:string,email:boolean,page:integer,page_size:integer,sort:title/author/recipients/read/sent/created,direction:asc/desc
+GET /admin/announcements|List published announcements and delivery counts||search:string,email:boolean,page:integer,page_size:integer,sort:title/author/recipients/read/sent/created,direction:asc/desc,date_from:string,date_to:string
 POST /admin/announcements|Publish an announcement after explicit confirmation; audience contains roles departments and classes arrays; all_users must be true for an empty audience|title:string!,body:string!,audience:object!,all_users:boolean,send_email:boolean|
 GET /admin/smtp|Read SMTP configuration without its password||
 PATCH /admin/smtp|Configure SMTP with required TLS; omit the password to keep it|enabled:boolean!,url:string!,username:string!,from:string!,password:string,clear_password:boolean|

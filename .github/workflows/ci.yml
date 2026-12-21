@@ -1009,6 +1009,12 @@ jobs:
           SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual/admin-date-filters
         working-directory: frontend
         run: node tests/admin_date_filters_e2e.cjs
+      - name: Verify announcement history compound UTC filters
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual/announcement-date-filters
+        working-directory: frontend
+        run: node tests/announcement_date_filters_e2e.cjs
       - name: Verify question attachment and runtime-data upload interactions
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright

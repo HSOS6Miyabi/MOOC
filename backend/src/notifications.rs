@@ -8,6 +8,7 @@ use axum::{
     http::HeaderMap,
     routing::{get, post},
 };
+use chrono::NaiveDate;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -144,6 +145,8 @@ struct AnnouncementFilter {
     email: Option<bool>,
     sort: Option<String>,
     direction: Option<String>,
+    date_from: Option<NaiveDate>,
+    date_to: Option<NaiveDate>,
 }
 
 async fn announcements(
@@ -152,6 +155,12 @@ async fn announcements(
     Query(q): Query<AnnouncementFilter>,
 ) -> Result<Json<Value>> {
     admin(&app, &headers).await?;
+    if q.date_from
+        .zip(q.date_to)
+        .is_some_and(|(from, to)| from > to)
+    {
+        return Err(bad("发布开始日期不能晚于结束日期"));
+    }
     let page = q.page.unwrap_or(1).clamp(1, 100000);
     let size = q.page_size.unwrap_or(100).clamp(1, 100);
     let search: String = q.search.unwrap_or_default().chars().take(200).collect();
@@ -168,24 +177,28 @@ async fn announcements(
     } else {
         "DESC"
     };
-    let predicate = "strpos(lower(concat_ws(' ',a.title,a.body,u.display_name,u.username)),lower($1))>0 AND ($2::boolean IS NULL OR a.send_email=$2)";
+    let predicate = "strpos(lower(concat_ws(' ',a.title,a.body,u.display_name,u.username)),lower($1))>0 AND ($2::boolean IS NULL OR a.send_email=$2)
+        AND ($3::date IS NULL OR a.created_at>=($3::date::timestamp AT TIME ZONE 'UTC'))
+        AND ($4::date IS NULL OR a.created_at<(($4::date+1)::timestamp AT TIME ZONE 'UTC'))";
     let total: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM site_announcements a JOIN users u ON u.id=a.author_id WHERE {predicate}"))
-        .bind(&search).bind(q.email).fetch_one(&app.db).await?;
+        .bind(&search).bind(q.email).bind(q.date_from).bind(q.date_to).fetch_one(&app.db).await?;
     let projection = "SELECT to_jsonb(a)||jsonb_build_object('author',u.display_name,'author_username',u.username,'author_avatar_asset_id',u.avatar_asset_id,'recipients',s.recipients,'read',s.read,'emails_sent',s.sent,'emails_failed',s.failed,'emails_pending',s.pending,'emails_disabled',s.disabled)";
     let statistics = "CROSS JOIN LATERAL (SELECT count(*) AS recipients,count(*) FILTER(WHERE read_at IS NOT NULL) AS read,count(*) FILTER(WHERE email_status='sent') AS sent,count(*) FILTER(WHERE email_status IN ('failed','skipped')) AS failed,count(*) FILTER(WHERE email_status IN ('pending','sending')) AS pending,count(*) FILTER(WHERE email_status='disabled') AS disabled FROM user_notifications WHERE announcement_id=a.id) s";
     let order = format!("{column} {direction},a.id");
     let sql = if matches!(q.sort.as_deref(), Some("recipients" | "read" | "sent")) {
         format!(
-            "{projection} FROM site_announcements a JOIN users u ON u.id=a.author_id {statistics} WHERE {predicate} ORDER BY {order} LIMIT $3 OFFSET $4"
+            "{projection} FROM site_announcements a JOIN users u ON u.id=a.author_id {statistics} WHERE {predicate} ORDER BY {order} LIMIT $5 OFFSET $6"
         )
     } else {
         format!(
-            "{projection} FROM (SELECT a.* FROM site_announcements a JOIN users u ON u.id=a.author_id WHERE {predicate} ORDER BY {order} LIMIT $3 OFFSET $4) a JOIN users u ON u.id=a.author_id {statistics} ORDER BY {order}"
+            "{projection} FROM (SELECT a.* FROM site_announcements a JOIN users u ON u.id=a.author_id WHERE {predicate} ORDER BY {order} LIMIT $5 OFFSET $6) a JOIN users u ON u.id=a.author_id {statistics} ORDER BY {order}"
         )
     };
     let rows: Vec<Value> = sqlx::query_scalar(&sql)
         .bind(search)
         .bind(q.email)
+        .bind(q.date_from)
+        .bind(q.date_to)
         .bind(size)
         .bind((page - 1) * size)
         .fetch_all(&app.db)
