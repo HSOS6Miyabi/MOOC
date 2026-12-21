@@ -167,7 +167,7 @@ async function teacher(browser,base,width,mode,artifactDir){
 async function studentImport(browser,base,width,artifactDir,restricted=false){
  const mobile=width<500,page=await browser.newPage({viewport:{width,height:mobile?820:850},hasTouch:mobile,isMobile:mobile});
  const starter={name:'Main.java',content:'class Main {}'},imported={name:'Main.java',content:'class Main { /* IMPORTED_FIXTURE */ }'};
- let answers={q1:{files:[starter]}},version=1,imports=0,confirm=false,release;
+ let answers={q1:{files:[starter]}},version=1,imports=0,confirm=false,release,holdNext=false,releaseNext,failNext=false;
  const gate=new Promise(resolve=>{release=resolve;}),errors=[];
  page.on('pageerror',e=>errors.push(e.message));
  page.on('dialog',d=>confirm?d.accept():d.dismiss());
@@ -182,6 +182,8 @@ async function studentImport(browser,base,width,artifactDir,restricted=false){
     imports++;
     assert(request.postDataBuffer()?.includes(Buffer.from('Main.java')),'multipart file name is preserved');
     if(imports===1)await gate;
+    if(holdNext){holdNext=false;await new Promise(resolve=>{releaseNext=resolve;});}
+    if(failNext){failNext=false;return route.fulfill({status:503,json:{error:'合成导入失败'}});}
     return route.fulfill({json:{files:[imported]}}).catch(()=>{});
    }
    return route.fulfill({json:info()});
@@ -198,11 +200,19 @@ async function studentImport(browser,base,width,artifactDir,restricted=false){
   }
   await picker.waitFor({state:'attached'});
   const fixture={name:'Main.java',mimeType:'text/plain',buffer:Buffer.from(imported.content)};
-  await picker.setInputFiles(fixture);
+  const chooseButton=page.getByRole('button',{name:'导入 .java / ZIP',exact:true});
+  async function chooseNative(file){
+   await page.waitForFunction(el=>!el.disabled,await chooseButton.elementHandle());
+   await chooseButton.focus();await page.waitForFunction(el=>document.activeElement===el,await chooseButton.elementHandle());
+   const native=page.waitForEvent('filechooser');await chooseButton.press('Enter');await (await native).setFiles(file);
+   await page.waitForFunction(el=>el.value==='',await picker.elementHandle());
+  }
+  async function requireFocus(target){await page.waitForFunction(el=>document.activeElement===el,await target.elementHandle());}
+  await chooseNative(fixture);
   assert.equal(imports,0,'declining source replacement sends no request');
   confirm=true;
   const pending=page.waitForRequest(r=>r.method()==='POST'&&new URL(r.url()).pathname.endsWith('/import-code'));
-  await picker.setInputFiles(fixture);await pending;
+  await chooseNative(fixture);await pending;
   await page.getByRole('status').filter({hasText:'正在导入 1 个文件'}).waitFor();
   assert(await picker.isDisabled());
   assert(await page.getByRole('button',{name:'运行代码',exact:true}).first().isDisabled());
@@ -214,19 +224,33 @@ async function studentImport(browser,base,width,artifactDir,restricted=false){
   assert(bounds&&bounds.height>=43&&bounds.x>=0&&bounds.x+bounds.width<=width+1);
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
   await page.screenshot({path:path.join(artifactDir,'student-import-'+width+'-pending.png'),animations:'disabled'});
-  await cancel.click();
+  await cancel.focus();await page.keyboard.press('Space');
   await page.getByText('已取消导入，原源码保留。',{exact:true}).waitFor();
   release();
   assert(!(await editor.innerText()).includes('IMPORTED_FIXTURE'));
+  await requireFocus(chooseButton);
   await page.waitForFunction(()=>{const input=document.querySelector('input[aria-label="导入 .java / ZIP"]');return input&&!input.disabled;});
-  await picker.setInputFiles(fixture);
+  await chooseNative(fixture);
   await page.getByText('源码已导入。',{exact:true}).waitFor();
   await page.waitForFunction(()=>[...document.querySelectorAll('.cm-content,.monaco-editor .view-lines')].some(el=>el.textContent?.includes('IMPORTED_FIXTURE')));
   assert.equal(imports,2,'same file can be reselected after cancellation');
+  // Successful upload remounts the workspace; its replacement chooser is still the logical focus target.
+  await requireFocus(chooseButton);
+  await page.screenshot({path:path.join(artifactDir,'student-import-'+width+'-focus.png'),animations:'disabled'});
+  // A legitimate failed retry retains the imported source and restores only the initiating chooser.
+  failNext=true;await chooseNative(fixture);await page.getByText('合成导入失败',{exact:true}).waitFor();await requireFocus(chooseButton);
+  assert((await editor.innerText()).includes('IMPORTED_FIXTURE'));
+  // Deliberately moving to a separate ordinary input must survive completion and workspace remount.
+  holdNext=true;releaseNext=undefined;await chooseNative(fixture);
+  await page.getByRole('status').filter({hasText:'正在导入 1 个文件'}).waitFor();
+  for(let i=0;i<100&&!releaseNext;i++)await new Promise(resolve=>setTimeout(resolve,50));assert.equal(typeof releaseNext,'function');
+  const outside=page.getByPlaceholder('输入公开样例或自己的调试数据');await outside.focus();await requireFocus(outside);releaseNext();
+  await page.getByText('源码已导入。',{exact:true}).waitFor();await page.waitForFunction(el=>!el.disabled,await chooseButton.elementHandle());
+  await requireFocus(outside);assert.equal(imports,4);
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
   await page.screenshot({path:path.join(artifactDir,'student-import-'+width+'-completed.png'),animations:'disabled'});
   assert.deepEqual(errors,[]);
- }finally{release();await page.close();}
+ }finally{release();releaseNext?.();await page.close();}
 }
 
 async function main(){
