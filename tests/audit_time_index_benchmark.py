@@ -86,30 +86,38 @@ def summarize(container,out,case,mode,sql,params,values,kind='read',rounds=12):
         commands.extend([r'\echo __'+arm.upper()+'_PLAN__','EXPLAIN (ANALYZE, BUFFERS, WAL, TIMING OFF, FORMAT JSON) '+execute(arm)+';',r'\echo __'+arm.upper()+'_PLAN_END__'])
         if kind=='delete':commands.extend(['ROLLBACK TO SAVEPOINT audit_fixture;','RELEASE SAVEPOINT audit_fixture;'])
     if kind=='read':commands.extend([both+';',comp+';',both+';',comp+';'])
-    commands.extend(['SELECT pg_stat_statements_reset();',r'\timing on']);seq={'both':0,'compound':0}
+    # PostgreSQL can normalize both otherwise-identical list query shapes to one query ID.
+    # Use an isolated PGSTAT sample for each labeled ABBA execution instead of guessing the arm
+    # from retained query text. The reset and stats read occur outside the timed SQL statement.
+    seq={'both':0,'compound':0}
+    stats_sql="""SELECT COALESCE(jsonb_agg(jsonb_build_object('calls',calls,'total_exec_time',total_exec_time,'mean_exec_time',mean_exec_time,'shared_blks_hit',shared_blks_hit,'shared_blks_read',shared_blks_read,'wal_records',wal_records,'wal_fpi',wal_fpi,'wal_bytes',wal_bytes)), '[]'::jsonb) FROM pg_stat_statements WHERE (query ILIKE '%audit_both%' OR query ILIKE '%audit_compound%') AND query NOT ILIKE '%pg_stat_statements%' AND calls>=1;"""
     for block in range(rounds):
         for arm in (('both','compound','compound','both') if block%2==0 else ('compound','both','both','compound')):
             seq[arm]+=1;v=[seq[arm]] if kind=='insert' else values
             if kind=='delete':commands.append('SAVEPOINT audit_fixture;')
-            commands.extend([r'\echo __ARM__ '+arm,execute(arm,v)+';'])
+            commands.extend(['SELECT pg_stat_statements_reset();',r'\timing on',r'\echo __ARM__ '+arm,execute(arm,v)+';',r'\timing off',r'\echo __PGSTAT_GROUP__ '+arm,stats_sql,r'\echo __PGSTAT_GROUP_END__'])
             if kind=='delete':commands.extend([r'\echo __AUX__','ROLLBACK TO SAVEPOINT audit_fixture;','RELEASE SAVEPOINT audit_fixture;'])
-    calls=rounds*2
-    commands.extend([r'\timing off',r'\echo __PGSTAT__',f"""SELECT COALESCE(jsonb_agg(jsonb_build_object('arm',CASE WHEN query ILIKE '%audit_both%' THEN 'both' ELSE 'compound' END,'calls',calls,'total_exec_time',total_exec_time,'mean_exec_time',mean_exec_time,'shared_blks_hit',shared_blks_hit,'shared_blks_read',shared_blks_read,'wal_records',wal_records,'wal_fpi',wal_fpi,'wal_bytes',wal_bytes)), '[]'::jsonb) FROM pg_stat_statements WHERE (query ILIKE '%audit_both%' OR query ILIKE '%audit_compound%') AND query NOT ILIKE '%pg_stat_statements%' AND calls>={calls};""",r'\echo __PGSTAT_END__','COMMIT;'])
+    calls=rounds*2;commands.append('COMMIT;')
     output=psql(container,'\n'.join(commands)+'\n');(out/f'{mode}-{case}.log').write_text(output,encoding='utf8')
     equal=None
     if kind in ('read','delete'):
         a=capture(output,'__BOTH_RESULT__','__BOTH_RESULT_END__');b=capture(output,'__COMPOUND_RESULT__','__COMPOUND_RESULT_END__');assert a==b,(mode,case,'mismatched results');equal=len(a.splitlines()) if kind=='read' and case.startswith('list') else int(a)
     plans={arm:json.loads(capture(output,'__'+arm.upper()+'_PLAN__','__'+arm.upper()+'_PLAN_END__')) for arm in q}
     (out/f'{mode}-{case}-plans.json').write_text(json.dumps(plans,indent=2),encoding='utf8')
-    pgstat=json.loads(capture(output,'__PGSTAT__','__PGSTAT_END__'));assert {r['arm'] for r in pgstat}==set(q),(case,'missing pgstat',pgstat)
+    groups=re.findall(r'^__PGSTAT_GROUP__ (both|compound)\s*\n(.*?)\n__PGSTAT_GROUP_END__\s*$',output,re.MULTILINE|re.DOTALL)
+    assert len(groups)==2*calls,(case,'missing per-execution PGSTAT groups',len(groups))
+    grouped={arm:[] for arm in q}
+    for arm,raw in groups:
+        entries=json.loads(raw);assert sum(x['calls'] for x in entries)==1,(case,arm,'ambiguous isolated stats',entries)
+        grouped[arm].extend(entries)
     metrics={}
     for arm in q:
-        stat=[r for r in pgstat if r['arm']==arm];n=sum(x['calls'] for x in stat);assert n==calls,(case,arm,n,calls)
+        stat=grouped[arm];n=sum(x['calls'] for x in stat);assert n==calls,(case,arm,n,calls)
         total=sum(x['total_exec_time'] for x in stat);metrics[arm]={'calls':n,'mean_exec_ms':total/n,'total_exec_ms':total,'shared_hit_blocks':sum(x['shared_blks_hit'] for x in stat),'shared_read_blocks':sum(x['shared_blks_read'] for x in stat),'wal_bytes':sum(x['wal_bytes'] for x in stat),'wal_records':sum(x['wal_records'] for x in stat),'wal_fpi':sum(x['wal_fpi'] for x in stat)}
     timing={arm:[] for arm in q};arm=None
     for line in output.splitlines():
         if line.startswith('__ARM__ '):arm=line.split()[-1]
-        elif line.startswith('__AUX__') or line.startswith('__PGSTAT__'):arm=None
+        elif line.startswith('__AUX__') or line.startswith('__PGSTAT_GROUP__'):arm=None
         elif arm and (m:=re.match(r'Time: ([0-9.]+) ms',line)):
             timing[arm].append(float(m.group(1)));arm=None
     for arm,values_ in timing.items():
