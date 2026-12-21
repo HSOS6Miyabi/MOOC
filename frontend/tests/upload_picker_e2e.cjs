@@ -71,18 +71,29 @@ const output=process.env.SMARTCOURSE_EDITOR_ARTIFACT_DIR||process.env.SMARTCOURS
    assert.equal(await drop(doc.locator('.upload-picker')),true);assert.equal((await received()).document.length,3);
    await page.getByRole('button',{name:'切换禁用'}).click();
   });
+  const assertErrorContrast=async()=>{
+   const contrast=await doc.getByRole('alert').evaluate(el=>{
+    const canvas=document.createElement('canvas');canvas.width=canvas.height=1;const ctx=canvas.getContext('2d',{willReadFrequently:true});
+    function rgba(color){ctx.clearRect(0,0,1,1);ctx.fillStyle=color;ctx.fillRect(0,0,1,1);return [...ctx.getImageData(0,0,1,1).data];}
+    const layers=[];for(let node=el;node;node=node.parentElement){const color=rgba(getComputedStyle(node).backgroundColor);layers.push(color);if(color[3]===255)break;}
+    const bg=layers.reverse().reduce((base,layer)=>layer.slice(0,3).map((v,i)=>v*layer[3]/255+base[i]*(1-layer[3]/255)),[255,255,255]);
+    const foreground=rgba(getComputedStyle(el).color),fg=foreground.slice(0,3).map((v,i)=>v*foreground[3]/255+bg[i]*(1-foreground[3]/255));
+    function lum(rgb){const linear=rgb.map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;});return .2126*linear[0]+.7152*linear[1]+.0722*linear[2];}
+    const a=lum(fg),b=lum(bg);return {ratio:(Math.max(a,b)+.05)/(Math.min(a,b)+.05),fg,bg};
+   });assert(contrast.ratio>=4.5,'picker error contrast '+JSON.stringify(contrast));
+  };
   await check('desktop/mobile layout and focus target sizes',async()=>{
    for(const width of [1440,390,320]){
     await page.setViewportSize({width,height:900});
     await page.evaluate(()=>document.documentElement.scrollTop=0);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
     for(const b of await page.locator('.upload-picker-button').all()){const box=await b.boundingBox();assert.ok(box&&box.height>=44);}
-    await page.screenshot({path:path.join(output,'upload-picker-light-'+width+'.png'),fullPage:true});
+    await assertErrorContrast();await doc.locator('.upload-picker').hover();await assertErrorContrast();await page.screenshot({path:path.join(output,'upload-picker-light-'+width+'.png'),fullPage:true});
    }
    await page.getByRole('button',{name:'切换主题'}).click();await page.waitForFunction(()=>document.documentElement.dataset.theme==='dark');
    for(const width of [1440,390,320]){
     await page.setViewportSize({width,height:900});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
-    await page.screenshot({path:path.join(output,'upload-picker-dark-'+width+'.png'),fullPage:true});
+    await assertErrorContrast();await doc.locator('.upload-picker').hover();await assertErrorContrast();await page.screenshot({path:path.join(output,'upload-picker-dark-'+width+'.png'),fullPage:true});
    }
   });
   assert.deepEqual(unexpected,[],'fixture made a non-loopback request');assert.deepEqual(errors,[],'browser runtime errors');

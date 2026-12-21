@@ -168,8 +168,8 @@ async function main(){
    }
    await save.click();await page.getByRole('alert').filter({hasText:'有较新的版本'}).waitFor();
    assert.deepEqual(await ids(page),expectedOrder);
-   await page.waitForFunction(key=>Boolean(localStorage.getItem(key)),draftKey);
    const local=await page.evaluate(key=>JSON.parse(localStorage.getItem(key)),draftKey);
+   assert(local,'the current draft is retained immediately after a conflict');
    assert.deepEqual(local.value.blocks.map(b=>b.id),expectedOrder);
    allowSave=true;await save.click();
    await page.getByText(shared?'资料已保存。':'课程已保存。',{exact:true}).waitFor();
@@ -183,6 +183,19 @@ async function main(){
    const sources=payload.blocks.find(b=>b.kind==='code');
    assert.equal(sources.entrypoint,'helper/Example.py');assert.deepEqual(sources.files.map(f=>f.name),['Main.java','helper/Example.py']);
    assert.equal(sources.files[1].content,'print(42)');assert.equal(await page.evaluate(key=>localStorage.getItem(key),draftKey),null);
+   if(width===390){
+    await page.getByRole('button',{name:'编辑',exact:true}).click();
+    await page.evaluate(key=>{const original=Storage.prototype.setItem;window.__restoreDraftStorage=()=>{Storage.prototype.setItem=original;};Storage.prototype.setItem=function(k,v){if(k===key)throw new DOMException('fixture storage quota','QuotaExceededError');return original.call(this,k,v);};},draftKey);
+    const title=page.getByRole('textbox',{name:'标题',exact:true});await title.fill('本地写入失败仍在线保存');
+    allowSave=false;await page.getByRole('button',{name:'保存内容',exact:true}).click();
+    await page.getByRole('alert').filter({hasText:'有较新的版本'}).waitFor();
+    await page.getByText(/浏览器无法保存本地草稿/).waitFor();assert.equal(await title.inputValue(),'本地写入失败仍在线保存');
+    assert.equal(writes.length,3);assert.equal(writes[2].expected_content_revision,10);
+    allowSave=true;await page.getByRole('button',{name:'保存内容',exact:true}).click();
+    await page.getByText(shared?'资料已保存。':'课程已保存。',{exact:true}).waitFor();
+    assert.equal(writes.length,4);assert.equal(writes[3].title,'本地写入失败仍在线保存');
+    await page.evaluate(()=>window.__restoreDraftStorage());
+   }
    await page.getByRole('button',{name:'添加内容',exact:true}).click();
    assert.equal(await page.locator('.course-block-card').count(),0,'new content does not force a Markdown block');
    await page.getByRole('button',{name:'添加视频',exact:true}).click();

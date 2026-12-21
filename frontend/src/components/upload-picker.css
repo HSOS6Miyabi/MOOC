@@ -8,7 +8,7 @@
  --upload-active:var(--workspace-theme-active,#edf4ff);
  display:grid;gap:8px;box-sizing:border-box;min-width:0;max-width:100%;
  padding:12px;border:1px dashed var(--upload-border);border-radius:12px;
- background:var(--upload-bg);color:var(--upload-fg);transition:background-color .15s,border-color .15s;
+ background:var(--upload-bg);color:var(--upload-fg);transition:border-color .15s;
 }
 .upload-picker-content{display:flex;align-items:center;gap:12px;min-width:0;flex-wrap:wrap}
 .upload-picker-copy{display:grid;gap:3px;min-width:0;flex:1 1 155px;overflow-wrap:anywhere}
@@ -29,6 +29,7 @@
  border-color:var(--upload-accent);background:var(--upload-active)}
 .upload-picker-disabled .upload-picker-button{cursor:not-allowed;opacity:.58}
 .upload-picker-error{color:var(--error,#b42318);overflow-wrap:anywhere;font-size:.82rem}
+:root[data-theme=dark] .upload-picker-error{color:#fca5a5}
 .upload-picker-compact{border:0;background:transparent;padding:0;display:inline-grid;width:auto}
 .upload-picker-compact .upload-picker-content{flex-wrap:wrap;gap:8px}
 .upload-picker-compact:not(.upload-picker-disabled):hover{background:transparent}

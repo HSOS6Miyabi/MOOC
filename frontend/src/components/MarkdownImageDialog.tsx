@@ -309,6 +309,7 @@ function ImageForm({launch,edit}:{
      <input id={id+'-title'} maxLength={160} value={tooltip} onChange={event=>setTooltip(event.target.value)} placeholder="鼠标悬停时显示"/>
     </label>
    </fieldset>
+   <div className="markdown-image-bottom">
    {activity&&<div className="markdown-image-progress">
     <div role="status" aria-live="polite" id={id+'-progress'}>
      {jobText[activity.phase]}{activity.total>1?'（'+activity.current+'/'+activity.total+'）':''}
@@ -323,6 +324,7 @@ function ImageForm({launch,edit}:{
     <button ref={cancelButton} type="button" className="secondary" onClick={activity?stop:dismiss}>{activity?'取消上传':'取消'}</button>
     <button type="submit" disabled={!!activity}>{activity?'正在处理…':retry?'重试上传':edit?'保存图片':'插入图片'}</button>
    </footer>
+   </div>
   </form>
  </Modal>;
 }
