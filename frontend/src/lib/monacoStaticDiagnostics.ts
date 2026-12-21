@@ -1,6 +1,7 @@
 import {useLayoutEffect,type RefObject} from 'react';
 import * as monaco from 'monaco-editor/esm/vs/editor/editor.api';
 import type {StaticFinding,StaticJump,StaticSnapshot} from './staticCodeDiagnostics';
+import {staticDiagnosticTooltip} from './staticDiagnosticMessages';
 const OWNER='smartcourse-static-diagnostics';
 const severity={
  1:monaco.MarkerSeverity.Error,2:monaco.MarkerSeverity.Warning,
@@ -16,7 +17,7 @@ export function useMonacoStaticDiagnostics(ref:RefObject<monaco.editor.IStandalo
   const clear=()=>{if(!model.isDisposed())monaco.editor.setModelMarkers(model,OWNER,[]);};
   if(!snapshot||model.getValue(monaco.editor.EndOfLinePreference.LF)!==snapshot.text){clear();return;}
   monaco.editor.setModelMarkers(model,OWNER,snapshot.findings.map(item=>({
-   ...range(item),severity:severity[item.severity],message:item.message,
+   ...range(item),severity:severity[item.severity],message:staticDiagnosticTooltip(item.message),
   })));
   // Clear immediately on a model transaction, before React acknowledges the text.
   const edit=model.onDidChangeContent(clear);
