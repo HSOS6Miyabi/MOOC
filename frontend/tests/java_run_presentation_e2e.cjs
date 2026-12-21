@@ -213,6 +213,16 @@ async function studentImport(browser,base,width,artifactDir,restricted=false){
     disconnect(){super.disconnect();this.targets.clear();active.delete(this);}
    };
    window.__ordinaryImportObserverState=()=>({active:active.size,created});
+   // Bounded diagnostics for this ordinary synthetic fixture only; never record DOM text or input values.
+   const focusEvents=[],ids=new WeakMap();let nextId=0;
+   const describeFocus=el=>{if(!(el instanceof Element))return null;if(!ids.has(el))ids.set(el,++nextId);return {
+    id:ids.get(el),tag:el.tagName,classes:typeof el.className==='string'?el.className.slice(0,96):'',connected:el.isConnected,disabled:!!el.disabled
+   };};
+   const captureFocus=(kind,target)=>{focusEvents.push({at:Math.round(performance.now()),kind,target:describeFocus(target),active:describeFocus(document.activeElement),documentFocused:document.hasFocus(),visibility:document.visibilityState});if(focusEvents.length>48)focusEvents.shift();};
+   document.addEventListener('focusin',event=>captureFocus('focusin',event.target));
+   document.addEventListener('focusout',event=>captureFocus('focusout',event.target));
+   window.addEventListener('focus',()=>captureFocus('window-focus',null));window.addEventListener('blur',()=>captureFocus('window-blur',null));
+   window.__ordinaryImportFocusEvidence=expected=>({documentFocused:document.hasFocus(),visibility:document.visibilityState,expected:describeFocus(expected),active:describeFocus(document.activeElement),exact:!!expected&&document.activeElement===expected,currentPickers:[...document.querySelectorAll('.java-import-actions .upload-picker-button')].slice(0,4).map(describeFocus),events:focusEvents.slice()});
   });
   await page.goto(base+'/tests/code_editor_mock.html?attempt=1');
   const editor=page.locator(mobile?'.cm-content':'.monaco-editor .view-lines').first();
@@ -236,7 +246,14 @@ async function studentImport(browser,base,width,artifactDir,restricted=false){
   async function chooseNative(file){
    await page.bringToFront();await chooseButton.waitFor({state:'visible'});
    await page.waitForFunction(el=>el.isConnected&&!el.disabled,await chooseButton.elementHandle());
-   await chooseButton.focus();await page.waitForFunction(el=>document.hasFocus()&&el.isConnected&&document.activeElement===el&&!el.disabled,await chooseButton.elementHandle());
+   await chooseButton.focus();const expected=await chooseButton.elementHandle();
+   try{await page.waitForFunction(el=>document.hasFocus()&&el.isConnected&&document.activeElement===el&&!el.disabled,expected);}
+   catch(error){
+    try{console.error('ORDINARY_IMPORT_FOCUS_EVIDENCE '+JSON.stringify({width,evidence:await page.evaluate(el=>window.__ordinaryImportFocusEvidence(el),expected)}));}
+    catch{try{console.error('ORDINARY_IMPORT_FOCUS_EVIDENCE '+JSON.stringify({width,expectedUnavailable:true,evidence:await page.evaluate(()=>window.__ordinaryImportFocusEvidence(null))}));}catch{console.error('ORDINARY_IMPORT_FOCUS_EVIDENCE unavailable');}}
+    try{await page.screenshot({path:path.join(artifactDir,'ordinary-import-focus-failed-'+width+'.png'),animations:'disabled',timeout:5000});}catch{console.error('ordinary import focus screenshot unavailable');}
+    throw error;
+   }
    const [native]=await Promise.all([page.waitForEvent('filechooser'),chooseButton.press('Enter')]);
    assert.equal(await native.element().evaluate((el,expected)=>el===expected,await picker.elementHandle()),true,'native chooser belongs to ordinary source import input');
    await native.setFiles(file);
