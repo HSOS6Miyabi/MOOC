@@ -128,9 +128,19 @@ async function importFile(page,filename,buffer,expected){
  const picker=d.locator('.upload-picker'),input=d.getByLabel('选择导入文件');
  assert.equal(await input.getAttribute('accept'),'.xlsx,.csv');
  assert.ok(await input.isHidden(),'native import input is hidden');
- async function choose(payload){
-  const opened=page.waitForEvent('filechooser');await picker.getByRole('button',{name:'选择文件',exact:true}).click();await (await opened).setFiles(payload);
+ const chooseButton=picker.getByRole('button',{name:'选择文件',exact:true});
+ async function openNative(payload){
+  await page.bringToFront();await chooseButton.focus();
+  await page.waitForFunction(el=>document.hasFocus()&&document.activeElement===el&&!el.disabled,await chooseButton.elementHandle());
+  const opened=page.waitForEvent('filechooser');await chooseButton.press('Enter');
+  const native=await opened;assert(await native.element().evaluate((el,expected)=>el===expected,await input.elementHandle()),'keyboard opens this import dialog native input');
+  await native.setFiles(payload);await page.waitForFunction(el=>el.value==='',await input.elementHandle());
   assert.equal(await input.inputValue(),'','native import selection clears for retry');
+ }
+ async function choose(payload){
+  await openNative(payload);
+  await page.waitForFunction(el=>!el.disabled,await chooseButton.elementHandle());
+  assert.ok(await chooseButton.evaluate(el=>document.activeElement===el),'keyboard file selection retains usable picker focus');
  }
  if(filename.endsWith('.xlsx')){
   await choose({name:'invalid.txt',mimeType:'text/plain',buffer:Buffer.from('synthetic fixture')});
@@ -145,8 +155,20 @@ async function importFile(page,filename,buffer,expected){
  await picker.getByText(filename,{exact:true}).waitFor();
  await d.getByText(new RegExp('共 '+expected+' 条记录')).waitFor();
  if(filename.endsWith('.csv')){
+  await openNative([]);
+  await d.getByText(new RegExp('共 '+expected+' 条记录')).waitFor();
   await choose(payload);
   await d.getByText(new RegExp('共 '+expected+' 条记录')).waitFor();
+  // Hold only this synthetic read while moving keyboard focus within the dialog.
+  await page.evaluate(name=>{const original=File.prototype.arrayBuffer;File.prototype.arrayBuffer=async function(){if(this.name===name){File.prototype.arrayBuffer=original;await new Promise(resolve=>{window.releaseSyntheticImportRead=resolve;});}return original.call(this);};},filename);
+  await openNative(payload);
+  await page.waitForFunction(()=>typeof window.releaseSyntheticImportRead==='function');
+  assert.ok(await chooseButton.isDisabled(),'picker is disabled during read');
+  const other=d.getByLabel('统一所属组织机构');await other.focus();
+  await page.evaluate(()=>{window.releaseSyntheticImportRead();delete window.releaseSyntheticImportRead;});
+  await page.waitForFunction(el=>!el.disabled,await chooseButton.elementHandle());
+  await d.getByText(new RegExp('共 '+expected+' 条记录')).waitFor();
+  assert.ok(await other.evaluate(el=>document.activeElement===el),'reading must not steal another control focus');
  }
  await d.getByLabel('统一所属组织机构').locator('option[value="'+organization+'"]').waitFor({state:'attached'});
  await d.getByLabel('统一所属组织机构').selectOption(organization);

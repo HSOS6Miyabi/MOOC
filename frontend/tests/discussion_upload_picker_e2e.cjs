@@ -15,11 +15,11 @@ async function main(){
   for(const width of [320,390,1440]){
    const context=await browser.newContext({viewport:{width,height:850}}),page=await context.newPage();
    page.setDefaultTimeout(15000);
-   let posts=0,direct=0,mode='ok',releaseHold=null;
+   let posts=0,direct=0,mutations=0,mode='ok',releaseHold=null;
    const scopes=[];
    await page.route('**/api/v1/**',async route=>{
     const req=route.request(),url=new URL(req.url()),p=url.pathname;
-    if(p==='/api/v1/classes/fixture-class/comments')return json(route,200,{items:[],attachment_max_bytes:1024,more:false,next_before:null});
+    if(p==='/api/v1/classes/fixture-class/comments'){if(req.method()!=='GET')mutations++;return json(route,200,{items:[],attachment_max_bytes:1024,more:false,next_before:null});}
     if(p==='/api/v1/me')return json(route,200,{upload_max_mib:1});
     if(p==='/api/v1/storage/uploads'&&req.method()==='POST'){
      direct++;
@@ -30,6 +30,7 @@ async function main(){
      posts++;scopes.push(url.searchParams.get('discussion_class_id'));
      const name=/filename="([^"]+)"/.exec(req.postDataBuffer()?.toString('utf8')||'')?.[1]||'fixture.txt';
      if(mode==='hold'){await new Promise(done=>{releaseHold=done});try{await route.abort();}catch{}return;}
+     if(mode==='hold-ok')await new Promise(done=>{releaseHold=done});
      if(mode==='fail'){mode='ok';return json(route,503,{error:{message:'合成上传失败'}});}
      const id='00000000-0000-4000-8000-'+String(posts).padStart(12,'0');
      return json(route,200,{id,url:'/api/v1/assets/'+id,name,media_type:'text/plain',state:'ready',size:5,metadata:{}});
@@ -87,6 +88,40 @@ async function main(){
    assert.equal(await page.getByRole('link',{name:'cancel.txt'}).count(),0);
    assert.equal(posts,4);assert(scopes.every(scope=>scope==='fixture-class'));
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+   // A keyboard-focused transient control must hand focus to a useful surviving target.
+   const draft=page.getByRole('textbox',{name:'讨论内容'});
+   await draft.fill('保留未发布的合成讨论草稿');
+   async function choose(name){
+    await page.bringToFront();await pickButton.waitFor({state:'visible'});await pickButton.focus();
+    await page.waitForFunction(el=>document.hasFocus()&&document.activeElement===el&&!el.disabled,await pickButton.elementHandle());
+    const [native]=await Promise.all([page.waitForEvent('filechooser'),pickButton.press('Enter')]);
+    assert.equal(await native.element().evaluate((el,expected)=>el===expected,await input.elementHandle()),true,'native chooser belongs to discussion attachment input');
+    await native.setFiles(fixture(name));
+   }
+   async function focused(target){await page.waitForFunction(el=>document.activeElement===el,await target.elementHandle());}
+   async function touch(target){const box=await target.boundingBox();assert.ok(box&&box.width>=44&&box.height>=44,JSON.stringify(box));assert.equal(await target.evaluate(el=>{const r=el.getBoundingClientRect();return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));}),true);}
+   mode='hold';releaseHold=null;
+   await choose('cancel-keyboard.txt');
+   const remove=page.getByRole('button',{name:'移除cancel-keyboard.txt',exact:true});
+   await remove.waitFor();for(let i=0;i<100&&!releaseHold;i++)await new Promise(done=>setTimeout(done,50));assert.equal(typeof releaseHold,'function');
+   await remove.focus();await touch(remove);await page.keyboard.press('Space');releaseHold();
+   await focused(pickButton);
+   await page.screenshot({path:path.join(output,'discussion-cancel-focus-'+width+'.png'),animations:'disabled'});
+   mode='fail';await choose('retry-keyboard.txt');
+   const retry=page.getByRole('button',{name:'重试',exact:true});await retry.waitFor();await retry.focus();await touch(retry);
+   // A second failed retry restores its own retry control rather than losing focus.
+   mode='fail';await page.keyboard.press('Enter');await retry.waitFor();await focused(retry);
+   mode='ok';await page.keyboard.press('Enter');
+   const attached=page.getByRole('link',{name:'retry-keyboard.txt',exact:true});await attached.waitFor();await focused(attached);
+   await page.screenshot({path:path.join(output,'discussion-retry-focus-'+width+'.png'),animations:'disabled'});
+   assert.equal(await draft.inputValue(),'保留未发布的合成讨论草稿');
+   assert.equal(posts,8);assert.equal(direct,8);assert(scopes.every(scope=>scope==='fixture-class'));
+   // Moving focus during a retry is intentional; completion must not steal it.
+   mode='fail';await choose('keep-focus.txt');await retry.waitFor();await retry.focus();
+   mode='hold-ok';releaseHold=null;await page.keyboard.press('Enter');
+   for(let i=0;i<100&&!releaseHold;i++)await new Promise(done=>setTimeout(done,50));assert.equal(typeof releaseHold,'function');
+   await draft.focus();releaseHold();await page.getByRole('link',{name:'keep-focus.txt',exact:true}).waitFor();await focused(draft);
+   assert.equal(await draft.inputValue(),'保留未发布的合成讨论草稿');assert.equal(posts,10);assert.equal(direct,10);assert.equal(mutations,0);assert(scopes.every(scope=>scope==='fixture-class'));
    await page.goto(mock+'?readonly=1');
    await page.getByRole('heading',{name:/自由讨论/}).waitFor();
    assert.equal(await page.locator('.comment-compose').count(),0);
