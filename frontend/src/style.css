@@ -1221,3 +1221,11 @@ select:not([multiple]):not([size]){
  .desktop-ai-entry .ai-toggle{display:inline-flex;align-items:center;gap:8px;padding:8px 13px;border-radius:9px;box-shadow:none;white-space:nowrap}
  .ai-widget.ai-desktop-docked:not(.ai-open){display:contents}
 }
+
+/* FAQ, material inventory and conversation history share this pager.
+   Match the other pagers' inline label and 44px targets; wrap whole controls
+   on narrow screens rather than stacking the label above the select. */
+.knowledge-pagination{flex-wrap:wrap;min-width:0;color:var(--workspace-theme-muted,#53677f)}
+.knowledge-pagination>label{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;margin:0}
+.knowledge-pagination>label>select{width:auto;margin:0;min-height:44px}
+.knowledge-pagination>button{min-height:44px}
