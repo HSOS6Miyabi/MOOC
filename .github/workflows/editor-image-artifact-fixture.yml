@@ -62,6 +62,8 @@ jobs:
             --tmpfs /tmp:rw,nosuid,nodev,noexec,size=2g,mode=1777 \
             --mount "type=bind,src=$work/gateway.py,dst=/srv/editor/gateway.py,readonly" \
             --mount "type=bind,src=$PWD/deploy/editor-analysis/test_python_diagnostics_ws.py,dst=/srv/editor/test_python_diagnostics_ws.py,readonly" \
+            --mount "type=bind,src=$PWD/deploy/editor-analysis/test_java_semantic_ws.py,dst=/srv/editor/test_java_semantic_ws.py,readonly" \
+            --mount "type=bind,src=$PWD/deploy/editor-analysis/test_java_semantic.py,dst=/srv/editor/test_java_semantic.py,readonly" \
             --entrypoint python smartcourse/editor-worker:isolated-7a6f38b \
             -B /srv/editor/test_python_diagnostics_ws.py | tee "$out/static-diagnostics.txt"
           printf '%s\n' 'Static fixture runs packaged worker and extracted verified gateway source together on isolated loopback, not a deployed two-container topology.' > "$out/acceptance-scope.txt"
