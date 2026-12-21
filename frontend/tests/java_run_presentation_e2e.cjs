@@ -234,9 +234,12 @@ async function studentImport(browser,base,width,artifactDir,restricted=false){
   const fixture={name:'Main.java',mimeType:'text/plain',buffer:Buffer.from(imported.content)};
   const chooseButton=page.getByRole('button',{name:'导入 .java / ZIP',exact:true});
   async function chooseNative(file){
-   await page.waitForFunction(el=>!el.disabled,await chooseButton.elementHandle());
-   await chooseButton.focus();await page.waitForFunction(el=>document.activeElement===el,await chooseButton.elementHandle());
-   const native=page.waitForEvent('filechooser');await chooseButton.press('Enter');await (await native).setFiles(file);
+   await page.bringToFront();await chooseButton.waitFor({state:'visible'});
+   await page.waitForFunction(el=>el.isConnected&&!el.disabled,await chooseButton.elementHandle());
+   await chooseButton.focus();await page.waitForFunction(el=>document.hasFocus()&&el.isConnected&&document.activeElement===el&&!el.disabled,await chooseButton.elementHandle());
+   const [native]=await Promise.all([page.waitForEvent('filechooser'),chooseButton.press('Enter')]);
+   assert.equal(await native.element().evaluate((el,expected)=>el===expected,await picker.elementHandle()),true,'native chooser belongs to ordinary source import input');
+   await native.setFiles(file);
    await page.waitForFunction(el=>el.value==='',await picker.elementHandle());
   }
   async function requireFocus(target){await page.waitForFunction(el=>document.activeElement===el,await target.elementHandle());}
