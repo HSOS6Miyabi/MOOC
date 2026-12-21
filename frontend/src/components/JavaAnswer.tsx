@@ -1,3 +1,5 @@
+import {withRequestTimeout} from '../lib/requestTimeout';
+import {randomUuid} from '../lib/uuid';
 import {languageOf,runtimes,template} from './programming';
 import JavaWindow from './JavaWindow';
 import {teacherTrial,storedTrial,readTrial} from '../lib/teacherTrial';
@@ -23,12 +25,21 @@ const historyTime=(value?:string)=>{
  const parsed=new Date(value);
  return Number.isFinite(parsed.valueOf())?parsed:null;
 };
+type RunIntent={id:string;attemptId:string;question_id:string;files:JavaFile[];stdin:string};
+type PendingRunRecovery='check'|'retry';
+
 export default memo(function JavaAnswer({navigationView,attemptId,semanticEnabled=false,trialRevision,question,value,onChange,readOnly=false,allowImport=true,allowRun=true,exam=false}:{navigationView?:{selected:string;positions:Map<string,number>};attemptId:string;semanticEnabled?:boolean;trialRevision?:number;question:any;value:any;onChange:(questionId:string,value:{files:JavaFile[]})=>void;readOnly?:boolean;allowImport?:boolean;allowRun?:boolean;exam?:boolean}){
  const {userId}=useContext(CurrentAvatarContext);
  const [runProgress,setRunProgress]=useState<JudgeProgress|null>(null);
  const [runFailure,setRunFailure]=useState(false),[feedbackDismissed,setFeedbackDismissed]=useState(false);
  const [editorInitiated,setEditorInitiated]=useState(false);
  const runInFlight=useRef(false),resumeInFlight=useRef(false);
+ const runRequest=useRef<AbortController|null>(null),pendingRun=useRef<RunIntent|null>(null);
+ const [runRecovery,setRunRecovery]=useState<PendingRunRecovery|null>(null);
+ useEffect(()=>{
+  setRunRecovery(null);
+  return()=>{runRequest.current?.abort();runRequest.current=null;pendingRun.current=null;runInFlight.current=false;};
+ },[attemptId,question.id]);
  const progressId=useId(),toolbarRunButton=useRef<HTMLButtonElement>(null);
  const [resumeBusy,setResumeBusy]=useState(false);
  const [historical,setHistorical]=useState<{source:string;updatedAt?:string}|null>(null);
@@ -111,7 +122,7 @@ export default memo(function JavaAnswer({navigationView,attemptId,semanticEnable
   });
  },[job,attemptId,jobRetry]);
  async function run(input=stdin,expected:string|null=null,origin:'editor'|'external'='external'){
-  if(!allowRun||readOnly||runInFlight.current||resumeInFlight.current||importRequest.current||job)return;
+  if(!allowRun||readOnly||runInFlight.current||resumeInFlight.current||importRequest.current||pendingRun.current||job)return;
   runInFlight.current=true;
   setError('');setStatusUnavailable(false);setHistorical(null);setResult(null);setRunProgress(null);setRunFailure(false);
   setFeedbackDismissed(false);setEditorInitiated(origin==='editor');setExpectedSample(expected);if(input!==stdin)setStdin(input);setBusy(true);
@@ -121,12 +132,61 @@ export default memo(function JavaAnswer({navigationView,attemptId,semanticEnable
     setResult(await teacherTrial(attemptId,{revision:trialRevision,run_question:question.id,question_ids:[question.id],answers:{[question.id]:{files}},stdin:input},()=>{},setRunProgress));
     return;
    }
-   const value=await request(`/attempts/${attemptId}/run`,'POST',{question_id:question.id,files,stdin:input});
-   if(typeof value.job_id!=='string'||!value.job_id)throw new Error('未取得运行任务编号。');
-   handedOff=true;
-   if(typeof value.status==='string')setRunProgress(judgeProgress(value.status));
-   setJob(value.job_id);
+   const intent={id:randomUuid(),attemptId,question_id:question.id,files:files.map(file=>({...file})),stdin:input};
+   pendingRun.current=intent;
+   handedOff=await performRunAction(intent,'submit');
   }catch(e){setRunFailure(true);setError((e as Error).message);}
+  finally{if(!handedOff)runInFlight.current=false;setBusy(false);}
+ }
+
+ async function performRunAction(intent:RunIntent, action:'submit'|'check'):Promise<boolean>{
+  const controller=new AbortController();
+  runRequest.current=controller;
+  const options={signal:controller.signal};
+  function accept(id:unknown,status?:unknown,phase?:unknown){
+   if(typeof id!=='string'||!id)throw new Error('未取得运行任务编号。');
+   if(controller.signal.aborted||pendingRun.current!==intent)return false;
+   pendingRun.current=null;
+   setRunRecovery(null);setRunFailure(false);setError('');
+   if(typeof status==='string')setRunProgress(judgeProgress(status,phase,'java_run'));
+   setJob(id);return true;
+  }
+  async function check(){
+   try{
+    const state=await withRequestTimeout(signal=>request(`/attempts/${attemptId}/jobs/${intent.id}?lookup=run_request`,'GET',undefined,signal),options);
+    if(state?.kind!=='java_run'||judgeProgress(state.status).phase==='unavailable')throw new Error('原运行请求响应格式无效。');
+    return accept(state.id,state.status,state.judge_phase);
+   }catch(error){
+    if(controller.signal.aborted)return false;
+    setRunRecovery(error instanceof ApiError&&error.status===404?'retry':'check');
+    return false;
+   }
+  }
+  try{
+   if(action==='check')return await check();
+   try{
+    const reply=await withRequestTimeout(signal=>request(`/attempts/${attemptId}/run`,'POST',{
+     request_id:intent.id,question_id:intent.question_id,files:intent.files,stdin:intent.stdin
+    },signal),options);
+    return accept(reply?.job_id,reply?.status,reply?.judge_phase);
+   }catch(error){
+    if(controller.signal.aborted)return false;
+    if(error instanceof ApiError&&error.status>=400&&error.status<500&&error.status!==408&&error.status!==409){
+     pendingRun.current=null;setRunRecovery(null);throw error;
+    }
+    setRunRecovery('check');return await check();
+   }
+  }finally{
+   if(runRequest.current===controller)runRequest.current=null;
+  }
+ }
+ async function recoverRun(){
+  const intent=pendingRun.current;
+  if(!intent||intent.attemptId!==attemptId||intent.question_id!==question.id||!runRecovery||!allowRun||readOnly||runInFlight.current||resumeInFlight.current||importRequest.current||job)return;
+  runInFlight.current=true;setBusy(true);setError('');
+  let handedOff=false;
+  try{handedOff=await performRunAction(intent,runRecovery==='check'?'check':'submit');}
+  catch(error){setRunFailure(true);setError((error as Error).message);}
   finally{if(!handedOff)runInFlight.current=false;setBusy(false);}
  }
 
@@ -147,13 +207,13 @@ export default memo(function JavaAnswer({navigationView,attemptId,semanticEnable
   finally{if(importRequest.current===controller){importRequest.current=null;setImporting(false);}}
  }
  const runLabel=trialJUnit?'运行 JUnit 测试':'运行代码';
- const disabledRun=!allowRun||busy||resumeBusy||importing||!!job;
+ const disabledRun=!allowRun||busy||resumeBusy||importing||!!job||!!runRecovery;
  const resultStatus=result&&(trialJUnit?result.verdict??result.status:result.status);
  const resultLabel=resultStatus&&((trialJUnit?trialVerdicts[resultStatus]:undefined)||runVerdicts[resultStatus]||'已取得运行结果');
  const failed=runFailure||resultFailures.has(resultStatus);
- const phase=statusUnavailable?'unavailable':failed?(resultStatus==='cancelled'||runProgress?.phase==='cancelled'?'cancelled':'failed'):
+ const phase=(statusUnavailable||runRecovery)?'unavailable':failed?(resultStatus==='cancelled'||runProgress?.phase==='cancelled'?'cancelled':'failed'):
   runProgress?.phase??(busy?'submitting':job?'checking':result&&!historical?'finished':'idle');
- const phaseLabel=statusUnavailable?'暂时无法读取运行状态':failed?(resultLabel||(runProgress?.terminal?runProgress.label:'运行未完成')):
+ const phaseLabel=runRecovery?(busy?'正在核对原运行请求':runRecovery==='check'?'暂时无法确认是否已提交运行':'尚未查到原运行请求'):statusUnavailable?'暂时无法读取运行状态':failed?(resultLabel||(runProgress?.terminal?runProgress.label:'运行未完成')):
   runProgress?.label??(busy?'正在提交运行请求':job?'已收到运行编号，正在查询状态':result&&!historical?'已取得运行结果':'');
  const Icon=phase==='failed'||phase==='cancelled'||phase==='unavailable'?TriangleAlert:phase==='finished'?Check:
   phase==='queued'?Clock3:phase==='idle'?Play:LoaderCircle;
@@ -187,7 +247,13 @@ export default memo(function JavaAnswer({navigationView,attemptId,semanticEnable
  {previous&&!busy&&<button type="button" className="text-button" disabled={resumeBusy} aria-busy={resumeBusy} onClick={()=>void resumeTrial()}>{resumeBusy?'读取中…':'查看上次试运行结果'}</button>}
  {phaseLabel&&(busy||job)&&<small className="muted run-progress" role="status">{phaseLabel}</small>}
  <ErrorMessage message={error&&exam&&trialRevision===undefined?'操作未完成，请重试或联系教师。':error}/>
-  {statusUnavailable&&job&&!readOnly&&<button type="button" className="secondary" onClick={()=>{setStatusUnavailable(false);setError('');setJobRetry(n=>n+1);}}>重新查询运行状态</button>}
+ {runRecovery&&!readOnly&&allowRun&&<div role="status" className="run-result-context">
+  <span>{runRecovery==='retry'?'同一请求尚未可见；重试只使用原来的代码和输入，不会启动重复任务。':'服务器可能已接收请求。请先查看原请求状态。'}</span>
+  <button type="button" className="secondary" disabled={busy||importing||resumeBusy||!!job} onClick={()=>void recoverRun()}>
+   {runRecovery==='check'?'检查原运行请求':'重试原运行请求'}
+  </button>
+ </div>}
+ {statusUnavailable&&job&&!readOnly&&<button type="button" className="secondary" onClick={()=>{setStatusUnavailable(false);setError('');setJobRetry(n=>n+1);}}>重新查询运行状态</button>}
  {result?.runtime&&<small className="muted">运行环境：{result.runtime.language} {result.runtime.version}{result.runtime.language!=='java'&&result.runtime.jdk_version?' · JDK '+result.runtime.jdk_version:''}</small>}
  {result&&trialJUnit&&<div className="run-output" role="status"><div className="run-result-heading"><strong>{resultLabel} · {result.score} / {result.max_score} 分</strong>{historyBadge}</div><JavaWindow png={outputNote?undefined:result.window_png}/><JudgeDiagnostics result={result}/>{outputNote&&<p>{outputNote}</p>}
   {(result.details?.classes||[result.details]).map((item:any,i:number)=>item?.started!=null&&<p key={i}>{question.junit_classes?.[i]||'JUnit'} 通过 {item.passed} / {item.started} 项测试</p>)}
