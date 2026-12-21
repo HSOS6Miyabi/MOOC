@@ -15,7 +15,9 @@ async function scenario(browser,origin,width){
  const compact=width<500,context=await browser.newContext({viewport:{width,height:compact?820:900},isMobile:compact,hasTouch:compact});
  const page=await context.newPage(),requests=[],errors=[],messages=[],posts=[];
  let releaseData,releaseCancel;const dataGate=new Promise(resolve=>{releaseData=resolve;}),cancelGate=new Promise(resolve=>{releaseCancel=resolve;});
- const dataPosts=[];let failPolicy=false;
+ const dataPosts=[],attachmentPosts=[];let failPolicy=false;
+ let attachmentMode='hold',releaseAttachment,releaseAttachmentFailure;
+ const attachmentGate=new Promise(resolve=>{releaseAttachment=resolve;}),attachmentFailureGate=new Promise(resolve=>{releaseAttachmentFailure=resolve;});
  page.setDefaultTimeout(14000);
  page.on('pageerror',err=>errors.push(err.message));
  page.on('console',msg=>{if(msg.type()==='error'&&msg.text().includes('not focusable'))messages.push(msg.text());});
@@ -28,6 +30,14 @@ async function scenario(browser,origin,width){
    if(method==='GET'&&p==='/api/v1/classes/class-1/assessments')return json({items:[{...assessment,attempt_count:0,question_count:2}],judge_runtimes:judgeRuntimes});
    if(method==='GET'&&p==='/api/v1/classes/class-1/questions')return json({items:[],judge_runtimes:judgeRuntimes});
    if(method==='GET'&&p==='/api/v1/classes/class-1')return failPolicy?route.fulfill({status:503,json:{error:'Synthetic policy unavailable'}}):json({id:'class-1',upload_max_mib:20});
+   if(method==='GET'&&p==='/api/v1/me')return json({upload_max_mib:20});
+   if(method==='POST'&&p==='/api/v1/storage/uploads')return json({mode:'proxy'});
+   if(method==='POST'&&p==='/api/v1/assets'){
+    attachmentPosts.push(req.postDataBuffer().toString());const asset={id:'fixture-attachment-'+attachmentPosts.length,name:'fixture-attachment.txt',state:'ready',media_type:'text/plain',size:24,metadata:{},url:'/api/v1/assets/fixture-attachment'};
+    if(attachmentMode==='hold'){await attachmentGate;return route.fulfill({json:asset}).catch(()=>{});}
+    if(attachmentMode==='fail'){await attachmentFailureGate;return route.fulfill({status:503,json:{error:'合成附件上传失败'}});}
+    return json(asset);
+   }
    if(method==='POST'&&p==='/api/v1/classes/class-1/question-data'){
     const body=req.postDataJSON();dataPosts.push(body);
     if(body.name==='cancel.txt'){await cancelGate;return route.fulfill({json:{id:'cancel-data',name:body.name,size:1}}).catch(()=>{});}
@@ -68,6 +78,47 @@ async function scenario(browser,origin,width){
   assert(await panel('题目与展示').isVisible());
   assert(!await editor.getByRole('textbox',{name:'标准输入',exact:true}).isVisible());
   assert.equal(await editor.getByText(/题目附件与大小限制/).locator('..').evaluate(el=>el.open),false);
+  {
+   const disclosure=editor.locator('.form-stage').filter({hasText:'题目附件与大小限制'});
+   await disclosure.locator('summary').click();
+   const choose=disclosure.getByRole('button',{name:'选择附件',exact:true});await choose.focus();
+   const chooser=page.waitForEvent('filechooser'),first=page.waitForRequest(r=>r.method()==='POST'&&new URL(r.url()).pathname.endsWith('/assets'));
+   await page.keyboard.press('Enter');await (await chooser).setFiles({name:'fixture-attachment.txt',mimeType:'text/plain',buffer:Buffer.from('plain fixture attachment')});await first;
+   const cancel=disclosure.getByRole('button',{name:'取消上传',exact:true});await cancel.waitFor();assert(await save.isDisabled());
+   await tab('学生代码与样例').click();
+   await editor.getByRole('button',{name:'查看附件',exact:true}).click();
+   const state=disclosure.getByRole('status').filter({hasText:'fixture-attachment.txt'});await state.waitFor();
+   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+   const geometry=await state.evaluate(el=>{const r=el.getBoundingClientRect();return {focused:document.activeElement===el,hit:el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)),top:r.top,bottom:r.bottom,viewport:innerHeight};});
+   assert(geometry.focused&&geometry.hit&&geometry.top>=0&&geometry.bottom<=geometry.viewport+1,'explicit view attachment must reach actual transfer status: '+JSON.stringify(geometry));
+   const cancelBox=await cancel.boundingBox();assert(cancelBox&&cancelBox.height>=44&&cancelBox.width>=44);
+   assert(await cancel.evaluate(el=>{const r=el.getBoundingClientRect();return el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));}),'cancel visible after explicit reveal');
+   await capture('attachment-reveal-uploading');
+   await cancel.click();
+   await disclosure.getByText('上传已暂停。',{exact:true}).waitFor();
+   attachmentMode='fail';releaseAttachment();
+   const second=page.waitForRequest(r=>r.method()==='POST'&&new URL(r.url()).pathname.endsWith('/assets'));
+   await disclosure.getByRole('button',{name:'继续上传剩余附件',exact:true}).click();await second;
+   await tab('判题与用例').click();releaseAttachmentFailure();
+   await editor.getByText('fixture-attachment.txt：合成附件上传失败',{exact:true}).first().waitFor();
+   await editor.getByRole('button',{name:'查看附件',exact:true}).click();
+   const failure=disclosure.getByRole('alert').filter({hasText:'合成附件上传失败'});await failure.waitFor();
+   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+   const failGeometry=await failure.evaluate(el=>{const r=el.getBoundingClientRect();return {focused:document.activeElement===el,hit:el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)),top:r.top,bottom:r.bottom,viewport:innerHeight};});
+   assert(failGeometry.focused&&failGeometry.hit&&failGeometry.top>=0&&failGeometry.bottom<=failGeometry.viewport+1,'explicit view attachment must reach its own error: '+JSON.stringify(failGeometry));
+   await capture('attachment-reveal-failed');
+   const recoveryGeometry=await disclosure.locator('.attachment-recovery button').evaluateAll(buttons=>buttons.map(b=>{const r=b.getBoundingClientRect();return [r.width,r.height];}));assert(recoveryGeometry.length>=2&&recoveryGeometry.every(([w,h])=>w>=44&&h>=44),'ordinary attachment recovery targets');
+   attachmentMode='ok';await disclosure.getByRole('button',{name:'继续上传剩余附件',exact:true}).click();
+   await disclosure.getByText('附件已上传。',{exact:true}).waitFor();await disclosure.getByRole('button',{name:'移除附件 fixture-attachment.txt',exact:true}).click();
+   assert.equal(attachmentPosts.length,3);for(const bytes of attachmentPosts)assert.match(bytes,/plain fixture attachment/);
+   const dropped=page.waitForRequest(r=>r.method()==='POST'&&new URL(r.url()).pathname.endsWith('/assets'));
+   await disclosure.locator('.upload-picker').evaluate(el=>{const data=new DataTransfer();data.items.add(new File(['plain fixture attachment'],'fixture-attachment.txt',{type:'text/plain'}));el.dispatchEvent(new DragEvent('dragover',{dataTransfer:data,bubbles:true,cancelable:true}));el.dispatchEvent(new DragEvent('drop',{dataTransfer:data,bubbles:true,cancelable:true}));});
+   await dropped;await disclosure.getByRole('button',{name:'移除附件 fixture-attachment.txt',exact:true}).click();
+   assert.equal(attachmentPosts.length,4);assert.match(attachmentPosts[3],/plain fixture attachment/);
+   assert.equal(posts.length,0);assert(await save.isEnabled());
+   await disclosure.locator('summary').click();
+   console.log('PASS ordinary attachment explicit status/error reveal, cancel, retry, drop, no assessment save',width,geometry,failGeometry);
+  }
   await heading.fill('修改题干 '+width);
   await tab('题目与展示').focus();await page.keyboard.press('Shift+ArrowRight');
   assert.equal(await tab('题目与展示').getAttribute('aria-selected'),'true','modified arrow not consumed');
@@ -199,7 +250,7 @@ async function scenario(browser,origin,width){
   const finalWidths=await page.evaluate(()=>[document.documentElement.scrollWidth,document.documentElement.clientWidth]);
   assert(finalWidths[0]<=width+1&&finalWidths[1]===width);
   console.log(JSON.stringify({width,pass:true,submits:posts.length,initialGeometry,finalWidths,invalidFieldFocused:true,examConfigUnchanged:true}));
- }finally{releaseData();releaseCancel();await context.close();}
+ }finally{releaseData();releaseCancel();releaseAttachment();releaseAttachmentFailure();await context.close();}
 }
 
 (async()=>{
