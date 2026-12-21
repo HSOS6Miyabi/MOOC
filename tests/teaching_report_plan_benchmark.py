@@ -19,8 +19,8 @@ def walk(n):
     for c in n.get('Plans',[]): yield from walk(c)
 def setup(container):
     schema=(ROOT/'backend/migrations/20261206003300_teaching_reports.sql').read_text(encoding='utf8')
-    sql="""CREATE EXTENSION timescaledb;
-CREATE EXTENSION pg_stat_statements;
+    sql="""CREATE EXTENSION IF NOT EXISTS timescaledb;
+CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
 CREATE TABLE users(id uuid PRIMARY KEY);
 CREATE TABLE classes(id uuid PRIMARY KEY,name text NOT NULL);
 INSERT INTO classes SELECT md5('fixture-class-'||i)::uuid,'Class '||i FROM generate_series(1,200) i;
