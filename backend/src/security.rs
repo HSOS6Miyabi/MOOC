@@ -1135,27 +1135,126 @@ async fn manual_cleanup(State(app): State<Arc<App>>, headers: HeaderMap) -> Resu
 }
 
 async fn scheduled(app: &App) -> Result<()> {
-    let policy = load(app).await?;
     sqlx::query("DELETE FROM security_login_limits WHERE started_at<now()-interval '2 hours'")
         .execute(&app.db)
         .await?;
-    if policy.alerts_enabled && policy.alert_failed_jobs {
-        sqlx::query("INSERT INTO security_alerts(kind,dedup_key,message,created_at,last_seen) SELECT 'job_failed',id::text||':'||updated_at::text,'后台任务失败：'||kind||' ('||id::text||')',updated_at,updated_at FROM jobs WHERE status='failed' AND updated_at>now()-interval '1 day' ON CONFLICT(kind,dedup_key) DO NOTHING")
-            .execute(&app.db).await?;
-    }
     cleanup(app, None).await?;
     Ok(())
 }
 
-pub async fn schedule(app: Arc<App>) {
+async fn maintain_security(app: &App) {
     loop {
-        let result = scheduled(&app).await;
-        crate::scheduler::observe(&app, "security_maintenance", result.is_ok()).await;
+        let result = scheduled(app).await;
+        crate::scheduler::observe(app, "security_maintenance", result.is_ok()).await;
         if let Err(e) = result {
             tracing::error!(?e, "security maintenance failed");
         }
         tokio::time::sleep(Duration::from_secs(60)).await;
     }
+}
+
+async fn publish_failed_job_alerts(app: &App, ids: &[Uuid]) -> Result<()> {
+    let mut tx = app.db.begin().await?;
+    let policy = load_locked(&mut tx).await?;
+    if policy.alerts_enabled && policy.alert_failed_jobs {
+        sqlx::query(
+            "INSERT INTO security_alerts(kind,dedup_key,message,created_at,last_seen)
+             SELECT 'job_failed',id::text||':'||updated_at::text,
+                    '后台任务失败：'||kind||' ('||id::text||')',updated_at,updated_at
+               FROM jobs WHERE id=ANY($1) AND status='failed'
+                 AND updated_at>now()-interval '1 day'
+             ON CONFLICT(kind,dedup_key) DO NOTHING",
+        )
+        .bind(ids)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn reconcile_job_alerts(app: &App) -> Result<()> {
+    let mut expiry_cursor: Option<chrono::DateTime<chrono::Utc>> = None;
+    let mut id_cursor: Option<Uuid> = None;
+    loop {
+        let mut tx = app.db.begin().await?;
+        let policy = load_locked(&mut tx).await?;
+        if !policy.alerts_enabled || !policy.alert_failed_jobs {
+            return Ok(());
+        }
+        let key: Option<(chrono::DateTime<chrono::Utc>, Uuid)> = sqlx::query_as(
+            "WITH batch AS MATERIALIZED (
+                 SELECT id,kind,updated_at FROM jobs
+                  WHERE status='failed' AND updated_at>now()-interval '1 day'
+                    AND ($1::timestamptz IS NULL OR (updated_at,id)>($1,$2))
+                  ORDER BY updated_at,id LIMIT 128
+             ), inserted AS (
+                 INSERT INTO security_alerts(kind,dedup_key,message,created_at,last_seen)
+                 SELECT 'job_failed',id::text||':'||updated_at::text,
+                        '后台任务失败：'||kind||' ('||id::text||')',updated_at,updated_at FROM batch
+                 ON CONFLICT(kind,dedup_key) DO NOTHING
+             )
+             SELECT updated_at,id FROM batch ORDER BY updated_at DESC,id DESC LIMIT 1",
+        )
+        .bind(expiry_cursor)
+        .bind(id_cursor)
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let Some((time, id)) = key else {
+            return Ok(());
+        };
+        expiry_cursor = Some(time);
+        id_cursor = Some(id);
+    }
+}
+
+// Subscribe before catch-up. A committed change is visible in the initial
+// view or still queued; a lag or listener reconnection requests catch-up.
+async fn collect_failed_job_alerts(app: &App) {
+    use crate::job_events::SecurityJobAlertSignal;
+    use std::time::Duration;
+    use tokio::sync::broadcast::error::{RecvError, TryRecvError};
+
+    let mut receiver = app.job_events.subscribe_security_job_alerts();
+    let mut reconcile = true;
+    let mut ids = Vec::with_capacity(128);
+    let mut delay = Duration::from_millis(250);
+    loop {
+        let outcome = if reconcile {
+            reconcile_job_alerts(app).await
+        } else {
+            publish_failed_job_alerts(app, &ids).await
+        };
+        if let Err(error) = outcome {
+            tracing::warn!(?error, "failed-job alert delivery deferred");
+            tokio::time::sleep(delay).await;
+            delay = (delay * 2).min(Duration::from_secs(5));
+            continue;
+        }
+        delay = Duration::from_millis(250);
+        reconcile = false;
+        ids.clear();
+        match receiver.recv().await {
+            Ok(SecurityJobAlertSignal::Failed(id)) => ids.push(id),
+            Ok(SecurityJobAlertSignal::Reconcile) | Err(RecvError::Lagged(_)) => reconcile = true,
+            Err(RecvError::Closed) => return,
+        }
+        while !reconcile && ids.len() < 128 {
+            match receiver.try_recv() {
+                Ok(SecurityJobAlertSignal::Failed(id)) => ids.push(id),
+                Ok(SecurityJobAlertSignal::Reconcile) | Err(TryRecvError::Lagged(_)) => {
+                    reconcile = true;
+                }
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Closed) => return,
+            }
+        }
+    }
+}
+
+pub async fn schedule(app: Arc<App>) {
+    tokio::join!(maintain_security(&app), collect_failed_job_alerts(&app));
 }
 
 #[cfg(test)]

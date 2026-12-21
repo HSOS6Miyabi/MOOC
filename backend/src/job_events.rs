@@ -11,10 +11,16 @@ use std::{
     sync::{Arc, Mutex, Weak},
     time::Duration,
 };
-use tokio::sync::watch;
+use tokio::sync::{broadcast, watch};
 use uuid::Uuid;
 
 pub(crate) const CHANNEL: &str = "smartcourse_job_event_v1";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SecurityJobAlertSignal {
+    Failed(Uuid),
+    Reconcile,
+}
 type Signal = watch::Sender<()>;
 type Topics = Arc<Mutex<HashMap<Uuid, Weak<Signal>>>>;
 
@@ -37,6 +43,7 @@ pub(crate) struct Hub {
     assets: Topics,
     notifications: Topics,
     admin_alerts: Signal,
+    security_job_alerts: broadcast::Sender<SecurityJobAlertSignal>,
     admin_scheduler: Signal,
     admin_knowledge: Signal,
     encoders: Signal,
@@ -60,6 +67,7 @@ impl Default for Hub {
             assets: Topics::default(),
             notifications: Topics::default(),
             admin_alerts: watch::channel(()).0,
+            security_job_alerts: broadcast::channel(128).0,
             admin_scheduler: watch::channel(()).0,
             admin_knowledge: watch::channel(()).0,
             encoders: watch::channel(()).0,
@@ -304,6 +312,12 @@ impl Hub {
         }
     }
 
+    pub(crate) fn subscribe_security_job_alerts(
+        &self,
+    ) -> broadcast::Receiver<SecurityJobAlertSignal> {
+        self.security_job_alerts.subscribe()
+    }
+
     pub(crate) fn notify(&self, payload: &str) {
         match payload {
             "access_policy" => {
@@ -314,6 +328,11 @@ impl Hub {
             }
             "admin_alerts" => {
                 self.admin_alerts.send_replace(());
+            }
+            "security_job_alert_policy" => {
+                let _ = self
+                    .security_job_alerts
+                    .send(SecurityJobAlertSignal::Reconcile);
             }
             "admin_scheduler" => {
                 self.admin_scheduler.send_replace(());
@@ -337,6 +356,11 @@ impl Hub {
                 let Ok(id) = Uuid::parse_str(id) else { return };
                 match kind {
                     "job" => notify_topic(&self.jobs, id),
+                    "security_job_failed" => {
+                        let _ = self
+                            .security_job_alerts
+                            .send(SecurityJobAlertSignal::Failed(id));
+                    }
                     "user" => notify_topic(&self.users, id),
                     "attempt" => notify_topic(&self.attempts, id),
                     "attendance" => notify_topic(&self.attendance, id),
@@ -367,6 +391,11 @@ impl Hub {
             }
             state.listening = listening;
         });
+        if listening {
+            let _ = self
+                .security_job_alerts
+                .send(SecurityJobAlertSignal::Reconcile);
+        }
     }
 
     pub(crate) async fn start(&self, db: PgPool) -> sqlx::Result<tokio::task::JoinHandle<()>> {

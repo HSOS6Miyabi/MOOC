@@ -2,6 +2,7 @@
 import json
 import os
 import subprocess
+import time
 import uuid
 from http.cookies import SimpleCookie
 import urllib.request
@@ -310,6 +311,37 @@ def main():
                 data={"username": username, "password": password})
         check(sql(f"SELECT count(*) FROM security_alerts WHERE kind='login_blocked' AND acknowledged_at IS NULL") != "0",
               "a subsequent abnormal login is reported as unacknowledged")
+
+        # A committed synthetic failure must wake the existing site SSE without
+        # waiting for the 60-second retention timer or issuing status polls.
+        failure_job = str(uuid.uuid4())
+        site_req = urllib.request.Request(ROOT + "/access-events?site=true",
+                                          headers={"Cookie": "smartcourse_session=" + cookies["admin"]})
+        try:
+            with urllib.request.urlopen(site_req, timeout=8) as stream:
+                check(stream.headers.get_content_type() == "text/event-stream",
+                      "admin can open the site SSE before a job failure")
+                sql(f"INSERT INTO jobs(id,kind,payload,status) VALUES('{failure_job}','judge','{{}}','failed');")
+                deadline = time.monotonic() + 8
+                changed = False
+                while time.monotonic() < deadline:
+                    line = stream.readline()
+                    if not line:
+                        break
+                    if line.startswith(b"data:"):
+                        try:
+                            changed = json.loads(line[5:]).get("topic") == "admin_alerts"
+                        except (json.JSONDecodeError, AttributeError):
+                            changed = False
+                        if changed:
+                            changed = sql(f"SELECT count(*) FROM security_alerts WHERE kind='job_failed' "
+                                          f"AND dedup_key LIKE '{failure_job}:%';") == "1"
+                            if changed:
+                                break
+                check(changed, "a committed job failure creates one alert and emits SSE without polling")
+        finally:
+            sql(f"DELETE FROM jobs WHERE id='{failure_job}';"
+                f"DELETE FROM security_alerts WHERE kind='job_failed' AND dedup_key LIKE '{failure_job}:%';")
 
         # A successful real login records the session metadata and no credential.
         change(login_account_limit=10000)

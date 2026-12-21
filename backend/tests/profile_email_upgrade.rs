@@ -10,7 +10,12 @@ const HISTORICAL_FRESH: &str = "sc_ci_email_historical_fresh";
 const UPGRADE: &str = "sc_ci_email_upgrade";
 const CURRENT_UPGRADE: &str = "sc_ci_email_current_upgrade";
 const DEPLOYED_UPGRADE: &str = "sc_ci_email_deployed_upgrade";
-const COMBINED_ADDITIONS: [i64; 3] = [20_261_221_032_300, 20_261_221_043_301, 20_261_221_220_400];
+const COMBINED_ADDITIONS: [i64; 4] = [
+    20_261_221_032_200,
+    20_261_221_032_300,
+    20_261_221_043_301,
+    20_261_221_220_400,
+];
 // Exact migration manifest from pre-product master 691502dbb2e6f70f50db45e738212bd7037747c4.
 const CURRENT_VERSIONS: &[i64] = &[
     1,
@@ -191,7 +196,7 @@ async fn combine_after_deployed(pool: &PgPool, actor: Uuid) -> anyhow::Result<()
     anyhow::ensure!(old.len() == 87, "expected exact deployed 87-row ledger");
     FINAL.run(pool).await?;
     let updated = ledger_rows(pool).await?;
-    anyhow::ensure!(updated.len() == 90, "expected complete 90-row ledger");
+    anyhow::ensure!(updated.len() == 91, "expected complete 91-row ledger");
     let retained: Vec<_> = updated
         .iter()
         .filter(|row| old.iter().any(|previous| previous.0 == row.0))
@@ -244,8 +249,8 @@ async fn profile_email_upgrade_and_fresh_timescale_parity() -> anyhow::Result<()
     let mut final_versions: Vec<_> = FINAL.iter().map(|migration| migration.version).collect();
     final_versions.sort_unstable();
     anyhow::ensure!(
-        final_expected.len() == 90 && final_versions == final_expected,
-        "combined 90-version manifest differs"
+        final_expected.len() == 91 && final_versions == final_expected,
+        "combined 91-version manifest differs"
     );
     let prior_dir = env::var("SMARTCOURSE_EMAIL_CI_PRIOR_DIR")?;
     let prior = Migrator::new(Path::new(&prior_dir)).await?;
