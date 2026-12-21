@@ -1,0 +1,44 @@
+# Candidate fragment; integrate only with the actual #154 migration and complete PR gate.
+name: Native failed-job notification fixture
+on:
+  push:
+    branches: [dot/verify-sc-failed-job-fixture-a2fa4ea]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  failed-job-event-native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install dedicated fixture dependency
+        run: python -m pip install 'psycopg[binary]==3.2.9'
+      - name: Native event transaction and idle fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          image='timescale/timescaledb:2.29.1-pg18@sha256:373eb0fee9c0f8e0b4b0d4e74c7d0dd463dce05de6b49982701c4b540e94cba0'
+          name="sc-failed-job-fixture-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          pw=$(openssl rand -hex 24)
+          cid=$(docker run -d --rm --name "$name" -p 127.0.0.1::5432 \
+            -e POSTGRES_USER=sc_fixture -e POSTGRES_DB=sc_failed_job_fixture \
+            -e POSTGRES_PASSWORD="$pw" "$image" \
+            -c shared_preload_libraries=timescaledb,pg_stat_statements)
+          trap 'docker stop "$cid" >/dev/null 2>&1 || true' EXIT
+          [[ "$cid" =~ ^[0-9a-f]{64}$ ]]
+          ready=0
+          for _ in $(seq 1 60); do
+            if docker exec "$cid" pg_isready -h 127.0.0.1 -U sc_fixture -d sc_failed_job_fixture >/dev/null; then ready=1; break; fi
+            sleep 1
+          done
+          [[ "$ready" = 1 ]]
+          endpoint=$(docker port "$cid" 5432/tcp)
+          [[ "$endpoint" =~ ^127\.0\.0\.1:([0-9]+)$ ]]
+          port=${BASH_REMATCH[1]}
+          SC_FAILED_JOB_FIXTURE_DSN="postgresql://sc_fixture:${pw}@127.0.0.1:${port}/sc_failed_job_fixture" \
+            python tests/failed_job_event_notification_pg.py \
+            --migration tests/fixtures/failed_job_event_notification_migration.sql
