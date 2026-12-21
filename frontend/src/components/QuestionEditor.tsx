@@ -187,7 +187,7 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
     history={makeCodeHistory('question',historyContext?userId:undefined,[historyContext??'temporary',String(q.id??''),lang,kind],
      {files:historyBase.current?.files[kind]??[]},'恢复本次打开题目时这一组的文件',kind!=='starter_files')}
     allowRename allowEmpty limit={limit} active={sourceGroup===kind&&panel===(kind==='starter_files'?'student':'judge')} onActivate={()=>setSourceGroup(kind)} onDeactivate={()=>setSourceGroup(null)}
-    addLabel={addLabel} editorLabel={editorLabel} filenameLabel={kind==='junit'?'测试文件名':'文件名'}
+    compactCollapsedToolbar={kind==='starter_files'} addLabel={addLabel} editorLabel={editorLabel} filenameLabel={kind==='junit'?'测试文件名':'文件名'}
     createFile={lang==='java'?createFile:(files,requested)=>{
      const next=kind==='junit'?{name:'MainTest.kt',content:'import org.junit.jupiter.api.Test\nimport org.junit.jupiter.api.Assertions.assertEquals\n\nclass MainTest {\n    @Test fun example() { assertEquals(2, 1+1) }\n}\n'}:template(lang,q.entrypoint||runtime.entry,kind==='dependencies');
      const stem=next.name.slice(0,-runtime.ext.length);let i=2,name=requested??next.name;
