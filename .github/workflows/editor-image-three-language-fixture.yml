@@ -1,0 +1,94 @@
+name: Verify three-language diagnostics on retained OCI images
+on:
+  push:
+    branches: [dot/verify-sc-editor-three-lang-6eeca52]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  retained-editor-three-language:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Download two exact retained artifacts and verify immutable source and bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --quiet 7a6f38b496c51153a49b77a829d931c79c1bc065 HEAD -- deploy/editor-analysis deploy/windows-judge
+          test "$(git rev-parse HEAD:deploy/editor-analysis)" = 35d2da4870e7285bd0e4b0c16a0525ef39e76366
+          test "$(git rev-parse HEAD:deploy/windows-judge)" = 1f18c8d8a0e644be636725f41ac7cef469d7bbb9
+          out="$PWD/.local/retained-editor-three-language"
+          mkdir -p "$out"
+          gh api repos/HSOS6Miyabi/MOOC/actions/artifacts/17429445764/zip > "$out/gateway.zip"
+          gh api repos/HSOS6Miyabi/MOOC/actions/artifacts/17429190572/zip > "$out/worker.zip"
+          cd "$out"
+          printf '%s  %s\n' 4b7a5709f17f3e2131aef2d19f95c22b702aea1f5a88ce949d1999f6b7d215cc gateway.zip e9626d18a56203fd1ed3efeebc336df2e7b9fe0e1e2884d65164a2bff3310f79 worker.zip | sha256sum -c -
+          unzip -p gateway.zip gateway.oci.tar > gateway.oci.tar
+          unzip -p worker.zip worker.oci.tar > worker.oci.tar
+          printf '%s  %s\n' 1e56d3048e35f24dba541b1d3ce600d26fad01810145d0da16cd3576d802b41f gateway.oci.tar f304b879f72efa91f1c2439284243124e03def5a0a9a7ca541d71180e26cdad2 worker.oci.tar | sha256sum -c -
+      - name: Verify and import retained OCI images, without any rebuild
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$PWD/.local/retained-editor-three-language"
+          if ! command -v skopeo >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y skopeo
+          fi
+          skopeo --version
+          python3 tests/editor-image-artifact-verify.py "$out/gateway.oci.tar" sha256:9cab563918d9c902c006f3d8db89dddf3a445b7149ce173a3de06a69726d088e gateway | tee "$out/gateway-verification.json"
+          python3 tests/editor-image-artifact-verify.py "$out/worker.oci.tar" sha256:cab7cadc9a136c76d90b9808582b43ad0c60f93bc5c24a2c25a812548182f423 worker | tee "$out/worker-verification.json"
+          python3 - "$out" <<'PY'
+          import json, pathlib, sys
+          out=pathlib.Path(sys.argv[1])
+          expected={'gateway':('sha256:13c233bdd92f68b21aa9f49503591d544d034981671f1165644b099f023f1e99',8),'worker':('sha256:b50255249d4c8050ab9c4e7e20bac7d06efde40ebf0705d3cb503555d8db31f0',22)}
+          for name,(digest,layers) in expected.items():
+              got=json.loads((out/(name+'-verification.json')).read_text())
+              assert got['oci_manifest_digest']==digest and got['verified_layers']==layers,got
+          PY
+          for target in gateway worker; do
+            skopeo copy "oci-archive:$out/$target.oci.tar" "docker-archive:$out/$target.docker.tar:smartcourse/editor-$target:retained-7a6f38b"
+            docker load -i "$out/$target.docker.tar"
+          done
+          test "$(docker image inspect --format '{{.Id}}' smartcourse/editor-gateway:retained-7a6f38b)" = sha256:9cab563918d9c902c006f3d8db89dddf3a445b7149ce173a3de06a69726d088e
+          test "$(docker image inspect --format '{{.Id}}' smartcourse/editor-worker:retained-7a6f38b)" = sha256:cab7cadc9a136c76d90b9808582b43ad0c60f93bc5c24a2c25a812548182f423
+          echo 'PASS both retained images imported with exact config IDs'
+      - name: Actual packaged static Java 21 and 25, Kotlin, Python regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$PWD/.local/retained-editor-three-language"
+          cid="$(docker create --network none smartcourse/editor-gateway:retained-7a6f38b)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          docker cp "$cid:/srv/editor/gateway.py" "$out/gateway.py"
+          cmp "$out/gateway.py" deploy/editor-analysis/gateway.py
+          docker rm "$cid" >/dev/null
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+            --entrypoint python smartcourse/editor-gateway:retained-7a6f38b -I -c \
+            'import ast,pathlib,aiohttp;ast.parse(pathlib.Path("/srv/editor/gateway.py").read_text());print("PASS retained gateway source and dependencies")'
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+            --tmpfs /tmp:rw,nosuid,nodev,noexec,size=2g,mode=1777 \
+            --mount "type=bind,src=$out/gateway.py,dst=/srv/editor/gateway.py,readonly" \
+            --mount "type=bind,src=$PWD/deploy/editor-analysis/test_diagnostics_ws.py,dst=/srv/editor/test_diagnostics_ws.py,readonly" \
+            --mount "type=bind,src=$PWD/deploy/editor-analysis/test_java_semantic_ws.py,dst=/srv/editor/test_java_semantic_ws.py,readonly" \
+            --mount "type=bind,src=$PWD/deploy/editor-analysis/test_java_semantic.py,dst=/srv/editor/test_java_semantic.py,readonly" \
+            --env TEST_DIAGNOSTICS_JDK25=1 \
+            --entrypoint python smartcourse/editor-worker:retained-7a6f38b \
+            -B /srv/editor/test_diagnostics_ws.py | tee "$out/three-language-static.txt"
+          test "$(grep -c '^PASS ' "$out/three-language-static.txt")" = 21
+      - name: Retain only new acceptance evidence
+        uses: actions/upload-artifact@v6
+        with:
+          name: retained-editor-three-language-evidence-7a6f38b
+          path: |
+            .local/retained-editor-three-language/gateway-verification.json
+            .local/retained-editor-three-language/worker-verification.json
+            .local/retained-editor-three-language/three-language-static.txt
+          if-no-files-found: error
+          include-hidden-files: true
