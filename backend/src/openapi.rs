@@ -418,6 +418,17 @@ fn build() -> Value {
         let mut operations = serde_json::Map::new();
         for method in methods.split_whitespace() {
             let mut operation = json!({"tags":[tag],"summary":format!("{} {}",method.to_uppercase(),path),"parameters":parameters,"responses":{"200":{"description":"Success"},"201":{"description":"Created"},"400":{"description":"Invalid request","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},"401":{"description":"Authentication required"},"403":{"description":"Access denied"},"404":{"description":"Not found"},"409":{"description":"Version or session conflict"},"423":{"description":"Secure exam or required profile completion restriction"},"428":{"description":"Multifactor authentication required"},"429":{"description":"Request limit reached"}}});
+            if method == "get" && matches!(path, "/admin/jobs" | "/admin/audit") {
+                let field = if path == "/admin/jobs" {
+                    "updated_at"
+                } else {
+                    "created_at"
+                };
+                operation["parameters"] = json!([
+                    {"name":"date_from","in":"query","required":false,"schema":{"type":"string","format":"date"},"description":format!("UTC day inclusive, on {field}")},
+                    {"name":"date_to","in":"query","required":false,"schema":{"type":"string","format":"date"},"description":format!("UTC day inclusive, on {field}; exclusive next UTC midnight")}
+                ]);
+            }
             if path.starts_with("/auth/") || path == "/health" {
                 operation["security"] = json!([]);
             }
