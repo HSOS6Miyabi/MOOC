@@ -43,7 +43,7 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
  const programming=q.type==='java';
  const [panel,setPanel]=useState<QuestionPanel>('prompt');
  const tabsId=useId(),tabRefs=useRef<Partial<Record<QuestionPanel,HTMLButtonElement|null>>>({});
- const attachmentDisclosure=useRef<HTMLDetailsElement>(null);
+ const attachmentDisclosure=useRef<HTMLDetailsElement>(null),runtimeDataRegion=useRef<HTMLElement>(null),runtimeDataError=useRef<HTMLElement>(null),runtimeDataStatus=useRef<HTMLParagraphElement>(null);
  const attachmentInitiallyOpen=useRef(!!(q.attachments?.length||q.attachment_max_mib)).current;
  useEffect(()=>{setPanel('prompt');},[q.id,q.type]);
  const [sourceGroup,setSourceGroup]=useState<'starter_files'|'dependencies'|'junit'|null>(null);
@@ -213,6 +213,20 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
   for(let el:HTMLElement|null=field;el;el=el.parentElement)if(el instanceof HTMLDetailsElement)el.open=true;
   flushSync(()=>setPanel(targetPanel as QuestionPanel));
  }
+ function revealAttachmentFeedback(){
+  flushSync(()=>setPanel('prompt'));
+  const details=attachmentDisclosure.current;
+  if(!details){tabRefs.current.prompt?.focus();return;}
+  details.open=true;
+  // The explicit "view attachment" action should reveal the transfer itself,
+  // not a generic policy alert or the distant top-level tab.
+  const target=details.querySelector<HTMLElement>('[data-question-attachment-uploading]')
+   ??details.querySelector<HTMLElement>('[data-question-attachment-error] [role="alert"]')
+   ??details.querySelector<HTMLElement>('[data-question-attachment-recovery]')
+   ??details.querySelector<HTMLElement>('[data-question-attachment-status]')
+   ??details.querySelector<HTMLElement>('summary');
+  if(target){target.focus({preventScroll:true});target.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});}
+ }
  const renderPanel=(id:QuestionPanel,content:ReactNode)=><div role="tabpanel" id={tabsId+'-'+id+'-panel'}
   aria-labelledby={tabsId+'-'+id+'-tab'} data-question-panel={id} className="sc-question-panel" hidden={panel!==id} tabIndex={0}>{content}</div>;
  const commonFields=<>
@@ -239,11 +253,11 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
     <button type="button" className="icon" aria-label={`移除附件 ${attachment.name}`} disabled={disabled||uploading||dataBusy} onClick={()=>change('attachments',attachments.filter(value=>value.id!==attachment.id))}><X size={14}/></button>
    </div>)}</div>}
    <UploadPicker label="选择附件" buttonLabel="选择附件" multiple drop disabled={attachmentBlocked||attachments.length>=8} onFiles={files=>void addAttachments(files)} description="或拖入文件；每道题最多 8 个。已上传的文件不会在重试时重复上传。"/>
-   {remaining.length>0&&<div className="attachment-recovery"><ul>{remaining.map((f,i)=><li key={i}>{f.name} · {i===0?'未完成':'等待上传'} <button type="button" className="text-button" disabled={disabled||uploading} onClick={()=>{received.delete(f);const index=remainingRef.current.indexOf(f);if(index>=0)setPendingAttachments(remainingRef.current.filter((_,j)=>j!==index));reportUploadState();setAttachmentError('');}}>移除 {f.name}</button></li>)}</ul>
+   {remaining.length>0&&<div className="attachment-recovery" data-question-attachment-recovery tabIndex={-1}><ul>{remaining.map((f,i)=><li key={i}>{f.name} · {i===0?'未完成':'等待上传'} <button type="button" className="text-button" disabled={disabled||uploading} onClick={()=>{received.delete(f);const index=remainingRef.current.indexOf(f);if(index>=0)setPendingAttachments(remainingRef.current.filter((_,j)=>j!==index));reportUploadState();setAttachmentError('');}}>移除 {f.name}</button></li>)}</ul>
     <button type="button" className="secondary" disabled={disabled||uploading||dataBusy} onClick={()=>void addAttachments(remainingRef.current,true)}>继续上传剩余附件</button></div>}
    {uploading&&<button type="button" className="text-button" onClick={()=>{uploadController.current?.abort();setAttachmentStatus('上传已取消。');}}>取消上传</button>}
-   {attachmentStatus&&<small className="muted" role="status">{attachmentStatus}</small>}
-   {(!programming||panel==='prompt')&&<ErrorMessage message={attachmentError}/>}
+   {attachmentStatus&&<small className="muted" role="status" data-question-attachment-status data-question-attachment-uploading={uploading?true:undefined} tabIndex={-1}>{attachmentStatus}</small>}
+   {(!programming||panel==='prompt')&&attachmentError&&<div data-question-attachment-error><ErrorMessage message={attachmentError}/></div>}
   </div>}
  </>;
  return <section className="question-editor" onInvalidCapture={revealInvalidField}>
@@ -282,10 +296,10 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
     {panel!=='judge'&&<button type="button" className="text-button" onClick={()=>{setPanel('judge');tabRefs.current.judge?.focus();}}>查看判题环境</button>}
    </div>}
    {panel!=='prompt'&&(attachmentError||uploading||remaining.length>0)&&<div className="sc-question-offstage-error">
-    {uploading&&<p role="status">{attachmentStatus||'正在上传题目附件…'}</p>}<ErrorMessage message={attachmentError}/><button type="button" className="text-button" onClick={()=>{setPanel('prompt');if(attachmentDisclosure.current)attachmentDisclosure.current.open=true;tabRefs.current.prompt?.focus();}}>查看附件</button>
+    {uploading&&<p role="status">{attachmentStatus||'正在上传题目附件…'}</p>}<ErrorMessage message={attachmentError}/><button type="button" className="text-button" onClick={revealAttachmentFeedback}>查看附件</button>
    </div>}
    {panel!=='student'&&(dataError||dataBusy)&&<div className="sc-question-offstage-error">
-    {dataBusy&&<p role="status">{dataStatus||'正在保存运行资料…'}</p>}<ErrorMessage message={dataError}/><button type="button" className="text-button" onClick={()=>{setPanel('student');tabRefs.current.student?.focus();}}>查看运行资料</button>
+    {dataBusy&&<p role="status">{dataStatus||'正在保存运行资料…'}</p>}<ErrorMessage message={dataError}/><button type="button" className="text-button" onClick={()=>{setPanel('student');requestAnimationFrame(()=>{const region=runtimeDataRegion.current;if(!region)return;const target=runtimeDataError.current??runtimeDataStatus.current??region;target.scrollIntoView({block:'center',inline:'nearest'});target.focus({preventScroll:true});});}}>查看运行资料</button>
    </div>}
    {renderPanel('prompt',<>{commonFields}
     {!draftMode&&<details className="form-stage" ref={attachmentDisclosure} open={attachmentInitiallyOpen}><summary>题目附件与大小限制（可选）<small>{attachments.length} / 8</small></summary>{attachmentsEditor}</details>}
@@ -293,11 +307,11 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
    {renderPanel('student',<>
     <p className="muted">这里的源码、样例和运行资料向学生公开。</p>
     <div className="upload-box"><div className="section-actions"><strong>公开样例</strong><span className="muted">学生可直接运行，正式测试仍保持隐藏。</span></div>{(q.samples||[]).map((sample:any,index:number)=><fieldset key={index}><legend>公开样例 {index+1}</legend><div className="form-grid"><PlainTextArea label="样例输入" value={sample.input||''} onChange={e=>change('samples',q.samples.map((v:any,i:number)=>i===index?{...v,input:e.target.value}:v))}/><PlainTextArea label="预期输出" value={sample.expected||''} onChange={e=>change('samples',q.samples.map((v:any,i:number)=>i===index?{...v,expected:e.target.value}:v))}/></div><button type="button" className="text-button" onClick={()=>change('samples',q.samples.filter((_:any,i:number)=>i!==index))}>移除样例</button></fieldset>)}<button type="button" className="secondary" onClick={()=>change('samples',[...(q.samples||[]),{input:'',expected:''}])}>添加公开样例</button></div>{source('starter_files','学生初始源码','学生开始作答时可见，可设置多个源文件。','添加初始源码','学生初始源码编辑器',createStarter,50)}
-  {!draftMode&&q.type==='java'&&<section className="upload-box" aria-label="程序运行资料"><strong>程序运行资料（公开）</strong><p>学生可下载；每次试跑和正式判题都按原字节放到工作目录，只读。代码用下列文件名读取，不用于隐藏测试。</p>
+  {!draftMode&&q.type==='java'&&<section ref={runtimeDataRegion} tabIndex={-1} className="upload-box" aria-label="程序运行资料"><strong>程序运行资料（公开）</strong><p>学生可下载；每次试跑和正式判题都按原字节放到工作目录，只读。代码用下列文件名读取，不用于隐藏测试。</p>
     <UploadPicker label="添加 TXT / 图片" buttonLabel="添加 TXT / 图片" multiple accept=".txt,.png,.jpg,.jpeg,.gif,.webp,.bmp" drop={false} disabled={dataBlocked||((q.runtime_files||[]).length>=8)} onFiles={files=>void addData(files)} description={dataFileLimit===null?'正在读取资料大小限制…':`单个资料最多 ${dataFileLimit} MiB，同题合计 4 MiB，最多 8 个。不压缩原始文件。`}/>
     {policy.error&&<div className="actions"><small className="error" role="alert">无法读取资料限制</small><button type="button" className="text-button" onClick={()=>void policy.refetch()}>重试</button></div>}
     {!!q.runtime_files?.length&&<ul className="question-runtime-files">{q.runtime_files.map((a:any)=><li key={a.id} className="question-runtime-file"><div><a download={a.name} href={`/api/v1/classes/${classId}/question-data/${a.id}`}>{a.name}</a><small>{a.size} B</small></div><button type="button" className="text-button" disabled={disabled||dataBusy||uploading||!!remaining.length} onClick={()=>change('runtime_files',q.runtime_files.filter((v:any)=>v.id!==a.id))}>移除 {a.name}</button></li>)}</ul>}
-    {dataError&&panel==='student'&&<small role="alert">{dataError}</small>}{dataStatus&&<p className="muted" role="status">{dataStatus}</p>}{dataBusy&&<button type="button" className="text-button" onClick={()=>dataController.current?.abort()}>取消运行资料上传</button>}</section>}
+    {dataError&&panel==='student'&&<small ref={runtimeDataError} role="alert" tabIndex={-1}>{dataError}</small>}{dataStatus&&<p ref={runtimeDataStatus} className="muted" role="status" tabIndex={-1}>{dataStatus}</p>}{dataBusy&&<button type="button" className="text-button" onClick={()=>dataController.current?.abort()}>取消运行资料上传</button>}</section>}
    </>)}
    {renderPanel('judge',<>
     <p className="muted">仅教师可见；这些设置用于正式判题。</p>

@@ -760,6 +760,67 @@ COMMIT;
     $maliciousZip = Invoke-CodeZipImport -AttemptId $privateAttemptId -QuestionId 'private-java' -EntryName '../Evil.java' -Source 'public class Evil {}' -Cookie $studentACookie
     Assert-True ($maliciousZip.Status -eq 400 -and $maliciousZip.Body.Contains('文件路径无效')) 'Java ZIP import rejects parent-directory traversal entries'
 
+    # Advertise a disposable local test capability; this case tests task-creation
+    # transactions and safe handoff, not executing or timing the student program.
+    $runRequestId = [Guid]::NewGuid().ToString()
+    $requestWorkerId = "run-request-fixture-$runRequestId"
+    $raceRequestId = [Guid]::NewGuid().ToString()
+    $lookupPath = "/api/v1/attempts/$privateAttemptId/jobs/${runRequestId}?lookup=run_request"
+    $codeRunPath = "/api/v1/attempts/$privateAttemptId/run"
+    $originalRequest = @{ request_id=$runRequestId; question_id='private-java'; files=@(@{name='Main.java'; content='public class Main { public static void main(String[] args) {} }'}); stdin='first input' }
+    try {
+        Invoke-DbSql -Sql "INSERT INTO worker_capabilities (id,capabilities) VALUES ('$requestWorkerId', '{`"judge_runtimes`":[`"java:21`",`"java:25`"]}');" | Out-Null
+        Assert-Status (Invoke-Api -Method GET -Path $lookupPath -Cookie $studentACookie) 404 'a missing run request is not yet visible and lookup never queues work'
+        $runFirst = Invoke-Api -Method POST -Path $codeRunPath -Cookie $studentACookie -Origin $AllowedOrigin -Body $originalRequest
+        Assert-Status $runFirst 200 'valid ordinary test run is accepted'
+        $foundRun = Invoke-Api -Method GET -Path $lookupPath -Cookie $studentACookie
+        Assert-Status $foundRun 200 'owner can reconcile a committed run response using the scoped request id'
+        Assert-True ($foundRun.Json.id -eq $runFirst.Json.job_id -and -not $foundRun.Json.ContainsKey('payload') -and -not $foundRun.Json.ContainsKey('request_id')) 'lookup exposes only the existing safe judge status, not the source or key'
+        $runAgain = Invoke-Api -Method POST -Path $codeRunPath -Cookie $studentACookie -Origin $AllowedOrigin -Body $originalRequest
+        Assert-Status $runAgain 200 'explicit retry of the identical request succeeds'
+        Assert-True ($runAgain.Json.job_id -eq $runFirst.Json.job_id) 'same authorized exact request uses one job'
+        $changedRequest = $originalRequest.Clone()
+        $changedRequest.stdin = 'different input'
+        Assert-Status (Invoke-Api -Method POST -Path $codeRunPath -Cookie $studentACookie -Origin $AllowedOrigin -Body $changedRequest) 409 'same request key cannot be reused with different input'
+        $changedRequest = $originalRequest.Clone()
+        $changedRequest.files = @(@{name='Main.java'; content='public class Main {}'})
+        Assert-Status (Invoke-Api -Method POST -Path $codeRunPath -Cookie $studentACookie -Origin $AllowedOrigin -Body $changedRequest) 409 'same request key cannot be reused with different source'
+        Assert-Status (Invoke-Api -Method GET -Path $lookupPath -Cookie $studentBCookie) 403 'a second actor cannot reconcile a known owner request key'
+        $count = [int](Invoke-DbSql -Sql "SELECT count(*) FROM jobs WHERE kind='java_run' AND payload->>'attempt_id'='$privateAttemptId' AND payload->>'run_request_id'='$runRequestId';")
+        Assert-True ($count -eq 1) 'only one persisted run for an explicitly retried action'
+        $raceBody = $originalRequest.Clone()
+        $raceBody.request_id = $raceRequestId
+        $raceJson = ConvertTo-Json -InputObject $raceBody -Compress -Depth 20
+        $raceMessages = @()
+        $raceTasks = @()
+        try {
+            foreach ($i in 1..2) {
+                $message = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Post, "$($script:ServerRoot)$codeRunPath")
+                $raceMessages += $message
+                $null = $message.Headers.TryAddWithoutValidation('Origin', $AllowedOrigin)
+                $null = $message.Headers.TryAddWithoutValidation('Cookie', $studentACookie)
+                $message.Content = [System.Net.Http.StringContent]::new($raceJson, [System.Text.Encoding]::UTF8, 'application/json')
+                $raceTasks += $script:HttpClient.SendAsync($message)
+            }
+            $raceIds = @()
+            foreach ($task in $raceTasks) {
+                $response = $task.GetAwaiter().GetResult()
+                try {
+                    Assert-True ($response.IsSuccessStatusCode) 'parallel identical run request succeeds'
+                    $answer = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult() | ConvertFrom-Json -AsHashtable
+                    $raceIds += [string]$answer.job_id
+                } finally {
+                    $response.Dispose()
+                }
+            }
+            Assert-True ($raceIds.Count -eq 2 -and $raceIds[0] -and $raceIds[0] -eq $raceIds[1]) 'parallel first requests converge to one persisted job'
+        } finally {
+            foreach ($message in $raceMessages) { $message.Dispose() }
+        }
+    } finally {
+        Invoke-DbSql -Sql "DELETE FROM jobs WHERE kind='java_run' AND payload->>'attempt_id'='$privateAttemptId' AND payload->>'run_request_id' IN ('$runRequestId','$raceRequestId'); DELETE FROM worker_capabilities WHERE id='$requestWorkerId';" | Out-Null
+    }
+
     $strictExamBody = ConvertFrom-Json -AsHashtable -InputObject (ConvertTo-Json -InputObject $privateBody -Depth 40)
     $strictExamBody.title = 'Examination with private Java dependencies'
     $strictExamBody.mode = 'exam'
@@ -786,6 +847,9 @@ COMMIT;
     Assert-True ($strictJava.public_run_allowed -eq $false -and -not $strictJava.ContainsKey('dependencies')) 'private teacher source stays unavailable to interactive runs'
     $strictRun = Invoke-Api -Method POST -Path "/api/v1/attempts/$strictAttemptId/run" -Cookie $studentBCookie -Origin $AllowedOrigin -Body @{question_id='private-java'; files=@(@{name='Main.java';content='public class Main {}'}); stdin=''}
     Assert-Status $strictRun 400 'direct Java run cannot include private teacher source during an examination'
+    $strictLookup = "/api/v1/attempts/$strictAttemptId/jobs/${runRequestId}?lookup=run_request"
+    Assert-Status (Invoke-Api -Method GET -Path $strictLookup -Cookie $studentBAltCookie) 409 'same-user alternate session cannot reconcile within a bound exam'
+    Assert-Status (Invoke-Api -Method GET -Path $strictLookup -Cookie $studentBCookie) 404 'a valid exam session does not see another attempt request'
     $strictImport = Invoke-CodeZipImport -AttemptId $strictAttemptId -QuestionId 'private-java' -EntryName 'Main.java' -Source 'public class Main {}' -Cookie $studentBCookie
     Assert-Status $strictImport 403 'direct ZIP import is forbidden when examination clipboard restrictions apply'
     $strictRemoved = Invoke-Api -Method POST -Path "/api/v1/classes/$classAId/members" -Cookie $teacherCookie -Origin $AllowedOrigin -Body @{ username = $studentBName; role = 'student'; status = 'removed' }
@@ -842,6 +906,29 @@ COMMIT;
     $judgeStreamReader = [System.IO.StreamReader]::new($judgeStreamResponse.Content.ReadAsStream())
     $judgeEvent = Read-SseEvent -Reader $judgeStreamReader -TimeoutSeconds 4
     Assert-True ($judgeEvent.Event -eq 'job' -and $judgeEvent.Data.Contains($privateJobId) -and -not $judgeEvent.Data.Contains('result') -and -not $judgeEvent.Data.Contains('log')) 'official SSE sends only authorized progress data'
+    Assert-True (($judgeEvent.Data | ConvertFrom-Json).judge_phase -eq 'queued') 'queued phase is present in the initial SSE snapshot'
+    $phaseLease = [Guid]::NewGuid().ToString()
+    $wrongLease = [Guid]::NewGuid().ToString()
+    try {
+        Invoke-DbSql -Sql "UPDATE jobs SET status='running',lease_id='$phaseLease',locked_at=now() WHERE id='$privateJobId' AND status='queued';" | Out-Null
+        $claimed = (Read-SseEvent -Reader $judgeStreamReader -TimeoutSeconds 4).Data | ConvertFrom-Json
+        Assert-True ($claimed.status -eq 'running' -and $claimed.judge_phase -eq 'preparing') 'claimed phase describes only application preparation'
+        foreach ($phase in @(@{ Code=1; Name='provider_requested' }, @{ Code=2; Name='scoring' })) {
+            $phaseCode = $phase.Code
+            # Mirror the worker's conditional update and atomic notification. Other
+            # attempts/leases cannot mutate the lifecycle of the current owner.
+            $phaseSql = "WITH moved AS (UPDATE jobs SET judge_phase=$phaseCode WHERE id='$privateJobId' AND lease_id='{0}' AND status='running' AND kind IN ('judge','java_run') AND COALESCE(judge_phase,0)<$phaseCode RETURNING id) SELECT pg_notify('smartcourse_job_event_v1','job:'||id::text) FROM moved;"
+            Invoke-DbSql -Sql ($phaseSql -f $wrongLease) | Out-Null
+            $before = Invoke-Api -Method GET -Path "/api/v1/attempts/$privateAttemptId/jobs/$privateJobId" -Cookie $studentACookie
+            Assert-True ($before.Json.judge_phase -ne $phase.Name) 'phase updates from stale leases are rejected'
+            Invoke-DbSql -Sql ($phaseSql -f $phaseLease) | Out-Null
+            $livePhase = (Read-SseEvent -Reader $judgeStreamReader -TimeoutSeconds 4).Data | ConvertFrom-Json -AsHashtable
+            Assert-True ($livePhase.judge_phase -eq $phase.Name -and -not $livePhase.Contains('result') -and -not $livePhase.Contains('error') -and -not $livePhase.Contains('log')) 'exact phase arrives by existing SSE without hidden results, error or logs'
+        }
+    }
+    finally {
+        Invoke-DbSql -Sql "UPDATE jobs SET status='queued',lease_id=NULL,locked_at=NULL,judge_phase=NULL WHERE id='$privateJobId' AND lease_id='$phaseLease';" | Out-Null
+    }
     $judgeStreamReader.Dispose()
     $judgeStreamResponse.Dispose()
     $judgeStreamRequest.Dispose()
