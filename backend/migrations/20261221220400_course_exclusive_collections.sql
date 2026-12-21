@@ -70,10 +70,19 @@ BEGIN
         UPDATE collections SET deleted_at=LEAST(deleted_at,NEW.deleted_at)
             WHERE exclusive_class_id=NEW.id AND class_recycled AND purged_at IS NULL;
     END IF;
+    IF OLD.purged_at IS NULL AND NEW.purged_at IS NOT NULL THEN
+        -- On actual class expiry (including explicit permanent cleanup), every
+        -- remaining exclusive collection follows the parent's cutoff. An
+        -- independent earlier deletion never gets restored with the class.
+        UPDATE collections SET deleted=true,class_recycled=true
+            WHERE exclusive_class_id=NEW.id AND NOT deleted AND purged_at IS NULL;
+        UPDATE collections SET deleted_at=LEAST(deleted_at,NEW.deleted_at)
+            WHERE exclusive_class_id=NEW.id AND deleted AND purged_at IS NULL;
+    END IF;
     RETURN NEW;
 END;
 $$;
-CREATE TRIGGER class_exclusive_collection_lifecycle AFTER UPDATE OF owner_id,deleted_at ON classes
+CREATE TRIGGER class_exclusive_collection_lifecycle AFTER UPDATE OF owner_id,deleted_at,purged_at ON classes
     FOR EACH ROW EXECUTE FUNCTION synchronize_exclusive_collections();
 
 -- A recycled class represents its exclusive descendants in the existing recycle bin.

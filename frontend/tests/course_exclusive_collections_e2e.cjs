@@ -12,7 +12,7 @@ assert.ok(['localhost','127.0.0.1'].includes(new URL(origin).hostname));
 assert.ok(['localhost','127.0.0.1'].includes(new URL(database).hostname));
 assert.equal(new URL(database).pathname,'/smartcourse');
 const capture=createCapture('course-exclusive-collections');
-const id=Object.fromEntries(['teacher','student','admin','class','second','shared','item'].map(k=>[k,randomUUID()]));
+const id=Object.fromEntries(['teacher','student','admin','class','second','shared','item','independentItem'].map(k=>[k,randomUUID()]));
 const token=Object.fromEntries(['teacher','student','admin'].map(k=>[k,randomUUID()]));
 const tag='exclusive-'+randomUUID().slice(0,8), className=tag+' 软件工程一班', secondName=tag+' 软件工程二班', sharedName=tag+' 共享材料';
 const sql=statement=>execFileSync('psql',[database,'-v','ON_ERROR_STOP=1','-Atq','-c',statement],{encoding:'utf8'}).trim();
@@ -51,6 +51,7 @@ async function main(){
   assert.ok(dedicated);assert.equal(dedicated.exclusive_class_id,id.class);assert.equal(dedicated.published,false);
   const other=await api('teacher','/classes/'+id.class+'/collections','POST',{create_exclusive:true,kind:'resource',name:tag+' 独立删除'});
   assert.ok(other.id);
+  sql("INSERT INTO items(id,collection_id,title,kind,body_markdown) VALUES ('"+id.independentItem+"','"+other.id+"','独立删除合成课件','content','保留直到永久到期');");
   await api('teacher','/collections/'+other.id,'PATCH',{deleted:true});
   assert.equal((await api('teacher','/classes/'+id.second+'/collections')).items.some(c=>c.id===dedicated.id),false);
   // Same legitimate teacher owns both classes; ordinary shared linking must reject the dedicated type.
@@ -83,8 +84,8 @@ async function main(){
   assert.equal(sql("SELECT body_markdown FROM items WHERE id='"+id.item+"'"),'保留原文');
   await api('teacher','/classes/'+id.class+'/delete','POST');
   // Expiry is exercised in a rollback-only transaction in the disposable CI DB.
-  const retention=sql("BEGIN; UPDATE classes SET deleted_at=now()-interval '91 days' WHERE id='"+id.class+"'; SELECT maintain_class_retention(90); SELECT maintain_asset_retention(1,90); SELECT (SELECT count(*) FROM classes WHERE id='"+id.class+"' AND purged_at IS NOT NULL)||','||(SELECT count(*) FROM collections WHERE id='"+dedicated.id+"' AND purged_at IS NOT NULL)||','||(SELECT count(*) FROM items WHERE id='"+id.item+"' AND purged_at IS NOT NULL)||','||(SELECT count(*) FROM collections WHERE id='"+id.shared+"' AND NOT deleted AND purged_at IS NULL)||','||(SELECT count(*) FROM class_collections WHERE class_id='"+id.second+"' AND collection_id='"+id.shared+"'); ROLLBACK;");
-  assert.ok(retention.split(/\r?\n/).includes('1,1,1,1,1'),retention);
+  const retention=sql("BEGIN; UPDATE classes SET deleted_at=now()-interval '91 days' WHERE id='"+id.class+"'; SELECT maintain_class_retention(90); SELECT maintain_asset_retention(1,90); SELECT (SELECT count(*) FROM classes WHERE id='"+id.class+"' AND purged_at IS NOT NULL)||','||(SELECT count(*) FROM collections WHERE id='"+dedicated.id+"' AND purged_at IS NOT NULL)||','||(SELECT count(*) FROM items WHERE id='"+id.item+"' AND purged_at IS NOT NULL)||','||(SELECT count(*) FROM collections WHERE id='"+other.id+"' AND purged_at IS NOT NULL)||','||(SELECT count(*) FROM items WHERE id='"+id.independentItem+"' AND purged_at IS NOT NULL)||','||(SELECT count(*) FROM collections WHERE id='"+id.shared+"' AND NOT deleted AND purged_at IS NULL)||','||(SELECT count(*) FROM class_collections WHERE class_id='"+id.second+"' AND collection_id='"+id.shared+"'); ROLLBACK;");
+  assert.ok(retention.split(/\r?\n/).includes('1,1,1,1,1,1,1'),retention);
   await api('teacher','/recycle-bin/class/'+id.class+'/restore','POST');
   await context.close();assert.deepEqual(errors,[]);
   console.log('COURSE_EXCLUSIVE_COLLECTION_PASS shared retained, private independent copy, class recycle/restore/expiry, 320/390/1440');
