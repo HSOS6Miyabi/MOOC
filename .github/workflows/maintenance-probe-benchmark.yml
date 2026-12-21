@@ -4,6 +4,7 @@ on:
     branches: [dot/sc-maintenance-probe-benchmark-17a3ce4]
     paths:
       - 'tests/maintenance_probe_benchmark.py'
+      - 'tests/maintenance.integration.py'
       - '.github/workflows/maintenance-probe-benchmark.yml'
 permissions:
   contents: read
@@ -33,6 +34,8 @@ jobs:
           exit 1
       - name: Observe exact readiness probe and unchanged connection guard
         run: python3 tests/maintenance_probe_benchmark.py --container "$SC_BENCH_CONTAINER" --out .local/maintenance-probe-benchmark
+      - name: Verify real independent maintenance fixture with explicit offline readiness boundary
+        run: python3 -u tests/maintenance.integration.py
       - name: Save synthetic benchmark evidence
         if: always()
         uses: actions/upload-artifact@v4
