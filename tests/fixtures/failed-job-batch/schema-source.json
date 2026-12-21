@@ -1,0 +1,34 @@
+{
+  "base": "e594863af3c4ff7b319d7bf57b9d091fa62bb6e2",
+  "jobs_source": "backend/migrations/0001_schema.sql",
+  "alerts_source": "backend/migrations/20261205234500_security_administration.sql",
+  "events_source": "backend/migrations/20261220000100_job_event_notifications.sql",
+  "job_column_migrations": [
+    "backend/migrations/0002_content_and_exams.sql",
+    "backend/migrations/0002_content_and_exams.sql",
+    "backend/migrations/0002_content_and_exams.sql",
+    "backend/migrations/0004_worker_leases.sql",
+    "backend/migrations/0013_job_logs.sql",
+    "backend/migrations/20261206160000_admin_operations_storage.sql",
+    "backend/migrations/20261221032300_judge_phase.sql",
+    "backend/migrations/20261221032300_judge_phase.sql"
+  ],
+  "job_indexes": [
+    "backend/migrations/0001_schema.sql",
+    "backend/migrations/0006_assessment_grading.sql",
+    "backend/migrations/0017_teaching_workspace.sql",
+    "backend/migrations/20261205195200_query_performance.sql",
+    "backend/migrations/20261205195200_query_performance.sql",
+    "backend/migrations/20261205213500_job_query_indexes.sql",
+    "backend/migrations/20261205213500_job_query_indexes.sql",
+    "backend/migrations/20261206160000_admin_operations_storage.sql",
+    "backend/migrations/20261206190002_knowledge_index_admin.sql",
+    "backend/migrations/20261206190002_knowledge_index_admin.sql",
+    "backend/migrations/20261220203700_judge_dispatch_priority.sql",
+    "backend/migrations/20261220203701_video_compatibility_job_index.sql",
+    "backend/migrations/20261221043301_attempt_run_request_idempotency.sql"
+  ],
+  "one_existing_job_trigger": "21e85708104be51786359f5516a79d8194480badf8f9a818883b69ea8016a2c5",
+  "schema_sha256": "cde18fd5d9450bdfcdd9f89537a37a8065131f0a68e7a0fe5745acc8c95886d8",
+  "scope": "Exact job/alert DDL and existing job trigger, empty FK stubs only; no product change."
+}

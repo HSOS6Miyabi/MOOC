@@ -1,0 +1,43 @@
+name: Independent failed-job batch feasibility
+on:
+  push:
+    branches: [dot/verify-sc-failed-job-batch-e594863]
+permissions:
+  contents: read
+jobs:
+  native-batch-fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install dedicated fixture dependency
+        run: python -m pip install 'psycopg[binary]==3.2.9'
+      - name: Independent synthetic current-failure batch fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          image='timescale/timescaledb:2.29.1-pg18@sha256:373eb0fee9c0f8e0b4b0d4e74c7d0dd463dce05de6b49982701c4b540e94cba0'
+          name="sc-batch-job-fixture-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          pw=$(openssl rand -hex 24)
+          echo "::add-mask::$pw"
+          cid=$(docker run -d --rm --name "$name" -p 127.0.0.1::5432 \
+            -e POSTGRES_USER=sc_fixture -e POSTGRES_DB=sc_batch_job_fixture \
+            -e POSTGRES_PASSWORD="$pw" "$image" \
+            -c shared_preload_libraries=timescaledb,pg_stat_statements)
+          trap 'docker stop "$cid" >/dev/null 2>&1 || true' EXIT
+          [[ "$cid" =~ ^[0-9a-f]{64}$ ]]
+          ready=0
+          for _ in $(seq 1 60); do
+            if docker exec "$cid" pg_isready -U sc_fixture -d sc_batch_job_fixture >/dev/null; then ready=1; break; fi
+            sleep 1
+          done
+          [[ "$ready" = 1 ]]
+          docker exec "$cid" psql -v ON_ERROR_STOP=1 -U sc_fixture -d sc_batch_job_fixture -c 'CREATE EXTENSION IF NOT EXISTS timescaledb; CREATE EXTENSION IF NOT EXISTS pg_stat_statements;'
+          endpoint=$(docker port "$cid" 5432/tcp)
+          [[ "$endpoint" =~ ^127\.0\.0\.1:([0-9]+)$ ]]
+          port=${BASH_REMATCH[1]}
+          SC_BATCH_FIXTURE_DSN="postgresql://sc_fixture:${pw}@127.0.0.1:${port}/sc_batch_job_fixture" \
+            python -B tests/fixtures/failed-job-batch/batch-current-failure-fixture.py
