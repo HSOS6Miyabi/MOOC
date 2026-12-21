@@ -132,10 +132,13 @@ async function main(){
    await page.getByRole('button',{name:'添加文档',exact:true}).click();
    const doc=label(cards,'document');
    const picker=doc.getByRole('button',{name:'选择文件',exact:true});
-   await picker.focus();
-   const chooser=page.waitForEvent('filechooser'),pendingUpload=page.waitForRequest(r=>r.method()==='POST'&&r.url().endsWith('/api/v1/assets'));
-   await page.keyboard.press('Enter');
-   await (await chooser).setFiles({name:'notes.txt',mimeType:'text/plain',buffer:Buffer.from('hello fixture')});
+   await picker.focus();await page.waitForFunction(el=>document.activeElement===el&&!el.disabled,await picker.elementHandle());
+   const chooser=page.waitForEvent('filechooser'),pendingUpload=page.waitForRequest(r=>r.method()==='POST'&&new URL(r.url()).pathname==='/api/v1/assets');
+   await picker.press('Enter');
+   const native=await chooser,input=doc.locator('input[type=file]');
+   assert(await native.element().evaluate((el,expected)=>el===expected,await input.elementHandle()),'native chooser must belong to this document block');
+   await native.setFiles({name:'notes.txt',mimeType:'text/plain',buffer:Buffer.from('hello fixture')});
+   await page.waitForFunction(el=>el.value==='',await input.elementHandle());
    await pendingUpload;
    const cancelDoc=doc.getByRole('button',{name:'取消上传',exact:true});await cancelDoc.waitFor();await cancelDoc.focus();
    // Native focus, then wait for the application’s own layout adjustment; do not
