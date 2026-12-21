@@ -991,6 +991,18 @@ jobs:
               test -s "$SMARTCOURSE_EDITOR_ARTIFACT_DIR/upload-picker-$theme-$width.png"
             done
           done
+      - name: Verify classroom theme text contrast
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_EDITOR_ARTIFACT_DIR: ${{ github.workspace }}/.local/ui-visual/classroom-theme
+        working-directory: frontend
+        run: |
+          node tests/classroom_theme_e2e.cjs
+          for theme in light dark; do
+            for width in 320 390 1440; do
+              test -s "$SMARTCOURSE_EDITOR_ARTIFACT_DIR/$theme-$width.png"
+            done
+          done
       - name: Verify existing course author document upload and save
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
