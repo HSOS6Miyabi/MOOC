@@ -86,10 +86,79 @@ async function scenario(browser,width,theme,policy,existing,ssocallback=false){
  await page.waitForTimeout(250);assert.equal(await dialog.count(),0);
  }finally{await context.close();}
 }
+
+async function accountSwitchScenario(browser,phase){
+ const context=await browser.newContext({viewport:{width:390,height:844}});
+ const page=await context.newPage();page.setDefaultTimeout(20000);
+ const other='aabbccdd-1111-4222-8333-0123456789ad',otherAsset='aabbccdd-1111-4222-8333-0123456789ae';
+ let active=uid,postCount=0,profileReads=0,meReads=0,classReads=0,otherSaved=false,releaseOld,observeOld;
+ const released=new Promise(resolve=>{releaseOld=resolve;});
+ const oldObserved=new Promise(resolve=>{observeOld=resolve;});
+ const user=(id=active)=>({id,username:id===uid?'old-fixture':'new-fixture',display_name:id===uid?'旧合成账号':'新合成账号',avatar_asset_id:id===other&&otherSaved?otherAsset:null,email:'',student_no:'',department:'',phone:'',bio:'',platform_role:'student',identity_source:'local'});
+ const oldResult={...user(uid),display_name:'陈旧合成负责人',avatar_asset_id:asset};
+ const classItem={id:'aabbccdd-1111-4222-8333-0123456789af',name:'正常合成教学班',description:'合成教学班',owner_id:uid,owner_name:'权威合成负责人',owner_username:'old-fixture',owner_avatar_asset_id:null,my_role:'student',permissions:[],archived:false};
+ async function upload(dialog){
+  const png=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=c.height=100;const g=c.getContext('2d');g.fillStyle='#197564';g.fillRect(0,0,100,100);return c.toDataURL('image/png').split(',')[1];});
+  await dialog.getByLabel('选择头像图片').setInputFiles({name:'synthetic-switch.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});
+  await dialog.locator('canvas').waitFor();await dialog.getByRole('button',{name:'保存头像'}).click();
+ }
+ try{
+ await context.route('**/*',async route=>{
+  const u=new URL(route.request().url()),p=u.pathname,method=route.request().method();
+  if(u.origin!==new URL(origin).origin)return route.abort();
+  if(!p.startsWith('/api/v1/'))return route.continue();
+  if(p==='/api/v1/auth/branding')return json(route,200,{avatar_policy:'required'});
+  if(p==='/api/v1/auth/options')return json(route,200,{cas:false,ldap:false,local:true,providers:[]});
+  if(p==='/api/v1/me'){meReads++;return json(route,200,{user:user(),maintenance_mode:'off'});}
+  if(p==='/api/v1/classes'){classReads++;return json(route,200,{items:[classItem]});}
+  if(p==='/api/v1/features')return json(route,200,{modules:[]});
+  if(p==='/api/v1/me/profile/avatar'&&method==='POST'){
+   postCount++;
+   if(active===uid){
+    if(phase==='post'){observeOld();await released;}
+    return json(route,200,oldResult);
+   }
+   otherSaved=true;return json(route,200,user());
+  }
+  if(p==='/api/v1/me/profile'){
+   profileReads++;
+   if(active===uid&&phase==='get'){observeOld();await released;return json(route,200,oldResult);}
+   return json(route,200,user());
+  }
+  if(method!=='GET')throw Error('unexpected synthetic mutation');
+  return json(route,200,{});
+ });
+ await page.goto(origin+'/',{waitUntil:'domcontentloaded'});
+ const dialog=page.getByRole('dialog',{name:'裁剪头像',exact:true});await dialog.waitFor();
+ await upload(dialog);
+ let oldTimer;
+ await Promise.race([oldObserved,new Promise((_,reject)=>{oldTimer=setTimeout(()=>reject(Error('old request not observed: '+phase)),20000);})]).finally(()=>clearTimeout(oldTimer));
+ // Existing UI refresh notification models a normal session change in another tab.
+ active=other;
+ await page.evaluate(()=>window.dispatchEvent(new Event('access-mode-changed')));
+ await page.locator('.profile-shortcut:visible .identity-name').filter({hasText:'新合成账号'}).waitFor();
+ await dialog.getByRole('button',{name:'保存头像'}).waitFor({state:'visible'});
+ assert(await dialog.getByRole('button',{name:'保存头像'}).isDisabled(),'new account must start with a fresh avatar prompt');
+ await page.getByText('负责人 · 权威合成负责人',{exact:true}).first().waitFor({state:'visible'});
+ const before={meReads,classReads,profileReads};
+ const oldResponse=page.waitForResponse(response=>new URL(response.url()).pathname===('/api/v1/me/profile'+(phase==='post'?'/avatar':'')));
+ releaseOld();await (await oldResponse).finished();await page.waitForTimeout(400);
+ assert.deepEqual({meReads,classReads,profileReads},before,'released old '+phase+' must not trigger another profile read or workspace refresh');
+ assert.equal(await page.getByText('负责人 · 陈旧合成负责人',{exact:true}).count(),0,'old profile result must not replace current class owner');
+ assert(await dialog.isVisible()&&await dialog.getByRole('button',{name:'保存头像'}).isDisabled(),'old result must not close new account required prompt');
+ await upload(dialog);await dialog.waitFor({state:'detached'});
+ assert.equal(postCount,2);assert.equal(profileReads,before.profileReads+1);assert(otherSaved);
+ await page.getByText('负责人 · 权威合成负责人',{exact:true}).first().waitFor({state:'visible'});
+ assert.equal(await page.getByText('负责人 · 陈旧合成负责人',{exact:true}).count(),0);
+ console.log('[avatar account switch]',phase,'PASS');
+ }finally{releaseOld();await context.close();}
+}
+
 async function main(){
  fs.mkdirSync(out,{recursive:true});
  const browser=await chromium.launch({headless:true,executablePath:process.env.SMARTCOURSE_CHROMIUM_EXECUTABLE});
  try{
+ for(const phase of ['post','get'])await accountSwitchScenario(browser,phase);
  for(const width of [320,390,1440])for(const theme of ['light','dark']){
   for(const policy of ['off','recommend','required'])for(const existing of [true,false]){
    await scenario(browser,width,theme,policy,existing,theme==='dark');

@@ -96,7 +96,7 @@ async function main(){
  sql('BEGIN; INSERT INTO users(id,username,display_name,platform_role) VALUES '+roles.map(r=>"('"+users[r]+"','branding-"+users[r]+"','品牌测试"+r+"','"+r+"')").join(',')+'; INSERT INTO sessions(token,user_id,expires_at) VALUES '+roles.map(r=>"('"+sessions[r]+"','"+users[r]+"',now()+interval '1 day')").join(',')+'; COMMIT;');
  try{
   const initial=await api(null,'/auth/branding');
-  check(Object.keys(initial).length===27&&Object.keys(initial.landing).length===40&&!JSON.stringify(initial).includes('PASSWORD'),'public branding contains only presentation fields');
+  check(Object.keys(initial).length===28&&Object.keys(initial).filter(key=>key!=='avatar_policy').length===27&&initial.avatar_policy==='off'&&Object.keys(initial.landing).length===40&&!JSON.stringify(initial).includes('PASSWORD'),'public branding contains only presentation fields');
   await api(null,'/admin/runtime-settings','PATCH',{values:{SITE_NAME:'No'}},401);
   for(const role of ['teacher','student'])await api(role,'/admin/runtime-settings','PATCH',{values:{SITE_NAME:'No'}},403);
   for(const values of [{SITE_NAME:' '},{SITE_NAME:'a'.repeat(81)},{SITE_NAME:'bad\u0000value'},{SITE_LOGO:'https://example.invalid/logo.png'},{SITE_LOGO:'data:image/svg+xml;base64,PHN2Zz4='},{SITE_FAVICON:'data:image/png;base64,AAAA'}]){
@@ -123,19 +123,6 @@ async function main(){
   await page.goto(origin);await page.getByRole('button',{name:'系统管理',exact:true}).click();await tab(page,'运行配置');await tab(page,'站点与品牌');
   await page.locator('#runtime-SITE_NAME').waitFor();
   await snap(page,'settings-default-desktop',1440,900);
-  const sections=[
-   ['站点标识',['SITE_NAME','SITE_SHORT_NAME','SITE_BROWSER_TITLE','SITE_DESCRIPTION']],
-   ['登录页面',['SITE_LOGIN_TITLE','SITE_LOGIN_DESCRIPTION','SITE_LOGIN_BADGE','SITE_LOGIN_FORM_TITLE','SITE_LOGIN_FORM_DESCRIPTION','SITE_LOGIN_BUTTON','SITE_LOGIN_ACCENT_COLOR','SITE_LOGIN_BACKGROUND_COLOR']],
-   ['教学工作区',['SITE_AVATAR_POLICY','SITE_HOME_TITLE','SITE_HOME_EYEBROW','SITE_HOME_DESCRIPTION','SITE_WORKSPACE_LABEL','SITE_WORKSPACE_TAGLINE','SITE_FOOTER']],
-   ['外部接入',['SITE_API_TITLE','SITE_API_DESCRIPTION','SITE_MCP_NAME','SITE_MCP_DESCRIPTION']],
-   ['公开首页轮播',['SITE_LANDING_SLIDE_1_TITLE','SITE_LANDING_SLIDE_1_DESCRIPTION','SITE_LANDING_SLIDE_2_TITLE']],
-   ['公开首页平台介绍',['SITE_LANDING_FEATURES_TITLE','SITE_LANDING_FEATURE_1_TITLE']],
-   ['公开首页教学场景',['SITE_LANDING_EXPERIENCE_TITLE','SITE_LANDING_EXPERIENCE_CHIP','SITE_LANDING_STUDENT_TITLE']]
-  ];
-  for(const [section,keys] of sections){
-   await brandingSection(page,section,keys[0]);
-   for(const key of keys)await page.locator('#runtime-'+key).fill(config[key]);
-  }
   await brandingSection(page,'教学工作区','SITE_AVATAR_POLICY');
   const avatarPolicy=page.getByLabel('头像策略',{exact:true});
   check(await avatarPolicy.inputValue()==='off','default avatar policy makes no request');
@@ -149,6 +136,19 @@ async function main(){
   await page.reload();
   await tab(page,'站点与品牌');
   await page.locator('#runtime-SITE_NAME').waitFor();
+  const sections=[
+   ['站点标识',['SITE_NAME','SITE_SHORT_NAME','SITE_BROWSER_TITLE','SITE_DESCRIPTION']],
+   ['登录页面',['SITE_LOGIN_TITLE','SITE_LOGIN_DESCRIPTION','SITE_LOGIN_BADGE','SITE_LOGIN_FORM_TITLE','SITE_LOGIN_FORM_DESCRIPTION','SITE_LOGIN_BUTTON','SITE_LOGIN_ACCENT_COLOR','SITE_LOGIN_BACKGROUND_COLOR']],
+   ['教学工作区',['SITE_HOME_TITLE','SITE_HOME_EYEBROW','SITE_HOME_DESCRIPTION','SITE_WORKSPACE_LABEL','SITE_WORKSPACE_TAGLINE','SITE_FOOTER']],
+   ['外部接入',['SITE_API_TITLE','SITE_API_DESCRIPTION','SITE_MCP_NAME','SITE_MCP_DESCRIPTION']],
+   ['公开首页轮播',['SITE_LANDING_SLIDE_1_TITLE','SITE_LANDING_SLIDE_1_DESCRIPTION','SITE_LANDING_SLIDE_2_TITLE']],
+   ['公开首页平台介绍',['SITE_LANDING_FEATURES_TITLE','SITE_LANDING_FEATURE_1_TITLE']],
+   ['公开首页教学场景',['SITE_LANDING_EXPERIENCE_TITLE','SITE_LANDING_EXPERIENCE_CHIP','SITE_LANDING_STUDENT_TITLE']]
+  ];
+  for(const [section,keys] of sections){
+   await brandingSection(page,section,keys[0]);
+   for(const key of keys)await page.locator('#runtime-'+key).fill(config[key]);
+  }
   await brandingSection(page,'站点标识','SITE_NAME');
   check(await page.locator('#runtime-SITE_NAME').inputValue()===config.SITE_NAME,'brand drafts survive section changes');
   const images=await page.evaluate(()=>{

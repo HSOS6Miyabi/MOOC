@@ -1,4 +1,5 @@
 import AvatarEditor from './AvatarEditor';
+import {useLayoutEffect,useRef} from 'react';
 import type {Profile} from './ProfileForm';
 import {request} from '../lib/api';
 
@@ -9,12 +10,19 @@ export function avatarPromptMode(policy:unknown,assetId:unknown,dismissed:boolea
  if(policy==='required')return 'required';
  return policy==='recommend'&&!dismissed?'recommend':null;
 }
-export default function AvatarPolicyPrompt({mode,userId,onSaved,onDismiss}:{mode:PromptMode;userId:string;onSaved:(profile:Profile)=>void;onDismiss:()=>void}){
+export default function AvatarPolicyPrompt({mode,userId,isCurrentUser,onSaved,onDismiss}:{mode:PromptMode;userId:string;isCurrentUser:()=>boolean;onSaved:(profile:Profile)=>void;onDismiss:()=>void}){
  const required=mode==='required';
+ const alive=useRef(false),generation=useRef(0);
+ useLayoutEffect(()=>{alive.current=true;return()=>{alive.current=false;generation.current++;};},[]);
  async function save(file:File){
+  const token=++generation.current;
+  const current=()=>alive.current&&token===generation.current&&isCurrentUser();
+  if(!current())return;
   const data=new FormData();data.append('file',file);
   await request<Profile>('/me/profile/avatar','POST',data);
+  if(!current())return;
   const profile=await request<Profile>('/me/profile');
+  if(!current())return;
   if(profile.id!==userId||!registeredAvatar(profile.avatar_asset_id))throw new Error('尚未确认头像已保存，请重试。');
   onSaved(profile);
  }
