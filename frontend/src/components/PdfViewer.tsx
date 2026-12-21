@@ -5,6 +5,7 @@ import {pdfCanvasSize} from '../lib/pdfCanvas';
 import {PDF_ZOOM_LEVELS,pdfFitScale,pdfPageInput,pdfZoomStep} from '../lib/pdfViewport';
 import workerURL from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import {ErrorMessage} from './ui';
+import {EmbeddedHeightGrip,useEmbeddedViewportHeight} from './EmbeddedViewportResize';
 import './pdf-viewer.css';
 
 type SearchMatch={page:number;excerpt:string};
@@ -55,13 +56,15 @@ function Sheet({pdf,number,fallback,availableWidth,zoom,active,retry,onSize,onEr
 
 export default function PdfViewer({url,title}:{url:string;title:string}){
  const scroll=useRef<HTMLDivElement>(null),searchVersion=useRef(0);
+ const viewportHeight=useEmbeddedViewportHeight(),resizeAnchor=useRef<number|null>(null);
  const currentPage=useRef(1),editingPage=useRef(false),programmaticTop=useRef<number|null>(null);
- const [pdf,setPdf]=useState<PDFDocumentProxy|null>(null),[page,setPage]=useState(1),[width,setWidth]=useState(600),[zoom,setZoom]=useState<number|null>(null);
+ const [pdf,setPdf]=useState<PDFDocumentProxy|null>(null),[page,setPage]=useState(1),[width,setWidth]=useState(600),[zoom,updateZoom]=useState<number|null>(null);
  const [sizes,setSizes]=useState(new Map<number,PageSize>()),[firstSize,setFirstSize]=useState<PageSize>({width:612,height:792});
  const [error,setError]=useState(''),[loading,setLoading]=useState(true),[text,setText]=useState(''),[textError,setTextError]=useState(false);
  const [documentRetry,setDocumentRetry]=useState(0),[pageRetry,setPageRetry]=useState(0);
  const [pageField,setPageField]=useState('1'),[searchError,setSearchError]=useState('');
  const [query,setQuery]=useState(''),[matches,setMatches]=useState<SearchMatch[]>([]),[searching,setSearching]=useState(false),[searchProgress,setSearchProgress]=useState(0),[searched,setSearched]=useState(false);
+ function setZoom(value:number|null){resizeAnchor.current=null;updateZoom(value);}
 
  useEffect(()=>{
   let disposed=false,task:ReturnType<typeof import('pdfjs-dist')['getDocument']>|undefined;
@@ -119,6 +122,7 @@ export default function PdfViewer({url,title}:{url:string;title:string}){
  },[]);
  function navigatePage(next:number){
   if(!pdf)return;
+  resizeAnchor.current=null;
   const target=Math.min(Math.max(1,next),pdf.numPages);
   currentPage.current=target;setPage(target);setPageField(String(target));scrollToPage(target);
  }
@@ -137,6 +141,12 @@ export default function PdfViewer({url,title}:{url:string;title:string}){
  useLayoutEffect(()=>{
   if(pdf)scrollToPage(currentPage.current);
  },[pdf,width,zoom,scrollToPage]);
+ useLayoutEffect(()=>{
+  const box=scroll.current,anchor=resizeAnchor.current;
+  if(!box||anchor===null)return;
+  const next=Math.min(anchor,Math.max(0,box.scrollHeight-box.clientHeight));
+  programmaticTop.current=next;box.scrollTop=next;
+ },[viewportHeight.height]);
 
  function trackScroll(){
   const box=scroll.current;
@@ -145,6 +155,7 @@ export default function PdfViewer({url,title}:{url:string;title:string}){
    const current=programmaticTop.current;programmaticTop.current=null;
    if(Math.abs(box.scrollTop-current)<=1)return;
   }
+  resizeAnchor.current=null;
   const atEnd=box.scrollTop>0&&box.scrollTop+box.clientHeight>=box.scrollHeight-1;
   const current=box.children[currentPage.current-1] as HTMLElement|undefined;
   const marker=atEnd?box.scrollHeight:box.scrollTop+Math.min(box.clientHeight/2,(current?.offsetHeight??box.clientHeight)/2);
@@ -242,11 +253,12 @@ export default function PdfViewer({url,title}:{url:string;title:string}){
   <ErrorMessage message={error}/>
   {error&&<button type="button" className="secondary" onClick={()=>{if(pdf){setError('');setPageRetry(n=>n+1);}else setDocumentRetry(n=>n+1);}}>重新加载{pdf?'页面':'文档'}</button>}
   {loading&&<p className="muted" role="status">正在加载文档页面…</p>}
-  <div className="pdf-page" ref={scroll} tabIndex={0} role="region" aria-label="文档阅读区"
+  <div className="pdf-page" ref={scroll} style={viewportHeight.style} tabIndex={0} role="region" aria-label="文档阅读区"
    aria-keyshortcuts="PageUp PageDown Home End + - 0" onScroll={trackScroll} onKeyDown={viewportKeys}>
    {pdf&&Array.from({length:pdf.numPages},(_,i)=><Sheet key={url+':'+i} pdf={pdf} number={i+1} fallback={firstSize} availableWidth={width} zoom={zoom}
     active={Math.abs(i+1-page)<=buffer} retry={pageRetry} onSize={measurePage} onError={setError}/>)}
   </div>
+  {pdf&&<EmbeddedHeightGrip target={scroll} state={viewportHeight} label="调整文档阅读区高度" beforeChange={()=>{if(resizeAnchor.current===null&&scroll.current)resizeAnchor.current=scroll.current.scrollTop;}}/>}
   {textError&&<p className="muted" role="status">当前页面无法提取文本，仍可查看文档图像。</p>}
   {text&&<details className="pdf-text"><summary>查看本页文本</summary><p>{text}</p></details>}
  </section>;

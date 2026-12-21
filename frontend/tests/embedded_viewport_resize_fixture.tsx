@@ -1,0 +1,39 @@
+import {useEffect,useRef} from 'react';
+import {createRoot} from 'react-dom/client';
+import CourseDocumentViewer from '../src/components/CourseDocumentViewer';
+import LearningContent from '../src/components/LearningContent';
+import {ResizableCourseVideo} from '../src/components/EmbeddedViewportResize';
+import {CurrentAvatarContext} from '../src/components/UserAvatar';
+import '../src/style.css';
+import '../src/workspace-theme.css';
+
+const flags=new URLSearchParams(location.search);
+document.documentElement.dataset.themeSurface='workspace';
+document.documentElement.dataset.theme=flags.get('theme')==='dark'?'dark':'light';
+const course={id:'height-doc',title:'合成文档阅读',kind:'document' as const,description:'',chapter:'预习',
+ asset_id:'height-doc-asset',subtitle_asset_id:null,position:1,revision:1,content_revision:1,
+ reading_seconds:flags.has('positive')?120:0,completion_ratio:.9,body_markdown:'',body_html:'<p>普通正文保留流式布局。</p>'};
+
+function SyntheticVideo(){
+ const video=useRef<HTMLVideoElement>(null);
+ useEffect(()=>{
+  const canvas=document.createElement('canvas');canvas.width=320;canvas.height=180;
+  const context=canvas.getContext('2d')!;
+  context.fillStyle='#183652';context.fillRect(0,0,320,180);
+  context.fillStyle='#cadff3';context.fillRect(20,20,280,140);
+  context.fillStyle='#183652';context.font='20px sans-serif';context.fillText('Synthetic 16:9 video',45,95);
+  const stream=canvas.captureStream(2);
+  if(video.current){video.current.srcObject=stream;void video.current.play().catch(()=>{});}
+  return()=>stream.getTracks().forEach(track=>track.stop());
+ },[]);
+ return <ResizableCourseVideo label="调整合成视频高度"><video ref={video} className="course-video" controls muted playsInline aria-label="合成宽屏视频"/></ResizableCourseVideo>;
+}
+createRoot(document.getElementById('root')!).render(<CurrentAvatarContext.Provider value={{userId:'height-fixture'}}>
+ <main className="workspace" style={{boxSizing:'border-box',width:'min(100%,1200px)',padding:'12px',margin:'0 auto'}}>
+  <LearningContent course={course} classId="height-class" allowDownload={!flags.has('restricted')} trackProgress/>
+  <section className="panel" aria-label="合成PPT预览"><h2>合成PPT预览</h2>
+   <CourseDocumentViewer kind="ppt" title="合成PPT" src="/api/v1/assets/height-ppt" previewSrc="/tests/fixtures/pdfjs-preview-sample.pdf"/>
+  </section>
+  <section className="panel" aria-label="合成视频"><h2>合成视频</h2><SyntheticVideo/></section>
+ </main>
+</CurrentAvatarContext.Provider>);

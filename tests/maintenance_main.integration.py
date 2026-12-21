@@ -200,7 +200,31 @@ def main():
             stop_api()
             executed = independent("/api/plan/execute", "POST", {"id":plan["id"],"confirm":"FULL_BACKUP"}, expected=202)
             assert executed["id"] == plan["id"]
-            assert wait_job(plan["id"])["status"] == "completed"
+            final = wait_job(plan["id"])
+            if final["status"] != "completed":
+                # Failure evidence only: never print job identifiers, bodies, paths or connection data.
+                status = final.get("status")
+                phase = final.get("phase")
+                progress = final.get("progress")
+                error = final.get("error")
+                categories = {
+                    "完整备份需要先停止 API 和所有 Worker；检测到数据库仍有其他连接。": "database_busy_before",
+                    "备份期间检测到其他数据库连接，请停止所有应用服务后重新备份。": "database_busy_during",
+                    "pg_dump 执行失败，请检查数据库连接和维护服务日志。": "database_dump",
+                    "文件引用了不存在的对象存储提供商。": "object_provider_missing",
+                    "对象存储文件备份失败，请检查提供商连接及文件状态。": "object_backup",
+                    "备份完整性校验失败。": "integrity",
+                    "源文件不可用。": "source_unavailable",
+                    "维护服务中断，请重新执行。": "service_interrupted",
+                    "维护操作失败，请检查服务日志。": "unclassified_maintenance",
+                }
+                print("FULL_BACKUP_FAILURE " + json.dumps({
+                    "status": status if status in ("failed", "cancelled", "running", "planned", "completed") else "unknown",
+                    "phase": phase if phase in ("prepare", "database", "local", "objects", "verify", "failed", "cancelled", "complete", "awaiting_maintenance") else "unknown",
+                    "progress": progress if type(progress) is int and 0 <= progress <= 100 else None,
+                    "error_type": categories.get(error, "other") if isinstance(error, str) else "missing",
+                }), flush=True)
+            assert final["status"] == "completed"
             start_api()
             assert any(b["id"] == plan["id"] and set(b["components"]) == {"database","local","objects"}
                        for b in api("/state")["state"]["backups"])

@@ -536,6 +536,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn avatar_policy_is_a_web_presentation_choice() {
+        let descriptor = field("SITE_AVATAR_POLICY").unwrap();
+        assert_eq!(descriptor["default"], "off");
+        for mode in ["off", "recommend", "required"] {
+            assert_eq!(validate(descriptor, &json!(mode)).unwrap(), mode);
+        }
+        assert!(validate(descriptor, &json!("invalid")).is_err());
+    }
+
+    #[test]
     fn settings_validation_and_secret_handling() {
         assert!(validate(field("IMAGE_CONCURRENCY").unwrap(), &json!(0)).is_err());
         assert!(validate(field("LDAP_USER_ATTRIBUTE").unwrap(), &json!("uid)(*")).is_err());

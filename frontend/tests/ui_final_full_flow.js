@@ -1,4 +1,4 @@
-async (sourcePage, capture = async () => {}) => {
+async (sourcePage, capture = async () => {}, captureDiagnostic = async () => {}) => {
   const result = { origin: '', ids: {}, assertions: [], requests: [], viewports: {}, runtimeErrors: [] };
   const check = (name, passed, details = null) => {
     result.assertions.push({ name, passed: Boolean(passed), details });
@@ -116,13 +116,82 @@ async (sourcePage, capture = async () => {}) => {
 
   // New content starts with no blocks; create exactly one explicit prose block.
   const courseAuthorTitle=teacher.locator('.course-author-page').getByRole('textbox',{name:'标题',exact:true});
+  // Markdown failure diagnostics: only structural metadata, never source text or URLs.
+  let markdownAddSequence=0;
   const addCourseMarkdown=async()=>{
-    await teacher.getByRole('button',{name:'添加正文',exact:true}).click();
-    const block=teacher.locator('.course-block-card[data-block-kind="markdown"]');
-    const editor=block.locator('[aria-label="editable markdown"]');
-    await editor.waitFor({state:'visible'});
-    return editor;
+    const sequence=++markdownAddSequence;
+    const snapshot=async()=>{
+      let timer;
+      try{return await Promise.race([teacher.evaluate(()=>{
+      const rect=node=>{
+        if(!node)return null;
+        const r=node.getBoundingClientRect(),style=getComputedStyle(node);
+        return {x:Math.round(r.x),y:Math.round(r.y),width:Math.round(r.width),height:Math.round(r.height),
+          display:style.display,visibility:style.visibility,
+          inViewport:r.width>0&&r.height>0&&r.bottom>0&&r.right>0&&r.top<innerHeight&&r.left<innerWidth};
+      };
+      const visible=node=>{
+        const box=rect(node);
+        return !!box&&box.width>0&&box.height>0&&box.display!=='none'&&box.visibility==='visible'&&!node.closest('[hidden]');
+      };
+      const cards=[...document.querySelectorAll('.course-block-card[data-block-kind="markdown"]')];
+      return {
+        viewport:{width:innerWidth,height:innerHeight},scrollY:Math.round(scrollY),
+        blocks:document.querySelectorAll('.course-block-card').length,markdownBlocks:cards.length,
+        cards:cards.slice(0,8).map(card=>{
+          const body=card.querySelector('.course-block-body'),toggle=card.querySelector('.course-block-toggle');
+          const fallback=[...card.querySelectorAll('p[role="status"]')].find(node=>node.textContent?.trim()==='正在载入正文编辑器…');
+          const editables=[...card.querySelectorAll('[aria-label="editable markdown"]')];
+          return {expanded:toggle?.getAttribute('aria-expanded')??null,bodyHidden:body?.hidden??null,
+            bodyInert:!!body?.closest('[inert]')||!!body?.querySelector('[inert]'),card:rect(card),body:rect(body),
+            fallbackPresent:!!fallback,fallbackVisible:visible(fallback),editableCount:editables.length,
+            editables:editables.slice(0,4).map(node=>({expectedAria:node.getAttribute('aria-label')==='editable markdown',
+              contentEditable:node.isContentEditable,hidden:!!node.closest('[hidden]'),inert:!!node.closest('[inert]'),
+              visible:visible(node),geometry:rect(node)}))};
+        })
+      };
+      }),new Promise(resolve=>{timer=setTimeout(()=>resolve({unavailable:true}),1500);})]);
+      }catch{return {unavailable:true};}finally{clearTimeout(timer);}
+    };
+    const failures=[],maxFailures=20;
+    const remember=entry=>{if(failures.length<maxFailures)failures.push(entry);};
+    const resource=request=>{
+      try{
+        const url=new URL(request.url()),base=new URL(teacher.url());
+        const kind=request.resourceType();
+        return url.origin===base.origin&&['script','stylesheet'].includes(kind)?kind:null;
+      }catch{return null;}
+    };
+    const onResponse=response=>{const kind=resource(response.request());if(kind&&response.status()>=400)remember({kind,status:response.status()});};
+    const onRequestFailed=request=>{const kind=resource(request);if(kind)remember({kind,failure:'transport'});};
+    const safeErrorType=error=>['Error','TypeError','SyntaxError','ReferenceError','RangeError','TimeoutError','AbortError'].includes(error?.name)?error.name:'OtherError';
+    const onPageError=error=>remember({kind:'page-error',type:safeErrorType(error)});
+    teacher.on('response',onResponse);
+    teacher.on('requestfailed',onRequestFailed);
+    teacher.on('pageerror',onPageError);
+    let before,afterClick,phase='click';
+    try{
+      before=await snapshot();
+      await teacher.getByRole('button',{name:'添加正文',exact:true}).click();
+      afterClick=await snapshot();
+      const block=teacher.locator('.course-block-card[data-block-kind="markdown"]');
+      const editor=block.locator('[aria-label="editable markdown"]');
+      phase='visible-wait';
+      await editor.waitFor({state:'visible'});
+      return editor;
+    }catch(original){
+      const afterFailure=await snapshot();
+      console.error('[course-markdown-diagnostic] '+JSON.stringify({sequence,phase,errorType:safeErrorType(original),
+        before,afterClick,afterFailure,sameOriginResourceFailures:failures}));
+      try{await capture(teacher,'markdown-failure-'+sequence,{structuralOnly:true});}catch{/* keep original failure */}
+      throw original;
+    }finally{
+      teacher.off('response',onResponse);
+      teacher.off('requestfailed',onRequestFailed);
+      teacher.off('pageerror',onPageError);
+    }
   };
+  // End Markdown failure diagnostics.
   await teacher.getByRole('button', { name: '共享内容库' }).click();
   await teacher.getByRole('button', { name: '创建集合' }).click();
   await teacher.getByLabel('名称').fill(collectionName);
@@ -154,6 +223,34 @@ async (sourcePage, capture = async () => {}) => {
   check('Markdown editor returns to rich-text mode with source changes preserved',
     richTextAfterSource.includes('Markdown source mode marker') && richTextAfterSource.includes('Synthetic lesson'),
     { richTextAfterSource });
+  // Structural diagnostics for this synthetic fixture: do not log rendered text, URLs or asset identifiers.
+  async function markdownDropStructure(stage){
+    let timer;
+    try{
+      const info=await Promise.race([teacher.evaluate(marker=>{
+        const editors=[...document.querySelectorAll('[aria-label="editable markdown"]')];
+        return {editorCount:editors.length,editors:editors.slice(0,4).map(editor=>{
+          const textNodes=[],walker=document.createTreeWalker(editor,NodeFilter.SHOW_TEXT);
+          for(let node;node=walker.nextNode();)if(node.textContent.includes(marker))textNodes.push(node);
+          const items=[...editor.querySelectorAll('li')].filter(item=>item.textContent.includes(marker));
+          const images=[...editor.querySelectorAll('img')];
+          return {
+            markerContained:editor.textContent.includes(marker),
+            matchingTextNodes:textNodes.length,exactTextNodes:textNodes.filter(n=>n.textContent.trim()===marker).length,
+            textParents:textNodes.slice(0,8).map(node=>({parent:node.parentElement?.tagName??null,exact:node.textContent.trim()===marker})),
+            matchingListItems:items.length,matchingListShapes:items.slice(0,4).map(item=>({
+              exact:item.textContent.trim()===marker,children:[...item.children].slice(0,8).map(child=>({tag:child.tagName,containsMarker:child.textContent.includes(marker),exact:child.textContent.trim()===marker})),
+              imageOrder:images.slice(0,8).map(image=>item.contains(image)?'inside':item.compareDocumentPosition(image)&Node.DOCUMENT_POSITION_FOLLOWING?'after':'before')
+            })),
+            imageCount:images.length
+          };
+        })};
+      },'Markdown source mode marker'),new Promise(resolve=>{timer=setTimeout(()=>resolve({unavailable:true}),1500);})]);
+      console.log('[markdown-drop-structure] '+JSON.stringify({stage,...info}));
+    }catch{console.log('[markdown-drop-structure] '+JSON.stringify({stage,unavailable:true}));}
+    finally{clearTimeout(timer);}
+  }
+  await markdownDropStructure('rich-from-source');
   const richEditor = teacher.locator('[aria-label="editable markdown"]');
   const undoRedoMarker = `Undo redo marker ${suffix}`;
   await richEditor.click();
@@ -169,6 +266,7 @@ async (sourcePage, capture = async () => {}) => {
     (await richEditor.innerText()).includes(undoRedoMarker));
   await richEditor.press('Control+z');
   await teacher.waitForFunction(marker => !document.querySelector('[aria-label="editable markdown"]')?.textContent?.includes(marker), undoRedoMarker);
+  await markdownDropStructure('after-undo-redo');
   const markdownEditor = teacher.locator('.markdown-editor').last();
   check('Markdown editor exposes lossless AVIF encoding for screenshot-style illustrations',
     await markdownEditor.getByRole('checkbox', { name: '插图优先无损 AVIF' }).count() === 1);
@@ -253,7 +351,15 @@ async (sourcePage, capture = async () => {}) => {
   await teacher.waitForFunction(url => [...document.querySelectorAll('.mdxeditor-rich-text-editor img')]
     .some(image => new URL(image.src,location.href).pathname===url),pastedMarkdownImage.payload.url);
   await teacher.getByRole('dialog',{name:'插入图片'}).waitFor({state:'hidden'});
-  const droppedMarkdownImage = await dispatchMarkdownImage('drop', 'markdown-drop.png');
+  await markdownDropStructure('after-paste-before-drop');
+  let droppedMarkdownImage;
+  try {
+    droppedMarkdownImage = await dispatchMarkdownImage('drop', 'markdown-drop.png');
+  } catch (original) {
+    await markdownDropStructure('drop-failure');
+    try { await captureDiagnostic(teacher, 'markdown-drop-failure'); } catch { /* preserve the original failure */ }
+    throw original;
+  }
   await markdownEditor.locator('img').nth(1).waitFor({ state: 'visible', timeout: 10000 });
   const insertedImageOrder = await richEditor.locator('img').evaluateAll((images, urls) => {
     const paths = images.map(image => new URL(image.src, location.href).pathname);
@@ -1011,8 +1117,8 @@ async (sourcePage, capture = async () => {}) => {
   check('joined student can post a resource discussion with two image attachments',
     resourceCommentResponse.status() === 200 && await resourceCommentImages.count() === 2,
     { status: resourceCommentResponse.status(), imageCount: await resourceCommentImages.count(), itemId: result.ids.resourceItemId });
-  check('discussion composer exposes lossless AVIF encoding for screenshot-style attachments',
-    await student.getByRole('checkbox', { name: '优先无损 AVIF' }).count() === 1);
+  check('discussion composer exposes an optional image quality preference',
+    await student.getByRole('checkbox', { name: '优先保留画质' }).count() === 1);
   const editedResourceComment = resourceComment + ' Edited by the author.';
   await resourceCommentArticle.getByRole('button', { name: '编辑' }).click();
   await resourceCommentArticle.getByLabel('编辑评论内容').fill(editedResourceComment);
@@ -1129,8 +1235,61 @@ async (sourcePage, capture = async () => {}) => {
   await renamedDependency.waitFor({state:'visible'});
   check('teacher actually renames the dependency file',await renamedDependency.getAttribute('aria-pressed')==='true');
   const teacherCode = dependencyEditor.locator('.shared-code-editor');
+  // Diagnostics only on the existing 30-second failure. Do not scroll,
+  // retry, click, change selection, or inspect code/content to collect them.
+  async function waitDependencyEditor(stage) {
+    try {
+      await teacherCode.locator('.monaco-editor .view-lines').waitFor({state:'visible',timeout:30000});
+    } catch (originalError) {
+      if (['127.0.0.1','localhost','::1'].includes(new URL(origin).hostname)) {
+        try {
+          const state=await javaQuestionEditor.evaluateAll(questions=>questions.map(question=>{
+            const dependency=question.querySelector('[data-source-kind="dependencies"]');
+            const describe=element=>{
+              if(!element)return null;
+              const rect=element.getBoundingClientRect(),css=getComputedStyle(element);
+              return {x:Math.round(rect.x),y:Math.round(rect.y),w:Math.round(rect.width),h:Math.round(rect.height),
+                clientW:element.clientWidth,clientH:element.clientHeight,display:css.display,visibility:css.visibility,
+                opacity:css.opacity,hidden:element.hidden,ariaHidden:element.getAttribute('aria-hidden')==='true',
+                inViewport:rect.bottom>0&&rect.right>0&&rect.top<innerHeight&&rect.left<innerWidth,
+                visible:rect.width>0&&rect.height>0&&css.visibility!=='hidden'&&css.display!=='none'&&element.getClientRects().length>0};
+            };
+            const buttons=dependency?[...dependency.querySelectorAll('button')]:[];
+            const selectedTabs=[...question.querySelectorAll('[role="tab"]')].filter(t=>t.getAttribute('aria-selected')==='true');
+            const knownButton=(text)=>buttons.filter(b=>(b.textContent||'').trim()===text);
+            const knownFile=knownButton('TeacherMultiplier.java');
+            const editButtons=buttons.filter(b=>(b.textContent||'').includes('编辑源码'));
+            const editors=dependency?[...dependency.querySelectorAll('.shared-code-editor')]:[];
+            return {viewport:{w:innerWidth,h:innerHeight},question:describe(question),
+              judgingTabSelected:selectedTabs.some(t=>(t.textContent||'').trim()==='判题与用例'),
+              starterTabSelected:selectedTabs.some(t=>(t.textContent||'').trim()==='学生代码与样例'),
+              dependency:describe(dependency),knownFilePresent:knownFile.length>0,
+              knownFileSelected:knownFile.some(b=>b.getAttribute('aria-pressed')==='true'),
+              editButtonPresent:editButtons.length>0,editButtonVisible:editButtons.some(b=>describe(b)?.visible),
+              editButtonExpanded:editButtons.some(b=>b.getAttribute('aria-expanded')==='true'),
+              rootCount:editors.length,editors:editors.map(root=>({
+                geometry:describe(root),active:root.getAttribute('data-code-editor-active')==='true',
+                engine:root.getAttribute('data-code-editor-engine')==='monaco'?'monaco':root.getAttribute('data-code-editor-engine')==='codemirror'?'codemirror':'unknown',
+                monaco:[...root.querySelectorAll('.monaco-editor')].map(describe),
+                viewLines:[...root.querySelectorAll('.monaco-editor .view-lines')].map(describe),
+                loadingFallback:[...root.querySelectorAll('.code-loading')].map(describe),
+                loadButtonPresent:[...root.querySelectorAll('button')].some(b=>(b.textContent||'').trim()==='加载代码编辑器'),
+                alertCount:root.querySelectorAll('[role="alert"]').length,
+                busy:root.getAttribute('aria-busy')==='true'
+              })),dependencyAlertCount:dependency?.querySelectorAll('[role="alert"]').length??0,
+              focusInDependency:!!dependency?.contains(document.activeElement)};
+          }));
+          console.log('DEPENDENCY_EDITOR_DIAGNOSTIC '+JSON.stringify({stage,errorType:originalError?.name==='TimeoutError'?'TimeoutError':'OtherError',state}));
+          await captureDiagnostic(teacher,'dependency-editor-'+stage);
+        } catch (diagnosticError) {
+          console.log('DEPENDENCY_EDITOR_DIAGNOSTIC_CAPTURE_UNAVAILABLE '+stage+' '+(diagnosticError?.name==='TimeoutError'?'TimeoutError':'OtherError'));
+        }
+      }
+      throw originalError;
+    }
+  }
   await teacherCode.scrollIntoViewIfNeeded();
-  await teacherCode.locator('.monaco-editor .view-lines').waitFor({state:'visible',timeout:30000});
+  await waitDependencyEditor('after-rename');
   await teacherCode.locator('.monaco-editor .view-lines').click();
   await teacherCode.locator('.monaco-editor textarea.inputarea').focus();
   await teacher.keyboard.press('Control+A');
@@ -1150,7 +1309,7 @@ async (sourcePage, capture = async () => {}) => {
   await javaQuestionEditor.getByRole('tab',{name:'判题与用例',exact:true}).click();
   await dependencyEditor.getByRole('button',{name:/编辑源码/}).click();
   await teacherCode.scrollIntoViewIfNeeded();
-  await teacherCode.locator('.monaco-editor .view-lines').waitFor({state:'visible',timeout:30000});
+  await waitDependencyEditor('after-switch-back');
   await teacher.waitForFunction(()=>document.querySelector('[data-source-kind="dependencies"] .view-lines')?.textContent?.includes('TeacherMultiplier'),null,{timeout:10000});
   check('teacher dependency source persists when switching source groups',true);
   await teacher.getByLabel('发布给学生').check();
@@ -1182,10 +1341,39 @@ async (sourcePage, capture = async () => {}) => {
   await student.getByRole('tab', { name: '作业与考试' }).click();
   await student.waitForFunction(title => document.body.innerText.includes(title), homeworkName);
   await capture(student, '30-assessments-list');
-  const attemptStartPromise = student.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/assessments/${result.ids.homeworkId}/start`);
-  await student.getByRole('button', { name: '开始或继续作答' }).click();
-  const attemptStartResponse = await attemptStartPromise;
-  result.ids.homeworkAttemptId = (await attemptStartResponse.json()).attempt_id;
+  // Let the real transaction commit, but withhold the first response from Chromium.
+  // The 15 s deadline is real elapsed time; the history read must not re-POST.
+  async function startAfterLostResponse(assessmentId, name){
+    const pathname = `/api/v1/assessments/${assessmentId}/start`;
+    const matches = url => url.pathname === pathname;
+    let postCount = 0, first;
+    const intercept = async route => {
+      if (route.request().method() !== 'POST') return route.continue();
+      postCount++;
+      if (postCount !== 1) return route.continue();
+      first = await (await route.fetch({maxRetries:0})).json();
+      // The fetch reached the server; deliberately do not fulfill this browser request.
+    };
+    await student.route(matches, intercept);
+    try{
+      await student.getByRole('button', {name,exact:true}).click();
+      const recover=student.getByRole('button',{name:'继续已开始的作答',exact:true});
+      await recover.waitFor({state:'visible',timeout:35000});
+      check(`${name}: authoritative history after real timeout, no automatic repeat`,
+        postCount === 1 && Boolean(first?.attempt_id),{postCount});
+      const retry=student.waitForResponse(response=>response.request().method()==='POST'&&matches(new URL(response.url())));
+      await recover.click();
+      const response=await retry;
+      const value=await response.json();
+      check(`${name}: explicit recovery resumes the identical server attempt`,
+        response.ok()&&postCount===2&&value.attempt_id===first?.attempt_id&&value.resumed===true,
+        {postCount,status:response.status()});
+      return value.attempt_id;
+    } finally {
+      await student.unroute(matches,intercept);
+    }
+  }
+  result.ids.homeworkAttemptId=await startAfterLostResponse(result.ids.homeworkId,'开始或继续作答');
   await student.setViewportSize({ width: 390, height: 844 });
   await student.locator('.java-answer .shared-code-editor').scrollIntoViewIfNeeded();
   await student.locator('.cm-content').waitFor({ state: 'visible' });
@@ -1642,7 +1830,24 @@ async (sourcePage, capture = async () => {}) => {
   });
   await teacher.getByLabel('开始时间').fill(startAt);
   await teacher.getByLabel('统一结束时间').fill(endAt);
-  await teacher.getByLabel('安全考试名单导入').fill(config.users.student.studentNo);
+  const rosterInput=teacher.getByLabel('读取名单文件',{exact:true});
+  const rosterButton=teacher.getByRole('button',{name:'读取名单文件',exact:true});
+  check('teacher roster native file accept is unchanged',await rosterInput.getAttribute('accept')==='.txt,.csv,text/plain,text/csv');
+  const rosterChooser=teacher.waitForEvent('filechooser');
+  await rosterButton.click();
+  await (await rosterChooser).setFiles({name:'fixture-roster.txt',mimeType:'text/plain',buffer:Buffer.from(String(config.users.student.studentNo))});
+  await teacher.waitForFunction(studentNo=>document.querySelector('textarea[aria-label="安全考试名单导入"]')?.value===String(studentNo),config.users.student.studentNo);
+  check('teacher roster selection reads the local text and clears the native selection',await rosterInput.inputValue()==='');
+  const beforeRosterViewport=teacher.viewportSize();
+  for(const width of [320,390,1440]){
+    await teacher.setViewportSize({width,height:width===1440?900:844});
+    await rosterButton.scrollIntoViewIfNeeded();
+    const box=await rosterButton.boundingBox();
+    check('teacher roster picker touch target '+width,Boolean(box&&box.height>=44),box);
+    check('teacher roster picker does not overflow '+width,await teacher.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    await capture(teacher,'roster-picker-'+width);
+  }
+  await teacher.setViewportSize(beforeRosterViewport);
   await teacher.getByRole('button', { name: '校验并导入名单' }).click();
   await teacher.waitForFunction(() => document.body.innerText.includes('已选择 1 人'));
   await capture(teacher, '42-secure-roster');
@@ -1683,10 +1888,24 @@ async (sourcePage, capture = async () => {}) => {
   await student.getByLabel('发送问题').click();
   await delayedAssistantRequestPromise;
 
+  const examDetailPath = `/api/v1/assessments/${result.ids.examId}`;
+  const examDetailRequest = url => url.pathname === examDetailPath;
+  const stallExamDetail = async route => {
+    if(route.request().method()!=='GET')return route.continue();
+    // Hold the exact exam metadata read until Chromium times out.
+  };
+  await studentSecondTab.route(examDetailRequest,stallExamDetail);
   const secureResponsePromise = teacher.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/assessments/${result.ids.examId}/secure`);
   await teacher.getByRole('button', { name: '启用安全考试' }).click();
   const secureResponse = await secureResponsePromise;
   check('teacher enables a time-limited secure roster for the student', secureResponse.status() === 200, { status: secureResponse.status(), participant: config.users.student.username });
+  const reloadExam=studentSecondTab.getByRole('button',{name:'重新加载考试',exact:true});
+  await reloadExam.waitFor({state:'visible',timeout:35000});
+  check('stalled secure entry can recover without entering or leaking questions',
+    await studentSecondTab.getByRole('button',{name:'进入考试',exact:true}).count()===0&&
+    await studentSecondTab.getByText('Which value is an integer?').count()===0);
+  await studentSecondTab.unroute(examDetailRequest,stallExamDetail);
+  await reloadExam.click();
   await Promise.all([
     student.waitForFunction(title => document.body.innerText.includes(title) && document.body.innerText.includes('请参加指定考试'), examName, { timeout: 10000 }),
     studentSecondTab.waitForFunction(title => document.body.innerText.includes(title) && document.body.innerText.includes('请参加指定考试'), examName, { timeout: 10000 })
@@ -1705,10 +1924,7 @@ async (sourcePage, capture = async () => {}) => {
     await student.locator('.ai-window[aria-label="问 AI"]').count() === 0,
     { abortCalls: delayedAssistantAbortCalls });
 
-  const secureStartPromise = student.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/assessments/${result.ids.examId}/start`);
-  await student.getByRole('button', { name: '进入考试' }).click();
-  const secureStartResponse = await secureStartPromise;
-  result.ids.secureAttemptId = (await secureStartResponse.json()).attempt_id;
+  result.ids.secureAttemptId=await startAfterLostResponse(result.ids.examId,'进入考试');
   await student.getByRole('button', { name: '进入全屏' }).waitFor({ state: 'visible' });
   if (await student.evaluate(() => Boolean(navigator.locks))) {
     await studentSecondTab.getByRole('button', { name: '进入考试' }).click();
@@ -1825,8 +2041,12 @@ async (sourcePage, capture = async () => {}) => {
 
   await teacher.goto(origin);
   await teacher.getByRole('button', { name: new RegExp(className) }).click();
-  await teacher.getByRole('tab', { name: '学习与成绩统计' }).click();
-  await teacher.getByLabel('集合').selectOption(result.ids.collectionId);
+  const statisticsTab = teacher.getByRole('tab', { name: '学习与成绩统计', exact: true });
+  await statisticsTab.click();
+  await teacher.getByRole('tab', { name: '学习与成绩统计', exact: true, selected: true }).waitFor({ state: 'visible' });
+  const statisticsFilters = teacher.locator('#statistics-filter-fields');
+  await statisticsFilters.waitFor({ state: 'visible' });
+  await statisticsFilters.locator('label').filter({ hasText: /^集合/ }).locator('select').selectOption(result.ids.collectionId);
   await teacher.locator('label').filter({ hasText: /^课程/ }).locator('select').selectOption(result.ids.itemId);
   await teacher.locator('label').filter({ hasText: /^学生/ }).locator('select').selectOption({ label: `${config.users.student.displayName} ${config.users.student.studentNo}` });
   const learningDates = await teacher.evaluate(() => {

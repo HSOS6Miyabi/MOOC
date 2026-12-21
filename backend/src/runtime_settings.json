@@ -232,7 +232,7 @@
     "label": "SSO 邮箱验证",
     "kind": "boolean",
     "default": false,
-    "help": "启用后，机构认证账号的邮箱须通过邮件验证码验证。请先配置 SMTP 邮件服务。"
+    "help": "启用后，机构认证账号的邮箱须通过邮件链接验证。请先配置 SMTP 邮件服务和邮箱签名密钥。"
   },
   {
     "group": "integrations",
@@ -443,6 +443,19 @@
     "help": "",
     "min": 1,
     "max": 720
+  },
+  {
+    "group": "branding",
+    "key": "SITE_AVATAR_POLICY",
+    "label": "头像策略",
+    "kind": "choice",
+    "default": "off",
+    "help": "仅影响普通网页登录后的头像设置提示，不影响身份验证、统一登录、资源登录或考试。",
+    "options": [
+      {"value": "off", "label": "不做要求"},
+      {"value": "recommend", "label": "建议设置头像"},
+      {"value": "required", "label": "必须设置头像"}
+    ]
   },
   {
     "group": "branding",

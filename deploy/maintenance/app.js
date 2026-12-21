@@ -1,7 +1,8 @@
 const $=id=>document.getElementById(id);
 const labels={database:'数据库',local:'本地文件',objects:'S3 对象',backup:'备份',restore:'恢复',running:'执行中',completed:'已完成',failed:'失败',prepare:'准备',verify:'校验完整性',files:'恢复文件',complete:'完成',planned:'待停机执行',cancelled:'已取消',awaiting_maintenance:'等待维护窗口',main:'管理后台',independent:'维护控制台',scheduled:'定时备份'};
 let current={jobs:[],backups:[]},sending=false,connected=false,refreshController=null;
-let connectionError='',actionError='',backupSignature='',optionsSignature='',jobSignature='';
+let connectionError='',actionError='',backupSignature='',optionsSignature='',jobSignature='',activeSignature='';
+const historyFilters={backup:{from:'',to:'',status:'',kind:''},job:{from:'',to:'',status:'',kind:''}};
 let scheduleRevision=null, scheduleOriginal=null;
 const scheduleKeys=['enabled','frequency','time','timezone','weekday'];
 const scheduleValue=s=>Object.fromEntries(scheduleKeys.map(k=>[k,s[k]]));
@@ -60,13 +61,33 @@ function syncOptions(){
 function renderJob(j){
  const r=record(labels[j.kind]+' · '+time(j.created_at),labels[j.status]);
  r.dataset.jobId=j.id;
- r.append(element('p',components(j.components)+' · '+(labels[j.source||'independent'])+' · '+(labels[j.phase]||j.phase)+' · '+j.progress+'%'));
- const p=element('progress');p.max=100;p.value=j.progress;p.setAttribute('aria-label','任务进度');
+ const failed=j.status==='failed';const phase=failed?'已结束（失败）':(labels[j.phase]||j.phase);
+ r.append(element('p',components(j.components)+' · '+(labels[j.source||'independent'])+' · '+phase+' · '+j.progress+'%'+(failed?'（阶段进度）':'')));
+ const p=element('progress');p.max=100;p.value=j.progress;p.setAttribute('aria-label',failed?'失败任务的阶段进度':'任务进度');if(failed)p.classList.add('failed-job-progress');
  r.append(p,element('small','编号：'+j.id));
  if(j.error)r.append(element('p',j.error,'error'));
  if(j.database)r.append(element('p','目标数据库：'+j.database));
  if(j.storage)r.append(element('p','目标文件目录：'+j.storage));
  return r;
+}
+function utcHistoryDay(record){
+ const value=record.history_utc_timestamp;
+ return typeof value==='string'?value.slice(0,10):null;
+}
+function historyRows(records,prefix){
+ const f=historyFilters[prefix];
+ const rows=records.filter(record=>{
+  if(f.from||f.to){const day=utcHistoryDay(record);if(!day||(f.from&&day<f.from)||(f.to&&day>f.to))return false;}
+  if(f.kind&&record.kind!==f.kind)return false;
+  return !f.status||(prefix==='backup'?(record.valid!==false)===(f.status==='available'):record.status===f.status);
+ });
+ if(f.from||f.to)rows.sort((a,b)=>a.history_utc_timestamp===b.history_utc_timestamp?(a.id===b.id?0:a.id<b.id?1:-1):a.history_utc_timestamp<b.history_utc_timestamp?1:-1);
+ return rows;
+}
+for(const prefix of ['backup','job']){
+ const form=$(prefix+'-history-filter'),error=$(prefix+'-history-error');
+ form.addEventListener('submit',event=>{event.preventDefault();const from=$(prefix+'-from').value,to=$(prefix+'-to').value;if(from&&to&&from>to){error.textContent='开始日期不能晚于结束日期';error.hidden=false;return;}error.hidden=true;historyFilters[prefix]={from,to,status:$(prefix+'-status').value,kind:prefix==='job'?$('job-kind').value:''};if(current)render();});
+ $(prefix+'-history-reset').addEventListener('click',()=>{form.reset();error.hidden=true;historyFilters[prefix]={from:'',to:'',status:'',kind:''};if(current)render();});
 }
 function render(){
  const valid=current.backups.filter(b=>b.valid!==false);
@@ -77,12 +98,12 @@ function render(){
  $('pending-plan').hidden=!current.plan;
  $('plan-info').textContent=current.plan?'申请时间：'+time(current.plan.created_at)+' · 编号：'+current.plan.id:'';
  syncOptions();
- const nextBackups=JSON.stringify(current.backups);
+ const filteredBackups=historyRows(current.backups,'backup'),nextBackups=JSON.stringify(filteredBackups);
  if(nextBackups!==backupSignature){
-  const records=current.backups.map(b=>{
+  const records=filteredBackups.map(b=>{
    const r=record(time(b.created_at),b.valid===false?'不可用':size(b.bytes));
    r.append(element('small','编号：'+b.id));
-   if(b.valid===false){r.append(element('p',b.error||'备份清单不可用。','error'));return r;}
+   if(b.valid===false){if(b.history_time_source==='directory_mtime')r.append(element('small','目录修改时间（创建时间未知）'));r.append(element('p',b.error||'备份清单不可用。','error'));return r;}
    r.append(element('p',components(b.components)+' · '+b.file_count+' 个文件'));
    const button=element('button','选择此备份');button.type='button';
    button.addEventListener('click',()=>{syncOptions();$('source').value=b.id;selectBackup();$('source').focus();});
@@ -91,14 +112,13 @@ function render(){
   $('backups').replaceChildren(...(records.length?records:[element('p','暂无备份。')]));
   backupSignature=nextBackups;
  }
- const nextJobs=JSON.stringify(current.jobs);
+ const filteredJobs=historyRows(current.jobs,'job'),nextJobs=JSON.stringify(filteredJobs);
  if(nextJobs!==jobSignature){
-  const jobs=current.jobs.map(renderJob);
+  const jobs=filteredJobs.map(renderJob);
   $('jobs').replaceChildren(...(jobs.length?jobs:[element('p','暂无维护任务。')]));
-  $('active-task').hidden=!running.length;
-  $('active-task-records').replaceChildren(...running.map(renderJob));
   jobSignature=nextJobs;
  }
+ const nextActive=JSON.stringify(running);if(nextActive!==activeSignature){$('active-task').hidden=!running.length;$('active-task-records').replaceChildren(...running.map(renderJob));activeSignature=nextActive;}
  availability();
 }
 function selectBackup(){const b=selectedBackup();for(const input of document.querySelectorAll('[name=component]'))input.checked=!!b?.components.includes(input.value);$('confirm').value='';availability();}

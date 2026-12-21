@@ -1,6 +1,9 @@
 'use strict';
 const assert=require('node:assert/strict');
 const path=require('node:path');
+const fs=require('node:fs');
+const screenshots=process.env.SMARTCOURSE_VISUAL_DIR;
+if(screenshots)fs.mkdirSync(screenshots,{recursive:true});
 const {pathToFileURL}=require('node:url');
 const frontend=path.resolve(__dirname,'..');
 const load=require('node:module').createRequire(path.join(frontend,'package.json'));
@@ -20,6 +23,7 @@ const entry=[
  "const nameMap="+JSON.stringify(names)+",others="+JSON.stringify(other)+";",
  "const code="+JSON.stringify(program)+";",
  "const lang=new URLSearchParams(location.search).get('lang')||'java';",
+ "document.documentElement.dataset.theme=new URLSearchParams(location.search).get('theme')||'light';",
  "const h=React.createElement,scope={kind:'attempts',id:'synthetic-static',question:'synthetic-question'};",
  "function App(){const [files,setFiles]=React.useState([{name:nameMap[lang],content:code},{name:others[lang],content:'// synthetic other'}]);",
  "return h(JavaFileWorkspace,{scope,language:lang,files,onChange:setFiles,toolbarActions:h('button',{type:'button'},'运行')});}",
@@ -40,8 +44,8 @@ async function waitFor(fn,label){
  for(let i=0;i<200;i++){const value=fn();if(value)return value;await sleep(35);}
  throw new Error('No synthetic '+label);
 }
-async function flow(browser,origin,width,language,legacy=false){
- const context=await browser.newContext({viewport:{width,height:900},serviceWorkers:'block'});
+async function flow(browser,origin,width,language,legacy=false,theme='light'){
+ const context=await browser.newContext({viewport:{width,height:900},colorScheme:theme,serviceWorkers:'block'});
  const page=await context.newPage();page.setDefaultTimeout(14000);
  const namesOnPage=new Map([[names[language],{text:program,rev:1}],[other[language],{text:'// synthetic other',rev:1}]]);
  const reqs=[],cancelled=[],pageErrors=[],outside=[];
@@ -64,6 +68,7 @@ async function flow(browser,origin,width,language,legacy=false){
      if(!state||state.rev!==m.base){send({type:'conflict',name:m.name,text:state?.text??null,rev:state?.rev??0});return;}
      state.rev++;state.text=m.text; send({type:'ack',name:m.name,rev:state.rev});return;
     }
+    if(m.op==='hover'){send({type:'result',id:m.id,rev:m.rev,data:'java.util.Arrays — synthetic symbol documentation'});return;}
     if(m.op!=='diagnostics'){if(m.id)send({type:'result',id:m.id,rev:m.rev,data:null});return;}
     const state=namesOnPage.get(m.name);
     reqs.push({name:m.name,rev:m.rev,text:state?.text});
@@ -81,7 +86,7 @@ async function flow(browser,origin,width,language,legacy=false){
     send(result);
    });
   });
-  await page.goto(origin+htmlPath+'?lang='+language);
+  await page.goto(origin+htmlPath+'?lang='+language+'&theme='+theme);
   const monaco=width>767,editor=page.locator(monaco?'.monaco-editor textarea.inputarea':'.cm-content');
   await editor.waitFor();
   const error=page.locator('.java-static-diagnostics-toggle');
@@ -105,6 +110,32 @@ async function flow(browser,origin,width,language,legacy=false){
   const marker=page.locator(monaco?'.monaco-editor .squiggly-error':'.cm-content .sc-static-diagnostic.level-1');
   await marker.first().waitFor();
   if(!monaco)assert.equal(await marker.first().innerText(),'BAD');
+  const metrics=await panel.evaluate(el=>{
+   const heading=el.querySelector('.java-static-diagnostics-heading'),title=heading.querySelector('strong'),status=heading.querySelector('[role=status]'),message=el.querySelector('.java-static-diagnostic-message'),button=el.querySelector('li button'),close=heading.querySelector('button');
+   const a=title.getBoundingClientRect(),b=status.getBoundingClientRect(),r=button.getBoundingClientRect(),c=close.getBoundingClientRect(),p=el.getBoundingClientRect();
+   const canvas=document.createElement('canvas');canvas.width=canvas.height=1;const ctx=canvas.getContext('2d');
+   function lum(value){ctx.clearRect(0,0,1,1);ctx.fillStyle=value;ctx.fillRect(0,0,1,1);const px=ctx.getImageData(0,0,1,1).data;return [px[0],px[1],px[2]].map(x=>{x/=255;return x<=.04045?x/12.92:((x+.055)/1.055)**2.4;}).reduce((n,x,i)=>n+x*[.2126,.7152,.0722][i],0);}
+   const bg=lum(getComputedStyle(el).backgroundColor),contrast=Object.fromEntries([['summary',status],['location',el.querySelector('.java-static-diagnostic-location')],['warning',el.querySelector('.java-static-diagnostic-level.level-2')],['error',el.querySelector('.java-static-diagnostic-level.level-1')],['message',message]].map(([key,node])=>{const fg=lum(getComputedStyle(node).color);return [key,(Math.max(bg,fg)+.05)/(Math.min(bg,fg)+.05)];}));
+   return {contrast,sameRow:Math.abs((a.top+a.height/2)-(b.top+b.height/2))<2,fontWeight:getComputedStyle(message).fontWeight,width:el.clientWidth,scrollWidth:el.scrollWidth,viewport:innerWidth,body:document.documentElement.scrollWidth,buttonHeight:r.height,closeHeight:c.height,panelHeight:p.height,theme:document.documentElement.dataset.theme};
+  });
+  assert(metrics.sameRow&&Number(metrics.fontWeight)<=500&&metrics.scrollWidth<=metrics.width+1&&metrics.body<=width+1&&metrics.theme===theme,JSON.stringify(metrics));
+  assert(metrics.panelHeight<165,JSON.stringify(metrics));
+  assert(Object.values(metrics.contrast).every(x=>x>=4.5),JSON.stringify(metrics));
+  if(!monaco)assert(metrics.buttonHeight>=44&&metrics.closeHeight>=44,JSON.stringify(metrics));
+  if(screenshots)await page.screenshot({path:path.join(screenshots,`${width}-${theme}-${language}-panel.png`)});
+  if(monaco){
+   // Monaco draws squiggles in a non-interactive overlay; the actual pointer
+   // target is the visible token beneath it, not the decoration layer.
+   const token=page.locator('.monaco-editor .view-lines').getByText('BAD',{exact:true});
+   await token.hover();
+   const hover=page.locator('.monaco-hover').filter({hasText:'合成静态错误 UTF-16'}).first();
+   await hover.waitFor();
+   await hover.getByText('java.util.Arrays — synthetic symbol documentation',{exact:true}).waitFor();
+   assert(!((await hover.innerText()).includes('静态诊断')),'redundant source badge in native Monaco hover');
+   if(screenshots)await page.screenshot({path:path.join(screenshots,`${width}-${theme}-${language}-hover.png`)});
+   await page.mouse.move(0,0);
+  }
+  console.log('PASS compact heading, regular messages, native hover/source and touch targets: '+JSON.stringify({width,theme,...metrics}));
   await panel.getByRole('button',{name:/合成静态错误 UTF-16/}).click();
   await panel.waitFor({state:'hidden'});
   assert(await editor.evaluate(e=>document.activeElement===e),'jump focuses the actual editor');
@@ -135,6 +166,6 @@ async function flow(browser,origin,width,language,legacy=false){
   await server.listen();
   const origin='http://127.0.0.1:'+server.httpServer.address().port;
   browser=await chromium.launch({headless:true,executablePath:process.env.SMARTCOURSE_CHROMIUM_EXECUTABLE});
-  for(const args of [[1440,'java'],[390,'python'],[320,'kotlin'],[390,'java',true]])await flow(browser,origin,...args);
+  for(const args of [[1440,'java',false,'light'],[1440,'java',false,'dark'],[390,'python',false,'light'],[390,'python',false,'dark'],[320,'kotlin',false,'light'],[320,'kotlin',false,'dark'],[390,'java',true]])await flow(browser,origin,...args);
  }finally{if(browser)await browser.close();await server.close();}
 })().catch(error=>{console.error(error.stack||error);process.exitCode=1;});

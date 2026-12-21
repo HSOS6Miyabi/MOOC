@@ -55,6 +55,46 @@ struct Filters {
     priority: Option<i32>,
 }
 
+#[derive(Deserialize)]
+struct DatedFilters {
+    search: Option<String>,
+    filter: Option<String>,
+    page: Option<i64>,
+    page_size: Option<i64>,
+    sort: Option<String>,
+    direction: Option<String>,
+    secondary_filter: Option<String>,
+    priority: Option<i32>,
+    date_from: Option<chrono::NaiveDate>,
+    date_to: Option<chrono::NaiveDate>,
+}
+
+impl DatedFilters {
+    fn filters(&self) -> Filters {
+        Filters {
+            search: self.search.clone(),
+            filter: self.filter.clone(),
+            page: self.page,
+            page_size: self.page_size,
+            sort: self.sort.clone(),
+            direction: self.direction.clone(),
+            secondary_filter: self.secondary_filter.clone(),
+            priority: self.priority,
+        }
+    }
+
+    fn validate_dates(&self) -> Result<()> {
+        if self
+            .date_from
+            .zip(self.date_to)
+            .is_some_and(|(from, to)| from > to)
+        {
+            return Err(bad("开始日期不能晚于结束日期"));
+        }
+        Ok(())
+    }
+}
+
 impl Filters {
     fn page_size(&self) -> i64 {
         self.page_size.unwrap_or(50).clamp(1, 500)
@@ -198,9 +238,11 @@ async fn collections(
 async fn jobs(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
-    Query(filters): Query<Filters>,
+    Query(date): Query<DatedFilters>,
 ) -> Result<Json<Value>> {
     admin(&app, &headers).await?;
+    date.validate_dates()?;
+    let filters = date.filters();
     let (search, filter, offset) = filters.values();
     let secondary = filters.secondary();
     let order = filters.order(
@@ -215,8 +257,27 @@ async fn jobs(
         "updated_at DESC,id",
         "id",
     );
-    let total: i64=sqlx::query_scalar("SELECT count(*) FROM jobs WHERE ($2='' OR status=$2) AND strpos(lower(id::text||' '||kind),lower($1))>0 AND ($3='' OR kind=$3) AND ($4::integer IS NULL OR priority=$4)").bind(&search).bind(&filter).bind(&secondary).bind(filters.priority).fetch_one(&app.db).await?;
-    let items: Vec<Value>=sqlx::query_scalar(&format!("SELECT jsonb_build_object('id',id,'kind',kind,'status',status,'progress',progress,'tries',tries,'priority',priority,'error',error,'updated_at',updated_at,'created_at',created_at) FROM jobs WHERE ($2='' OR status=$2) AND strpos(lower(id::text||' '||kind),lower($1))>0 AND ($5='' OR kind=$5) AND ($6::integer IS NULL OR priority=$6) ORDER BY {order} LIMIT $4 OFFSET $3")).bind(search).bind(filter).bind(offset).bind(filters.page_size()).bind(secondary).bind(filters.priority).fetch_all(&app.db).await?;
+    let predicate = "($2='' OR status=$2) AND strpos(lower(id::text||' '||kind),lower($1))>0 AND ($3='' OR kind=$3) AND ($4::integer IS NULL OR priority=$4) AND ($5::date IS NULL OR updated_at>=($5::date::timestamp AT TIME ZONE 'UTC')) AND ($6::date IS NULL OR updated_at<(($6::date+1)::timestamp AT TIME ZONE 'UTC'))";
+    let total: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM jobs WHERE {predicate}"))
+        .bind(&search)
+        .bind(&filter)
+        .bind(&secondary)
+        .bind(filters.priority)
+        .bind(date.date_from)
+        .bind(date.date_to)
+        .fetch_one(&app.db)
+        .await?;
+    let items: Vec<Value> = sqlx::query_scalar(&format!("SELECT jsonb_build_object('id',id,'kind',kind,'status',status,'progress',progress,'tries',tries,'priority',priority,'error',error,'updated_at',updated_at,'created_at',created_at) FROM jobs WHERE {predicate} ORDER BY {order} LIMIT $8 OFFSET $7"))
+        .bind(search)
+        .bind(filter)
+        .bind(secondary)
+        .bind(filters.priority)
+        .bind(date.date_from)
+        .bind(date.date_to)
+        .bind(offset)
+        .bind(filters.page_size())
+        .fetch_all(&app.db)
+        .await?;
     Ok(Json(json!({"items":items,"total":total})))
 }
 
@@ -350,9 +411,11 @@ async fn set_priorities(
 async fn audit(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
-    Query(filters): Query<Filters>,
+    Query(date): Query<DatedFilters>,
 ) -> Result<Json<Value>> {
     admin(&app, &headers).await?;
+    date.validate_dates()?;
+    let filters = date.filters();
     let (search, _, offset) = filters.values();
     let secondary = filters.secondary();
     let order = filters.order(
@@ -364,19 +427,25 @@ async fn audit(
         "a.created_at DESC,a.id",
         "a.id",
     );
-    let total: i64 = if search.is_empty() && secondary.is_empty() {
+    let total: i64 = if search.is_empty()
+        && secondary.is_empty()
+        && date.date_from.is_none()
+        && date.date_to.is_none()
+    {
         sqlx::query_scalar("SELECT count(*) FROM audit_log")
             .fetch_one(&app.db)
             .await?
     } else if search.is_empty() {
-        sqlx::query_scalar("SELECT count(*) FROM audit_log WHERE strpos(lower(action),lower($1))>0")
+        sqlx::query_scalar("SELECT count(*) FROM audit_log WHERE ($1='' OR strpos(lower(action),lower($1))>0) AND ($2::date IS NULL OR created_at>=($2::date::timestamp AT TIME ZONE 'UTC')) AND ($3::date IS NULL OR created_at<(($3::date+1)::timestamp AT TIME ZONE 'UTC'))")
             .bind(&secondary)
+            .bind(date.date_from)
+            .bind(date.date_to)
             .fetch_one(&app.db)
             .await?
     } else {
-        sqlx::query_scalar("SELECT count(*) FROM audit_log a LEFT JOIN users u ON u.id=a.actor_id WHERE strpos(lower(a.action||' '||COALESCE(u.username,'')||' '||COALESCE(u.display_name,'')),lower($1))>0 AND ($2='' OR strpos(lower(a.action),lower($2))>0)").bind(&search).bind(&secondary).fetch_one(&app.db).await?
+        sqlx::query_scalar("SELECT count(*) FROM audit_log a LEFT JOIN users u ON u.id=a.actor_id WHERE strpos(lower(a.action||' '||COALESCE(u.username,'')||' '||COALESCE(u.display_name,'')),lower($1))>0 AND ($2='' OR strpos(lower(a.action),lower($2))>0) AND ($3::date IS NULL OR a.created_at>=($3::date::timestamp AT TIME ZONE 'UTC')) AND ($4::date IS NULL OR a.created_at<(($4::date+1)::timestamp AT TIME ZONE 'UTC'))").bind(&search).bind(&secondary).bind(date.date_from).bind(date.date_to).fetch_one(&app.db).await?
     };
-    let items: Vec<Value>=sqlx::query_scalar(&format!("SELECT jsonb_build_object('id',a.id,'action',a.action,'actor',COALESCE(u.display_name,'系统'),'actor_username',u.username,'actor_avatar_asset_id',u.avatar_asset_id,'class_id',a.class_id,'created_at',a.created_at,'details',CASE WHEN a.action LIKE 'management_%' OR a.action LIKE 'authorization_%' OR a.action LIKE 'admin_maintenance_%' OR a.action IN ('smtp_settings_updated','announcement_published','class_grade_rules_updated','admin_security_policy_updated','admin_account_status_updated','admin_session_revoked','admin_token_updated','admin_alert_acknowledged','admin_security_cleanup','integration_token_created','integration_token_revoked','storage_provider_created','storage_provider_updated','storage_default_updated','admin_role_updated','admin_sessions_revoked','admin_profile_updated','profile_updated','admin_runtime_settings_updated','teaching_draft_applied','admin_ai_settings_updated','class_settings_updated','attendance_created','attendance_updated','attendance_deleted','attendance_records_updated','attendance_self_recorded','attendance_self_rejected','job_cancelled','job_retried','admin_job_scheduling_updated','admin_job_priority_updated','admin_scheduled_task_updated','admin_recycle_cleanup','site_features_updated','class_features_updated','email_preferences_updated','batch_regrade','local_account_created','local_password_reset','local_password_changed','accounts_merged','identity_provider_created','identity_provider_updated','course_template_created','course_template_updated','course_template_instantiated','teaching_report_schedule_created','teaching_report_schedule_updated','teaching_report_generated','admin_file_renamed') THEN a.details ELSE '{{}}'::jsonb END) FROM audit_log a LEFT JOIN users u ON u.id=a.actor_id WHERE strpos(lower(a.action||' '||COALESCE(u.username,'')||' '||COALESCE(u.display_name,'')),lower($1))>0 AND ($4='' OR strpos(lower(a.action),lower($4))>0) ORDER BY {order} LIMIT $3 OFFSET $2")).bind(search).bind(offset).bind(filters.page_size()).bind(secondary).fetch_all(&app.db).await?;
+    let items: Vec<Value>=sqlx::query_scalar(&format!("SELECT jsonb_build_object('id',a.id,'action',a.action,'actor',COALESCE(u.display_name,'系统'),'actor_username',u.username,'actor_avatar_asset_id',u.avatar_asset_id,'class_id',a.class_id,'created_at',a.created_at,'details',CASE WHEN a.action LIKE 'management_%' OR a.action LIKE 'authorization_%' OR a.action LIKE 'admin_maintenance_%' OR a.action IN ('smtp_settings_updated','announcement_published','class_grade_rules_updated','admin_security_policy_updated','admin_account_status_updated','admin_session_revoked','admin_token_updated','admin_alert_acknowledged','admin_security_cleanup','integration_token_created','integration_token_revoked','storage_provider_created','storage_provider_updated','storage_default_updated','admin_role_updated','admin_sessions_revoked','admin_profile_updated','profile_updated','admin_runtime_settings_updated','teaching_draft_applied','admin_ai_settings_updated','class_settings_updated','attendance_created','attendance_updated','attendance_deleted','attendance_records_updated','attendance_self_recorded','attendance_self_rejected','job_cancelled','job_retried','admin_job_scheduling_updated','admin_job_priority_updated','admin_scheduled_task_updated','admin_recycle_cleanup','site_features_updated','class_features_updated','email_preferences_updated','batch_regrade','local_account_created','local_password_reset','local_password_changed','accounts_merged','identity_provider_created','identity_provider_updated','course_template_created','course_template_updated','course_template_instantiated','teaching_report_schedule_created','teaching_report_schedule_updated','teaching_report_generated','admin_file_renamed') THEN a.details ELSE '{{}}'::jsonb END) FROM audit_log a LEFT JOIN users u ON u.id=a.actor_id WHERE strpos(lower(a.action||' '||COALESCE(u.username,'')||' '||COALESCE(u.display_name,'')),lower($1))>0 AND ($4='' OR strpos(lower(a.action),lower($4))>0) AND ($5::date IS NULL OR a.created_at>=($5::date::timestamp AT TIME ZONE 'UTC')) AND ($6::date IS NULL OR a.created_at<(($6::date+1)::timestamp AT TIME ZONE 'UTC')) ORDER BY {order} LIMIT $3 OFFSET $2")).bind(search).bind(offset).bind(filters.page_size()).bind(secondary).bind(date.date_from).bind(date.date_to).fetch_all(&app.db).await?;
     Ok(Json(json!({"items":items,"total":total})))
 }
 

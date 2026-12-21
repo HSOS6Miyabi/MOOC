@@ -10,9 +10,9 @@ export const EDITOR_FONTS={
 } as const;
 export const EDITOR_THEMES={site:'跟随全站', 'kenvix-dark':'深色',light:'浅色'} as const;
 export type EditorThemeMode=keyof typeof EDITOR_THEMES;
-export type EditorPreferences={fontFamily:keyof typeof EDITOR_FONTS;fontSize:number;theme:EditorThemeMode};
+export type EditorPreferences={fontFamily:keyof typeof EDITOR_FONTS;fontSize:number;theme:EditorThemeMode;autoCompletion:boolean;autoSignature:boolean;autoDocumentation:boolean};
 export const FONT_MIN=12,FONT_MAX=36;
-export const DEFAULT_EDITOR_PREFERENCES:Readonly<EditorPreferences>=Object.freeze({fontFamily:'system',fontSize:14,theme:'site'});
+export const DEFAULT_EDITOR_PREFERENCES:Readonly<EditorPreferences>=Object.freeze({fontFamily:'system',fontSize:14,theme:'site',autoCompletion:true,autoSignature:true,autoDocumentation:true});
 
 function allowed<T extends object>(choices:T,value:unknown):value is Extract<keyof T,string>{
  return typeof value==='string'&&Object.hasOwn(choices,value);
@@ -23,12 +23,15 @@ export function parseEditorPreferences(raw:string|null):Readonly<EditorPreferenc
   const obj:unknown=JSON.parse(raw);
   if(!obj||typeof obj!=='object'||Array.isArray(obj))return DEFAULT_EDITOR_PREFERENCES;
   const data=obj as Record<string,unknown>;
-  const {fontFamily,fontSize,theme}=data;
+  const {fontFamily,fontSize,theme,autoCompletion,autoSignature,autoDocumentation}=data;
   return {
    fontFamily:allowed(EDITOR_FONTS,fontFamily)?fontFamily:DEFAULT_EDITOR_PREFERENCES.fontFamily,
    fontSize:typeof fontSize==='number'&&Number.isInteger(fontSize)&&fontSize>=FONT_MIN&&fontSize<=FONT_MAX
     ?fontSize:DEFAULT_EDITOR_PREFERENCES.fontSize,
    theme:allowed(EDITOR_THEMES,theme)?theme:DEFAULT_EDITOR_PREFERENCES.theme,
+   autoCompletion:autoCompletion!==false,
+   autoSignature:autoSignature!==false,
+   autoDocumentation:autoDocumentation!==false,
   };
  }catch{return DEFAULT_EDITOR_PREFERENCES;}
 }
@@ -43,7 +46,8 @@ function snapshot(){
 }
 function publish(next:Readonly<EditorPreferences>){
  const prior=snapshot();
- if(prior.fontFamily===next.fontFamily&&prior.fontSize===next.fontSize&&prior.theme===next.theme)return;
+ if(prior.fontFamily===next.fontFamily&&prior.fontSize===next.fontSize&&prior.theme===next.theme&&
+    prior.autoCompletion===next.autoCompletion&&prior.autoSignature===next.autoSignature&&prior.autoDocumentation===next.autoDocumentation)return;
  cached=next;
  listeners.forEach(update=>update());
 }

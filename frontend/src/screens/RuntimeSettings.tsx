@@ -1,11 +1,12 @@
 import FederationSources from '../components/FederationSources';
-import {useCallback,useEffect,useRef,useState,type FormEvent} from 'react';
+import {useCallback,useEffect,useLayoutEffect,useRef,useState,type FormEvent} from 'react';
 import {RefreshCw,Settings2,ShieldCheck} from 'lucide-react';
 import {request} from '../lib/api';
 import {Panel,ErrorMessage} from '../components/ui';
 import SettingsNavigation from '../components/SettingsNavigation';
 import CasSourcesEditor from '../components/CasSourcesEditor';
 import SsoAppearanceEditor from '../components/SsoAppearanceEditor';
+import UploadPicker from '../components/UploadPicker';
 import {validColor} from '../lib/loginAppearance';
 import {useQueryClient} from '@tanstack/react-query';
 import {brandingQueryKey} from '../lib/branding';
@@ -20,7 +21,7 @@ const brandingSections=[
  {id:'landing-experience',label:'公开首页教学场景',keys:["SITE_LANDING_EXPERIENCE_EYEBROW","SITE_LANDING_EXPERIENCE_TITLE","SITE_LANDING_EXPERIENCE_DESCRIPTION","SITE_LANDING_EXPERIENCE_CHIP","SITE_LANDING_STUDENT_TITLE","SITE_LANDING_STUDENT_DESCRIPTION","SITE_LANDING_TEACHER_TITLE","SITE_LANDING_TEACHER_DESCRIPTION","SITE_LANDING_LOGIN_NOTE","SITE_LANDING_INVITE_DESCRIPTION","SITE_LANDING_FOOTER_TAGLINE"]},
  {id:'identity',label:'站点标识',keys:['SITE_NAME','SITE_SHORT_NAME','SITE_LOGO','SITE_FAVICON','SITE_BROWSER_TITLE','SITE_DESCRIPTION']},
  {id:'login',label:'登录页面',keys:['SITE_LOGIN_TITLE','SITE_LOGIN_DESCRIPTION','SITE_LOGIN_BADGE','SITE_LOGIN_FORM_TITLE','SITE_LOGIN_FORM_DESCRIPTION','SITE_LOGIN_BUTTON','SITE_LOGIN_ACCENT_COLOR','SITE_LOGIN_BACKGROUND_COLOR']},
- {id:'workspace',label:'教学工作区',keys:['SITE_HOME_TITLE','SITE_HOME_EYEBROW','SITE_HOME_DESCRIPTION','SITE_WORKSPACE_LABEL','SITE_WORKSPACE_TAGLINE','SITE_FOOTER']},
+ {id:'workspace',label:'教学工作区',keys:['SITE_AVATAR_POLICY','SITE_HOME_TITLE','SITE_HOME_EYEBROW','SITE_HOME_DESCRIPTION','SITE_WORKSPACE_LABEL','SITE_WORKSPACE_TAGLINE','SITE_FOOTER']},
  {id:'external',label:'外部接入',keys:['SITE_API_TITLE','SITE_MCP_NAME','SITE_API_DESCRIPTION','SITE_MCP_DESCRIPTION']}
 ];
 const sourceLabels={saved:'已保存',environment:'部署环境',default:'程序默认'};
@@ -48,11 +49,18 @@ function RuntimeSubsections({label,items,value,onChange,disabled,variant=''}:{la
 export default function RuntimeSettings({onDirtyChange,onBusyChange}:{onDirtyChange:(dirty:boolean)=>void;onBusyChange:(busy:boolean)=>void}){
  const queryClient=useQueryClient();
  const [data,setData]=useState<RuntimeData|null>(null),[group,setGroup]=useState('identity'),[identitySection,setIdentitySection]=useState('cas'),[brandingSection,setBrandingSection]=useState('identity'),[draft,setDraft]=useState<Draft>({}),[reset,setReset]=useState<string[]>([]),[loading,setLoading]=useState(true),[saving,setSaving]=useState(false),[testing,setTesting]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState('');
- const imageRead=useRef(0),[readingImage,setReadingImage]=useState(false);
- const dirty=Object.keys(draft).length+reset.length>0,busy=loading||saving||!!testing||readingImage;
- useEffect(()=>()=>{imageRead.current++;},[]);
+ const imageRead=useRef(0),[readingImage,setReadingImage]=useState<string|null>(null),[ssoReading,setSsoReading]=useState(false);
+ const dirty=Object.keys(draft).length+reset.length>0,busy=loading||saving||!!testing||!!readingImage||ssoReading;
+ const logoPicker=useRef<HTMLButtonElement>(null),faviconPicker=useRef<HTMLButtonElement>(null);
+ const imageFocus=useRef<{origin:HTMLButtonElement;generation:number;abandoned:boolean;cleanup:()=>void}|null>(null);
+ useEffect(()=>()=>{imageRead.current++;imageFocus.current?.cleanup();imageFocus.current=null;},[]);
+ useLayoutEffect(()=>{
+  const pending=imageFocus.current;if(!pending||readingImage!==null)return;
+  imageFocus.current=null;pending.cleanup();
+  if(!pending.abandoned&&pending.generation===imageRead.current&&pending.origin.isConnected&&!pending.origin.disabled&&document.hasFocus()&&document.activeElement===document.body)pending.origin.focus();
+ },[readingImage]);
  useEffect(()=>{onDirtyChange(dirty);return()=>onDirtyChange(false);},[dirty,onDirtyChange]);
- useEffect(()=>{onBusyChange(saving||!!testing||readingImage);return()=>onBusyChange(false);},[saving,testing,readingImage,onBusyChange]);
+ useEffect(()=>{onBusyChange(saving||!!testing||!!readingImage||ssoReading);return()=>onBusyChange(false);},[saving,testing,readingImage,ssoReading,onBusyChange]);
  const load=useCallback(async(signal?:AbortSignal)=>{
   setLoading(true);setError('');setNotice('');
   try{const value=await request<RuntimeData>('/admin/runtime-settings','GET',undefined,signal);if(!signal?.aborted){setData(value);setDraft({});setReset([]);}}
@@ -106,14 +114,22 @@ export default function RuntimeSettings({onDirtyChange,onBusyChange}:{onDirtyCha
   if(!file)return;
   setError('');
   if(!file.type.startsWith('image/')){setError('请选择图片文件。');return;}
-  const generation=++imageRead.current;setReadingImage(true);
+  const generation=++imageRead.current;
+  imageFocus.current?.cleanup();imageFocus.current=null;
+  const origin=(field.key==='SITE_FAVICON'?faviconPicker:logoPicker).current;
+  if(origin&&document.activeElement===origin){
+   const pending={origin,generation,abandoned:false,cleanup:()=>document.removeEventListener('focusin',onFocus)};
+   function onFocus(event:FocusEvent){if(event.target!==origin&&event.target!==document.body)pending.abandoned=true;}
+   imageFocus.current=pending;document.addEventListener('focusin',onFocus);
+  }
+  setReadingImage(field.key);
   try{
    const {compressImage}=await import('../lib/mediaCompression');
    const converted=await compressImage(file,512*1024,false,undefined,field.key==='SITE_FAVICON'?128:512);
    const value=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=()=>reject(new Error('无法读取图片。'));reader.readAsDataURL(converted);});
    if(generation===imageRead.current)edit(field,value);
   }catch(e){if(generation===imageRead.current)setError((e as Error).message);}
-  finally{if(generation===imageRead.current)setReadingImage(false);}
+  finally{if(generation===imageRead.current)setReadingImage(null);}
  }
  const list=data?.fields.filter(field=>field.group===group)??[];
  function control(field:Setting){
@@ -126,7 +142,7 @@ export default function RuntimeSettings({onDirtyChange,onBusyChange}:{onDirtyCha
   const label=field.label;
   return <div key={field.key} className={'runtime-setting '+(['prompt','urls'].includes(field.kind)?'runtime-setting-wide':'')}>
    <div className="runtime-setting-heading"><label htmlFor={id}>{label}</label><span className="runtime-setting-source">{resetting?'待恢复':hasDraft?(field.kind==='secret'&&value===''?'待清除':'待保存'):sourceLabels[field.source]}</span></div>
-   {field.kind==='brand_image'?<div className="branding-image-control"><div className={'branding-image-preview '+(field.key==='SITE_FAVICON'?'branding-icon-preview':'')}>{value?<img src={String(value)} alt={label+'预览'}/>:<span>默认图标</span>}</div><div className="branding-image-actions"><input id={id} aria-describedby={described} type="file" accept="image/*" disabled={disabled} onChange={e=>{void selectBrandImage(field,e.target.files?.[0]);e.target.value='';}}/><button type="button" className="secondary" disabled={disabled||!value} onClick={()=>edit(field,'')}>使用默认图标</button></div></div>:
+   {field.kind==='brand_image'?<div className="branding-image-control"><div className={'branding-image-preview '+(field.key==='SITE_FAVICON'?'branding-icon-preview':'')}>{value?<img src={String(value)} alt={label+'预览'}/>:<span>默认图标</span>}</div><div className="branding-image-actions"><UploadPicker buttonRef={field.key==='SITE_FAVICON'?faviconPicker:logoPicker} label={'选择'+label} inputLabel={label} inputId={id} describedBy={described} accept="image/*" disabled={disabled} compact drop={false} onFiles={files=>{void selectBrandImage(field,files[0]);}}/><button type="button" className="secondary" disabled={disabled||!value} onClick={()=>edit(field,'')}>使用默认图标</button>{readingImage===field.key&&<span role="status">正在处理{label}…</span>}</div></div>:
     field.kind==='brand_color'?<div className="sso-color-field"><input id={id} aria-describedby={described} type="text" pattern="#[0-9a-fA-F]{6}" maxLength={7} value={String(value??'')} disabled={disabled} placeholder="默认颜色" onChange={e=>edit(field,e.target.value)}/><input type="color" aria-label={label+'选色器'} value={validColor(value)?value:field.key==='SITE_LOGIN_ACCENT_COLOR'?'#78e6d3':'#101e2f'} disabled={disabled} onChange={e=>edit(field,e.target.value)}/><button type="button" className="secondary" disabled={disabled||!value} onClick={()=>edit(field,'')}>默认</button></div>:
     field.kind==='boolean'?<label className="checkbox runtime-toggle"><input id={id} aria-label={label} aria-describedby={described} type="checkbox" checked={value===true} disabled={disabled} onChange={e=>edit(field,e.target.checked)}/>启用</label>:
     field.kind==='choice'?<select id={id} aria-describedby={described} value={String(value??'')} disabled={disabled} onChange={e=>edit(field,e.target.value)}>{!field.options?.some(option=>option.value===String(value??''))&&<option value={String(value??'')} disabled>无效配置：{String(value??'')||'未设置'}</option>}{field.options?.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select>:
@@ -156,7 +172,7 @@ export default function RuntimeSettings({onDirtyChange,onBusyChange}:{onDirtyCha
      </>:identitySection==='sources'?<>{list.filter(f=>f.key==='CAS_SOURCES_JSON').map(field=><div key={field.key}><CasSourcesEditor value={String(draft[field.key]??field.value??'')} publicUrl={data.public_url} onChange={value=>edit(field,value)} onTest={id=>void test('cas',id)} disabled={busy||reset.includes(field.key)} testDisabled={dirty}/><div className="runtime-setting-footer"><span className="runtime-setting-source">{reset.includes(field.key)?'待恢复':Object.hasOwn(draft,field.key)?'待保存':sourceLabels[field.source]}</span>{(field.source==='saved'||Object.hasOwn(draft,field.key)||reset.includes(field.key))&&<button type="button" className="text-button" disabled={busy} onClick={()=>resetField(field)}>{reset.includes(field.key)?'取消恢复':field.source==='saved'?'恢复部署配置':'撤销修改'}</button>}</div></div>)}</>:identitySection==='ldap'?<>
       <div className="runtime-grid">{list.filter(f=>f.key.startsWith('LDAP_')).map(control)}</div>
       <div className="runtime-test-actions"><button type="button" className="secondary" disabled={busy||dirty} onClick={()=>void test('ldap')}>{testing==='ldap'?'正在测试…':'测试已保存的 LDAP 配置'}</button></div>
-     </>:identitySection==='federation'?<FederationSources disabled={busy||dirty}/>:identitySection==='appearance'?<>{data.fields.filter(f=>f.key==='SITE_SSO_APPEARANCES_JSON').map(field=><SsoAppearanceEditor key={field.key} raw={String(draft[field.key]??field.value??'{}')} casSources={String(draft.CAS_SOURCES_JSON??data.fields.find(f=>f.key==='CAS_SOURCES_JSON')?.value??'')} defaultCasEnabled={!!String(draft.CAS_URL??data.fields.find(f=>f.key==='CAS_URL')?.value??'').trim()} disabled={busy} onChange={value=>edit(field,value)} onReadingChange={setReadingImage}/>)}</>:<div className="runtime-grid">{list.filter(f=>identitySection==='completion'?['SSO_PROFILE_COMPLETION','SSO_EMAIL_VERIFICATION_REQUIRED'].includes(f.key):f.key==='IDENTITY_SYNC_MODE').map(control)}</div>}
+     </>:identitySection==='federation'?<FederationSources disabled={busy||dirty}/>:identitySection==='appearance'?<>{data.fields.filter(f=>f.key==='SITE_SSO_APPEARANCES_JSON').map(field=><SsoAppearanceEditor key={field.key} raw={String(draft[field.key]??field.value??'{}')} casSources={String(draft.CAS_SOURCES_JSON??data.fields.find(f=>f.key==='CAS_SOURCES_JSON')?.value??'')} defaultCasEnabled={!!String(draft.CAS_URL??data.fields.find(f=>f.key==='CAS_URL')?.value??'').trim()} disabled={busy} onChange={value=>edit(field,value)} onReadingChange={setSsoReading}/>)}</>:<div className="runtime-grid">{list.filter(f=>identitySection==='completion'?['SSO_PROFILE_COMPLETION','SSO_EMAIL_VERIFICATION_REQUIRED'].includes(f.key):f.key==='IDENTITY_SYNC_MODE').map(control)}</div>}
     </>:group==='branding'?<>
      <RuntimeSubsections label="站点与品牌分类" items={brandingSections} value={brandingSection} onChange={setBrandingSection} disabled={busy} variant="branding-sections"/>
      <div className="runtime-grid branding-grid">{brandingSections.find(item=>item.id===brandingSection)!.keys.map(key=>list.find(field=>field.key===key)).filter((field):field is Setting=>!!field).map(control)}</div>

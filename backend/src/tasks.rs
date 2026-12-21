@@ -93,6 +93,11 @@ const JOB_STATUS_SQL: &str = "SELECT jsonb_build_object(
     'kind',kind,
     'status',status,
     'progress',progress,
+    'judge_phase',CASE WHEN kind NOT IN ('judge','java_run') THEN NULL
+        WHEN status='queued' THEN 'queued'
+        WHEN status='running' THEN CASE judge_phase
+            WHEN 1 THEN 'provider_requested' WHEN 2 THEN 'scoring' ELSE 'preparing' END
+        ELSE NULL END,
     'result',CASE WHEN result IS NOT NULL
         AND result->>'output_policy' IS DISTINCT FROM 'student-safe-v1'
         AND kind='java_run'

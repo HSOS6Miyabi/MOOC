@@ -2792,6 +2792,14 @@ async fn event(
     tx.commit().await?;
     Ok(Json(json!({"ok":true})))
 }
+fn parse_run_request_id(raw: &str) -> Result<Uuid> {
+    let value = Uuid::parse_str(raw).map_err(|_| bad("无效的运行请求编号"))?;
+    if value.get_version_num() != 4 || value.get_variant() != uuid::Variant::RFC4122 {
+        return Err(bad("无效的运行请求编号"));
+    }
+    Ok(value)
+}
+
 async fn run(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
@@ -2823,6 +2831,11 @@ async fn run(
     if stdin.len() > 65536 {
         return Err(bad("输入过长"));
     }
+    let request_id = match body.get("request_id") {
+        None => None,
+        Some(Value::String(raw)) => Some(parse_run_request_id(raw)?),
+        Some(_) => return Err(bad("无效的运行请求编号")),
+    };
     let mut tx = app.db.begin().await?;
     let (required, _) = lock_attempt_policy(&mut tx, row.get("assessment_id"), user.id).await?;
     sqlx::query("SELECT id FROM users WHERE id=$1 FOR UPDATE")
@@ -2841,6 +2854,57 @@ async fn run(
     }
     check_bound_session(&locked, required, &headers)?;
     let runtime = crate::judging::required_runtime(question)?;
+    let files = if request_id.is_some() {
+        let validated = body["files"].as_array().ok_or(bad("代码文件列表无效"))?;
+        Value::Array(
+            validated
+                .iter()
+                .map(|file| {
+                    json!({
+                        "name":file["name"],
+                        "content":file["content"]
+                    })
+                })
+                .collect(),
+        )
+    } else {
+        body["files"].clone()
+    };
+    let mut payload = json!({
+        "attempt_id":id,"question_id":key,"files":files,"dependencies":question["dependencies"],
+        "runtime_files":question["runtime_files"],"stdin":stdin,"language":lang.id(),"jdk_target":jdk_target(question)?,
+        "judge_runtimes":[runtime],"entrypoint":question["entrypoint"].as_str().unwrap_or(lang.entry()),
+        "time_limit_ms":question["time_limit_ms"].as_i64().unwrap_or(3000),
+        "memory_limit_mb":question["memory_limit_mb"].as_i64().unwrap_or(512)
+    });
+    let class_id: Uuid = row.get("class_id");
+    if let Some(request_id) = request_id {
+        payload["run_request_id"] = json!(request_id);
+        payload["run_assessment_id"] = json!(row.get::<Uuid, _>("assessment_id"));
+        payload["run_mode"] = json!(row.get::<String, _>("mode"));
+        // The owner and attempt locks above serialize the original action and its retries.
+        let prior: Option<(Uuid, bool)> = sqlx::query_as(
+            "SELECT id, payload = $4 AND class_id IS NOT DISTINCT FROM $5 FROM jobs
+             WHERE owner_id=$1 AND payload->>'attempt_id'=$2 AND payload->>'run_request_id'=$3 AND kind='java_run' AND payload ? 'run_request_id'",
+        )
+        .bind(user.id)
+        .bind(id.to_string())
+        .bind(request_id.to_string())
+        .bind(&payload)
+        .bind(class_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some((job_id, matches)) = prior {
+            if !matches {
+                return Err(Error(
+                    StatusCode::CONFLICT,
+                    "此运行请求编号已用于不同的输入。".into(),
+                ));
+            }
+            tx.commit().await?;
+            return Ok(Json(json!({"job_id":job_id})));
+        }
+    }
     if !crate::judging::compatible_worker(&mut tx, "java_run", &[runtime]).await? {
         return Err(judge_runtime_unavailable());
     }
@@ -2852,7 +2916,15 @@ async fn run(
         ));
     }
     let job = Uuid::new_v4();
-    sqlx::query("INSERT INTO jobs(id,kind,payload,owner_id,class_id) VALUES($1,'java_run',$2,$3,$4)").bind(job).bind(json!({"attempt_id":id,"question_id":key,"files":body["files"],"dependencies":question["dependencies"].clone(),"runtime_files":question["runtime_files"].clone(),"stdin":stdin,"language":lang.id(),"jdk_target":jdk_target(question)?,"judge_runtimes":[runtime],"entrypoint":question["entrypoint"].as_str().unwrap_or(lang.entry()),"time_limit_ms":question["time_limit_ms"].as_i64().unwrap_or(3000),"memory_limit_mb":question["memory_limit_mb"].as_i64().unwrap_or(512)})).bind(user.id).bind(row.get::<Uuid,_>("class_id")).execute(&mut *tx).await?;
+    sqlx::query(
+        "INSERT INTO jobs(id,kind,payload,owner_id,class_id) VALUES($1,'java_run',$2,$3,$4)",
+    )
+    .bind(job)
+    .bind(payload)
+    .bind(user.id)
+    .bind(class_id)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(Json(json!({"job_id":job})))
 }
@@ -2934,6 +3006,13 @@ async fn attempt_job_state(
     // re-expose it after rollout. Keep the lifecycle without guessing at it.
     let result: Option<Value> = sqlx::query_scalar(
         r#"SELECT jsonb_build_object('id',id,'kind',kind,'status',status,'progress',progress)
+           || CASE WHEN status IN ('queued','running') THEN jsonb_build_object(
+                'judge_phase',CASE WHEN kind NOT IN ('judge','java_run') THEN NULL
+        WHEN status='queued' THEN 'queued'
+        WHEN status='running' THEN CASE judge_phase
+            WHEN 1 THEN 'provider_requested' WHEN 2 THEN 'scoring' ELSE 'preparing' END
+        ELSE NULL END
+              ) ELSE '{}'::jsonb END
            || CASE WHEN kind='judge' THEN '{}'::jsonb ELSE jsonb_build_object(
              'result',CASE WHEN result IS NULL THEN NULL
                WHEN result->>'output_policy'='student-safe-v1' THEN result
@@ -2952,12 +3031,42 @@ async fn attempt_job_state(
     Ok((result.ok_or(missing())?, working_deadline))
 }
 
+#[derive(serde::Deserialize)]
+struct AttemptJobQuery {
+    lookup: Option<String>,
+}
+
 async fn attempt_job(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Path((id, job)): Path<(Uuid, Uuid)>,
+    Query(query): Query<AttemptJobQuery>,
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
+    let job = match query.lookup.as_deref() {
+        None => job,
+        Some("run_request") => {
+            let row = attempt_access(&app, &user, id, &headers, false).await?;
+            if row.get::<Uuid, _>("user_id") != user.id
+                || row.get::<String, _>("status") != "working"
+                || row.get::<DateTime<Utc>, _>("deadline") <= Utc::now()
+            {
+                return Err(forbidden());
+            }
+            let request_id = parse_run_request_id(&job.to_string())?;
+            sqlx::query_scalar(
+                "SELECT id FROM jobs WHERE owner_id=$1 AND payload->>'attempt_id'=$2
+                 AND payload->>'run_request_id'=$3 AND kind='java_run' AND payload ? 'run_request_id'",
+            )
+            .bind(user.id)
+            .bind(id.to_string())
+            .bind(request_id.to_string())
+            .fetch_optional(&app.db)
+            .await?
+            .ok_or_else(missing)?
+        }
+        Some(_) => return Err(bad("无效的运行查询方式")),
+    };
     Ok(Json(
         attempt_job_state(&app, &user, &headers, id, job).await?.0,
     ))

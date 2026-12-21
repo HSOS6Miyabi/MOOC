@@ -32,6 +32,13 @@ import {useMonacoStaticDiagnostics} from '../lib/monacoStaticDiagnostics';
 import {sourceCompletions} from './javaCompletions';
 
 const sessions=new WeakMap<monaco.editor.ITextModel,{s:EditorSession;name:string}>();
+let expandedDocumentationPreference:boolean|undefined;
+function applyDocumentationPreference(enabled:boolean,force=false){
+ if(!force&&expandedDocumentationPreference===enabled)return;
+ expandedDocumentationPreference=enabled;
+ StandaloneServices.get(IStorageService).store('expandSuggestionDocs',enabled,0,0);
+}
+const activeCaret=new WeakMap<monaco.editor.ITextModel,monaco.IPosition>();
 const completionSnapshots=new WeakMap<monaco.editor.ITextModel,{version:number;lineNumber:number;column:number;started:number}>();
 const resolves=new WeakMap<monaco.languages.CompletionItem,(signal:AbortSignal)=>Promise<{detail?:string;documentation?:string}|null>>();
 const safeText=(s:string):monaco.IMarkdownString=>({value:s.replace(/[\\`*_{}\[\]()<>#!~|]/g,'\\$&'),isTrusted:false,supportHtml:false,supportThemeIcons:false});
@@ -46,7 +53,9 @@ async function withCancellation<T>(cancel:monaco.CancellationToken,run:(signal:A
 }
 for(const lang of ['java','kotlin','python'] as const)monaco.languages.registerCompletionItemProvider(lang,{
  triggerCharacters:['.'],
- async provideCompletionItems(model,{lineNumber,column},_,cancel){
+ async provideCompletionItems(model,{lineNumber,column},context,cancel){
+  if(expandedDocumentationPreference!==undefined&&context.triggerKind!==monaco.languages.CompletionTriggerKind.TriggerForIncompleteCompletions)
+   applyDocumentationPreference(expandedDocumentationPreference,true);
   const x=sessions.get(model),pos={lineNumber,column};
   if(x){
     const offset=model.getOffsetAt(pos),version=model.getVersionId(),raw=model.getValue();
@@ -73,7 +82,7 @@ for(const lang of ['java','kotlin','python'] as const)monaco.languages.registerC
         }
         const token=i.token;
         if(token&&!i.documentation)resolves.set(c,async signal=>{
-         const current=()=>!signal.aborted&&!model.isDisposed()&&model.getVersionId()===version&&sessions.get(model)===x;
+         const current=()=>{const caret=activeCaret.get(model);return !signal.aborted&&!model.isDisposed()&&model.getVersionId()===version&&sessions.get(model)===x&&caret?.lineNumber===lineNumber&&caret.column===column;};
          if(!current())return null;
          const available=x.s.cachedResolution(x.name,raw,offset,token);if(available)return available;
          if(!await completionSelectionSettled(signal)||!current())return null;
@@ -105,8 +114,8 @@ for(const lang of ['python','java','kotlin']){
  }});
  monaco.languages.registerSignatureHelpProvider(lang,{signatureHelpTriggerCharacters:['(',','],signatureHelpRetriggerCharacters:[')'],async provideSignatureHelp(model,pos,cancel){
   const x=sessions.get(model);if(!x)return null;const v=model.getVersionId();
-  const sig:EditorSignatureHelp|null=await withCancellation(cancel,signal=>x.s.ask(x.name,model.getValue(),model.getOffsetAt(pos),'signature',undefined,signal));
-  if(!sig?.signatures.length||cancel.isCancellationRequested||v!==model.getVersionId())return null;
+  const sig:EditorSignatureHelp|null=await withCancellation(cancel,signal=>x.s.ask(x.name,model.getValue(),model.getOffsetAt(pos),'signature',undefined,signal),model);
+  if(!sig?.signatures.length||cancel.isCancellationRequested||model.isDisposed()||v!==model.getVersionId()||sessions.get(model)!==x)return null;
   return {value:{activeSignature:sig.activeSignature,activeParameter:sig.activeParameter,signatures:sig.signatures.map(i=>({
    label:i.label,documentation:i.documentation?safeText(i.documentation):undefined,
    parameters:i.parameters.map((p,index)=>({label:parameterSpan(i,index)??p.label,documentation:p.documentation?safeText(p.documentation):undefined}))
@@ -161,12 +170,12 @@ export default memo(function DesktopCodeEditor({positions,semantic,filename,comm
  const models=useRef(new Map<string,ModelRecord>());
  const active=useRef<string|null>(null);
  const colored=useRef<monaco.editor.IEditorDecorationsCollection|null>(null);
- const {fontFamily,fontSize,theme}=useEditorPreferences();
+ const {fontFamily,fontSize,theme,autoCompletion,autoSignature,autoDocumentation}=useEditorPreferences();
  const scheme=useCodeColorScheme(theme),font=EDITOR_FONTS[fontFamily].css;
  const tokens=useCodeTokenColors(language,value,documentKey,semantic,filename);
  const syncing=useRef(false);
- const latest=useRef({onChange,readOnly,documentKey});
- latest.current={onChange,readOnly,documentKey};
+ const latest=useRef({onChange,readOnly,documentKey,autoCompletion});
+ latest.current={onChange,readOnly,documentKey,autoCompletion};
 
  useLayoutEffect(()=>{
   if(!host.current)return;
@@ -176,11 +185,10 @@ export default memo(function DesktopCodeEditor({positions,semantic,filename,comm
    padding:{top:12,bottom:12},bracketPairColorization:{enabled:true},
    folding:true,renderLineHighlight:'line',largeFileOptimizations:true,contextmenu:false,
    // An upward completion must not be clipped by the rounded editor frame.
-   fixedOverflowWidgets:true,wordBasedSuggestions:'off',quickSuggestionsDelay:90,readOnly:latest.current.readOnly
+   fixedOverflowWidgets:true,wordBasedSuggestions:'off',quickSuggestionsDelay:55,readOnly:latest.current.readOnly,
+   quickSuggestions:{other:autoCompletion,comments:false,strings:false},suggestOnTriggerCharacters:autoCompletion,parameterHints:{enabled:autoSignature}
   });
-  // Match IDE behavior on the first suggestion; preserve an explicit user toggle.
-  const storage=StandaloneServices.get(IStorageService),profile=0,user=0;
-  if(storage.get('expandSuggestionDocs',profile)===undefined)storage.store('expandSuggestionDocs',true,profile,user);
+  applyDocumentationPreference(autoDocumentation);
   editor.current=instance;
   const sizeSignature=()=>{
    const width=instance.getLayoutInfo().width;
@@ -207,7 +215,7 @@ export default memo(function DesktopCodeEditor({positions,semantic,filename,comm
    selectAll:()=>{const range=instance.getModel()?.getFullModelRange();if(range)instance.setSelection(range);},
    replace:text=>{const range=instance.getSelection();if(!range||latest.current.readOnly)return;instance.pushUndoStop();instance.executeEdits('paste',[{range,text,forceMoveMarkers:true}]);instance.pushUndoStop();}
   };
-  const caret=instance.onDidChangeCursorPosition(e=>{const {positions,filename}=nav.current;const model=instance.getModel();if(!syncing.current&&positions&&filename&&model)positions.set(filename,model.getOffsetAt(e.position))});
+  const caret=instance.onDidChangeCursorPosition(e=>{const {positions,filename}=nav.current;const model=instance.getModel();if(!syncing.current&&positions&&filename&&model)positions.set(filename,model.getOffsetAt(e.position));if(model)activeCaret.set(model,e.position);});
   // An async '.' request may become stale before Monaco schedules another
   // provider call. Let its normal quick suggestion win; retry only that lost
   // final snapshot while the user is still typing identifiers in this editor.
@@ -218,7 +226,7 @@ export default memo(function DesktopCodeEditor({positions,semantic,filename,comm
   const completionTyping=instance.onDidChangeModelContent(event=>{
    cancelRetry();
    const change=event.changes[0];
-   if(syncing.current||composing||event.isUndoing||event.isRedoing||event.isFlush||
+   if(!latest.current.autoCompletion||syncing.current||composing||event.isUndoing||event.isRedoing||event.isFlush||
       event.changes.length!==1||change.rangeLength||!/^[\p{L}\p{N}_$]+$/u.test(change.text))return;
    const model=instance.getModel();
    if(!model||latest.current.readOnly||sessions.get(model)?.s.role!=='writer')return;
@@ -228,14 +236,14 @@ export default memo(function DesktopCodeEditor({positions,semantic,filename,comm
       previous.column>=column||performance.now()-previous.started>1600)return;
    completionRetry=window.setTimeout(()=>{
     const pos=instance.getPosition();
-    if(!instance.hasTextFocus()||composing||latest.current.readOnly||
+    if(!latest.current.autoCompletion||!instance.hasTextFocus()||composing||latest.current.readOnly||
        instance.getModel()!==model||model.getVersionId()!==version||
        !pos||pos.lineNumber!==line||pos.column!==column||!instance.getSelection()?.isEmpty()||
        sessions.get(model)?.s.role!=='writer'||completionSnapshots.get(model)?.version===version)return;
     const word=model.getWordAtPosition(pos);
     if(word&&word.endColumn===column&&word.startColumn<=previous.column&&Number.isNaN(Number(word.word)))
      instance.trigger('smartcourse-suggestion','editor.action.triggerSuggest',{auto:true});
-   },180);
+   },120);
   });
   const completionBlur=instance.onDidBlurEditorText(cancelRetry);
   const completionDismiss=instance.onKeyDown(e=>{if(e.keyCode===monaco.KeyCode.Escape)cancelRetry();});
@@ -274,8 +282,10 @@ export default memo(function DesktopCodeEditor({positions,semantic,filename,comm
     models.current.delete(documentKey);
     models.current.set(documentKey,record);
     active.current=documentKey;
+    const prior=instance.getModel();if(prior)activeCaret.delete(prior);
     instance.setModel(record.model);
     if(record.view)instance.restoreViewState(record.view);else if(positions&&filename&&positions.has(filename))instance.setPosition(record.model.getPositionAt(Math.min(record.model.getValueLength(),positions.get(filename)!)));
+    const caret=instance.getPosition();if(caret)activeCaret.set(record.model,caret);
     while(models.current.size>MODEL_LIMIT){
      const oldest=models.current.keys().next().value;
      if(oldest===undefined||oldest===documentKey)break;
@@ -298,6 +308,11 @@ export default memo(function DesktopCodeEditor({positions,semantic,filename,comm
  useLayoutEffect(()=>editor.current?.updateOptions({readOnly,ariaLabel:label}),[readOnly,label]);
 
  useLayoutEffect(()=>editor.current?.updateOptions({fontSize,fontFamily:font}),[fontSize,font]);
+ useLayoutEffect(()=>{
+  editor.current?.updateOptions({quickSuggestions:{other:autoCompletion,comments:false,strings:false},
+   suggestOnTriggerCharacters:autoCompletion,parameterHints:{enabled:autoSignature}});
+ },[autoCompletion,autoSignature]);
+ useLayoutEffect(()=>applyDocumentationPreference(autoDocumentation),[autoDocumentation]);
  useLayoutEffect(()=>{if(editor.current)monaco.editor.setTheme('sc-code-'+scheme);},[scheme]);
  useLayoutEffect(()=>{
   const model=editor.current?.getModel(),marks=colored.current;

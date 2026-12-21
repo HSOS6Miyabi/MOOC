@@ -1,0 +1,22 @@
+/* Runtime-data rows keep filenames intact and a full touch target. */
+.question-runtime-files{list-style:none;padding:0;margin:12px 0;display:grid;gap:8px;min-width:0}
+.question-runtime-file{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;min-width:0;padding:8px;border:1px solid var(--workspace-theme-border,#dce4ef);border-radius:8px}
+.question-runtime-file>div{flex:1 1 160px;min-width:0;overflow-wrap:anywhere}
+.question-runtime-file small{display:block}
+.question-runtime-file button{min-height:44px;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+@media(max-width:480px){.question-runtime-file button{width:100%;justify-content:flex-start}}
+.java-import-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0}
+.java-import-actions .muted{margin:0;overflow-wrap:anywhere;min-width:0}
+.java-import-actions button{min-height:44px}
+.question-attachment-editor [data-question-attachment-status]:focus,.question-attachment-editor [data-question-attachment-recovery]:focus,.question-attachment-editor [data-question-attachment-error] [role=alert]:focus{outline:2px solid var(--workspace-theme-accent,#2563eb);outline-offset:3px;border-radius:4px;scroll-margin-block:12px}
+.question-attachment-editor>button.text-button,.question-attachment-editor .attachment-recovery button{min-height:44px;min-width:44px;white-space:normal}
+
+/* Only the collapsed teacher starter-source workspace opts into this toolbar. */
+.java-file-workspace>.java-files-toolbar.java-starter-collapsed{justify-content:flex-start;gap:8px;padding:0;background:transparent;border-radius:0}
+.java-file-workspace>.java-files-toolbar.java-starter-collapsed>.code-tabs{flex:0 1 auto;min-width:0;max-width:100%;padding:0;margin:0;background:transparent;border:0;overflow:visible}
+.java-file-workspace>.java-starter-collapsed :is(.java-new-file,.java-starter-edit){flex:0 1 auto;min-width:44px;min-height:44px;width:auto;max-width:100%;padding:8px 12px;white-space:normal;overflow-wrap:anywhere;font-size:14px;font-weight:600;line-height:1.35;border-radius:8px}
+.java-file-workspace>.java-starter-collapsed .java-new-file{border:1px solid var(--workspace-theme-border,#dce4ef);background:var(--workspace-theme-raised,#f5f8ff);color:var(--workspace-theme-text,#244c70)}
+.java-file-workspace>.java-starter-collapsed .java-new-file:hover:not(:disabled){background:var(--workspace-theme-active,#e7efff)}
+.java-file-workspace>.java-starter-collapsed .java-toolbar-button-text{display:inline;overflow:visible;text-overflow:clip;white-space:normal}
+.java-file-workspace>.java-starter-collapsed .java-starter-empty{font-size:13px;margin:0;min-width:0}
+.java-file-workspace>.java-starter-collapsed button:focus-visible{outline:2px solid var(--workspace-theme-accent,#2563eb);outline-offset:2px}

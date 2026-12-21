@@ -13,11 +13,14 @@
 .attempt-submit-row{position:static;display:flex;flex-wrap:wrap;justify-content:space-between;gap:.7rem;align-items:center;margin:1rem 0 2rem}
 .lab-question-list .shared-code-editor{max-width:100%}
 @media(max-width:767px),(pointer:coarse){
-.lab-layout{display:block;padding-bottom:calc(58px + env(safe-area-inset-bottom))}
+.lab-layout{display:flex;flex-direction:column;align-items:stretch;gap:8px;padding-bottom:0}
 .lab-instructions+.lab-layout{margin-block-start:12px}
-.lab-desktop-nav{display:none}.lab-question-nav{position:static}
-.lab-mobile-nav{position:fixed;z-index:22;display:block;bottom:max(6px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);padding:.55rem 1.1rem;max-width:90vw;white-space:nowrap;border-radius:999px}
-.lab-question-nav dialog[open]{display:block;position:fixed;inset:auto 0 0;width:100%;max-width:100%;margin:0;padding:0;border:0;border-radius:15px 15px 0 0;max-height:70dvh;overflow:auto}
+.lab-desktop-nav{display:none}
+.lab-question-list{order:1;width:100%}
+/* Keep the floating navigator inside the question layout; it must release before the submit row. */
+.lab-question-nav{order:2;position:sticky;top:auto;bottom:max(6px,env(safe-area-inset-bottom));z-index:22;display:flex;justify-content:center;pointer-events:none}
+.lab-mobile-nav{position:static;display:block;min-height:44px;padding:.55rem 1.1rem;max-width:90vw;white-space:normal;border-radius:999px;pointer-events:auto}
+ .lab-question-nav dialog[open]{display:block;pointer-events:auto;position:fixed;inset:auto 0 0;width:100%;max-width:100%;margin:0;padding:0;border:0;border-radius:15px 15px 0 0;max-height:70dvh;overflow:auto}
 .lab-question-nav dialog::backdrop{background:#09121d88}.lab-sheet{border:0;padding-bottom:calc(16px + env(safe-area-inset-bottom))}.lab-sheet header{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
 .lab-layout:focus-within:has(.cm-content:focus) .lab-mobile-nav,.lab-layout:focus-within:has(textarea:focus) .lab-mobile-nav{visibility:hidden}
 .lab-question-list>section{scroll-margin-bottom:64px}

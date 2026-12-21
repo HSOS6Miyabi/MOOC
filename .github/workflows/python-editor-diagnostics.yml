@@ -1,0 +1,32 @@
+name: Python editor diagnostics
+on:
+  push:
+    branches: [dot/verify-sc-pyright-literal-index-5b991839]
+  pull_request:
+    paths:
+      - 'deploy/editor-analysis/**'
+      - '.github/workflows/python-editor-diagnostics.yml'
+permissions:
+  contents: read
+jobs:
+  real-python-ws:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Test pinned Pyright through real Gateway and worker
+        working-directory: deploy/editor-analysis
+        run: |
+          npm ci --ignore-scripts --omit=optional --no-audit
+          test "$(node -p 'require("pyright/package.json").version')" = 1.1.414
+          python -m pip install --require-hashes -r gateway-linux.lock
+          python -m py_compile python_literal_checks.py diagnostics_engine.py
+          python test_python_diagnostics_ws.py

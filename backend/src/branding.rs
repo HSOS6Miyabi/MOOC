@@ -292,6 +292,7 @@ pub async fn load(app: &App) -> Result<Value> {
         landing.insert(key.to_owned(), json!(config.text(&setting)));
     }
     let mut branding = json!({
+        "avatar_policy": config.text("SITE_AVATAR_POLICY"),
         "name": name,
         "short_name": fallback(config.text("SITE_SHORT_NAME"), &name),
         "browser_title": fallback(config.text("SITE_BROWSER_TITLE"), &name),

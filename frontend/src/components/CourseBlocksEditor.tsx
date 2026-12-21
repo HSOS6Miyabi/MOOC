@@ -1,4 +1,4 @@
-import {ArrowDown,ArrowUp,ChevronDown,ChevronRight,FileCode,FileText,GripVertical,Plus,Trash2,Upload,Video} from 'lucide-react';
+import {ArrowDown,ArrowUp,ChevronDown,ChevronRight,FileCode,FileText,GripVertical,Plus,Trash2,Video} from 'lucide-react';
 import {lazy,Suspense,useContext,useEffect,useRef,useState,type ComponentType,type ReactNode} from 'react';
 import {upload,type Asset} from '../lib/api';
 import type {CourseDraftAttachments} from '../lib/courseDraftAttachments';
@@ -8,7 +8,7 @@ import CodeEditor from './CodeEditor';
 import CodeHistoryControls from './CodeHistoryControls';
 import {CurrentAvatarContext} from './UserAvatar';
 import {makeCodeHistory} from '../lib/codeHistory';
-import FileDrop from './FileDrop';
+import UploadPicker from './UploadPicker';
 import {ErrorMessage} from './ui';
 
 type AuthorMarkdownProps=React.ComponentProps<typeof import('./MarkdownEditor')['default']>&{externalImages?:boolean};
@@ -60,17 +60,26 @@ function UploadBlockFile({label,accept,subtitle=false,onAsset,onBusy,disabled}:{
   }}finally{if(control.current===ctrl){control.current=null;onBusy(false);}}
  }
  return <div className="course-block-file-field">
-  <FileDrop disabled={disabled||!!control.current} onFile={f=>void start(f)}>
-   <label className="course-block-file-label"><Upload size={16} aria-hidden="true"/>{label}
-    <input type="file" accept={accept} disabled={disabled||!!control.current} onChange={e=>{
-     const f=e.currentTarget.files?.[0];e.currentTarget.value='';if(f)void start(f);
-    }}/>
-   </label>
-  </FileDrop>
-  {task&&<div className="course-block-transfer">
-   <span role="status">{task.file.name} · {task.failed?'未完成':task.phase+' '+task.percent+'%'}</span>
-   {task.failed?<><button type="button" className="secondary" disabled={disabled} onClick={()=>void start(task.file)}>重试</button><button type="button" className="secondary" onClick={()=>{setTask(undefined);setError('');}}>关闭提示</button></>
-    :<button type="button" className="secondary" onClick={()=>control.current?.abort()}>取消上传</button>}
+  <UploadPicker label={label} accept={accept} disabled={disabled||!!control.current} drop
+   description={subtitle?'支持 WebVTT（.vtt）。选择或拖入单个字幕文件。':'选择或拖入单个文档；文件大小与类型按系统限制校验。'}
+   onFiles={files=>{if(files[0])void start(files[0]);}}/>
+  {task&&<div className="upload-transfer">
+   <div className="upload-transfer-meta"><span role="status">{task.file.name} · {task.failed?'未完成':task.phase+' '+task.percent+'%'}</span>
+    {!task.failed&&<progress max={100} value={task.percent} aria-label={task.phase+'进度'}/>}
+   </div>
+   <div className="upload-transfer-actions" onFocus={event=>{
+    const button=event.target;if(!(button instanceof HTMLButtonElement))return;
+    requestAnimationFrame(()=>{
+     if(!button.isConnected||document.activeElement!==button)return;
+     const save=button.closest('.course-author-page')?.querySelector('.course-author-save');
+     if(!save)return;
+     const r=button.getBoundingClientRect(),b=save.getBoundingClientRect();
+     // A fixed save bar is not visible to native focus scrolling. Reveal only the
+     // focused transfer button if this actual local bar overlaps it.
+     if(r.bottom>b.top&&r.top<b.bottom&&r.right>b.left&&r.left<b.right)
+      button.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
+    });
+   }}>{task.failed?<><button type="button" className="secondary" disabled={disabled} onClick={()=>void start(task.file)}>重试</button><button type="button" className="secondary" onClick={()=>{setTask(undefined);setError('');}}>关闭提示</button></>:<button type="button" className="secondary" onClick={()=>control.current?.abort()}>取消上传</button>}</div>
   </div>}
   <ErrorMessage message={error}/>
  </div>;

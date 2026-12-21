@@ -14,7 +14,7 @@ use std::{
 use tokio::sync::{broadcast, watch};
 use uuid::Uuid;
 
-const CHANNEL: &str = "smartcourse_job_event_v1";
+pub(crate) const CHANNEL: &str = "smartcourse_job_event_v1";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SecurityJobAlertSignal {

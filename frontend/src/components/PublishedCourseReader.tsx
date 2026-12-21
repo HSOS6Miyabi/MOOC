@@ -2,6 +2,7 @@ import {useEffect,useId,useState,type ReactNode} from 'react';
 import Markdown,{defaultUrlTransform} from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import CourseVideoPlayer from './CourseVideoPlayer';
+import {ResizableCourseVideo} from './EmbeddedViewportResize';
 import CourseWorksheetPreview from './CourseWorksheetPreview';
 import CourseDocumentViewer from './CourseDocumentViewer';
 import PublishedCourseCodeBlock from './PublishedCourseCodeBlock';
@@ -86,7 +87,7 @@ function LinkedVideo({href,title}:{href?:string|null;title:string}){
  const direct=url.protocol==='https:'&&/\.(?:mp4|webm|og[gv])$/i.test(url.pathname);
  return <div className="published-media-state">
   {direct&&(!show?<button type="button" className="secondary" onClick={()=>setShow(true)}>加载外部视频</button>:
-   !failed&&<video className="course-video" src={url.href} controls playsInline preload="none" crossOrigin="anonymous" aria-label={title} onError={()=>setFailed(true)}/>)}
+   !failed&&<ResizableCourseVideo label={title+'视频高度'}><video className="course-video" src={url.href} controls playsInline preload="none" crossOrigin="anonymous" aria-label={title} onError={()=>setFailed(true)}/></ResizableCourseVideo>)}
   <p className="muted">{failed?'外部站点不支持页内播放。':'此视频由外部网站提供。'}</p>
   <a href={url.href} target="_blank" rel="noopener noreferrer">打开外部视频（新标签页）</a>
  </div>;

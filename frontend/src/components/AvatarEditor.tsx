@@ -1,10 +1,11 @@
 import {useEffect,useRef,useState,type PointerEvent} from 'react';
-import {ImagePlus,RotateCcw} from 'lucide-react';
+import {RotateCcw} from 'lucide-react';
+import UploadPicker from './UploadPicker';
 import Modal from './Modal';
 import {ErrorMessage} from './ui';
 import {avatarFile,cropRect,initialCrop,renderCrop,type Crop} from '../lib/avatarCrop';
 
-export default function AvatarEditor({onClose,onSave}:{onClose:()=>void;onSave:(file:File)=>Promise<void>}){
+export default function AvatarEditor({onClose,onSave,required=false,prompt}:{onClose:()=>void;onSave:(file:File)=>Promise<void>;required?:boolean;prompt?:string}){
  const [image,setImage]=useState<HTMLImageElement|null>(null),[crop,setCrop]=useState<Crop>(initialCrop);
  const [error,setError]=useState(''),[busy,setBusy]=useState(false),[loading,setLoading]=useState(false),[filename,setFilename]=useState('');
  const generation=useRef(0),preview=useRef<HTMLCanvasElement>(null);
@@ -78,12 +79,13 @@ export default function AvatarEditor({onClose,onSave}:{onClose:()=>void;onSave:(
   catch(e){if(alive.current)setError((e as Error).message);}
   finally{if(alive.current)setBusy(false);}
  }
- return <Modal title="裁剪头像" className="avatar-editor-modal" onDismiss={()=>{if(!busy)onClose();}}>
+ return <Modal title="裁剪头像" className={prompt?"avatar-editor-modal avatar-policy-modal":"avatar-editor-modal"} onDismiss={()=>{if(!busy&&!required)onClose();}}>
   <div className="dialog avatar-editor">
-   <h2>裁剪头像</h2><p className="muted">选择照片，调整缩放和位置。圆形区域为头像显示范围。</p>
-   <label className={'avatar-picker'+(busy?' is-disabled':'')} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();void select(e.dataTransfer.files[0]);}}>
-    <span className="avatar-picker-icon"><ImagePlus size={21}/></span><span className="avatar-picker-text"><strong>{image?'更换图片':'选择或拖放图片'}</strong><small>{filename?<><span className="avatar-filename" title={filename}>{filename}</span>{image&&<span> · {image.naturalWidth} × {image.naturalHeight} 像素</span>}</>:'JPEG、PNG、WebP 或 AVIF'}</small></span><input className="avatar-file-input" aria-label="选择头像图片" type="file" accept="image/jpeg,image/png,image/webp,image/avif" disabled={busy} onChange={e=>{void select(e.currentTarget.files?.[0]);e.currentTarget.value='';}}/>
-   </label>
+   <h2>裁剪头像</h2>{prompt&&<p className="avatar-policy-explanation" role="note">{prompt}</p>}<p className="muted">选择照片，调整缩放和位置。圆形区域为头像显示范围。</p>
+   <UploadPicker label="头像图片" inputLabel="选择头像图片" buttonLabel={image?'更换图片':'选择或拖放图片'} accept="image/jpeg,image/png,image/webp,image/avif" drop disabled={busy}
+    description="JPEG、PNG、WebP 或 AVIF"
+    selectedSummary={filename?<><span className="avatar-filename" title={filename}>{filename}</span>{image&&<span> · {image.naturalWidth} × {image.naturalHeight} 像素</span>}</>:undefined}
+    onFiles={files=>void select(files[0])}/>
    {loading&&<p role="status">正在读取图片…</p>}
    {image&&<><div className="avatar-crop-stage"><canvas ref={preview} width={512} height={512} aria-label="头像裁剪预览" onPointerDown={begin} onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}/></div>
     <div className="avatar-crop-controls">
@@ -93,7 +95,7 @@ export default function AvatarEditor({onClose,onSave}:{onClose:()=>void;onSave:(
     </div><button type="button" className="text-button" disabled={busy||loading} onClick={()=>setCrop(initialCrop)}><RotateCcw size={15}/>重置裁剪</button>
    </>}
    <ErrorMessage message={error}/>
-   <div className="actions"><button type="button" className="secondary" disabled={busy} onClick={onClose}>取消</button><button type="button" disabled={!image||busy||loading} onClick={()=>void save()}>{busy?'正在保存…':'保存头像'}</button></div>
+   <div className="actions">{!required&&<button type="button" className="secondary" disabled={busy} onClick={onClose}>{prompt?'稍后设置':'取消'}</button>}<button type="button" disabled={!image||busy||loading} onClick={()=>void save()}>{busy?'正在保存…':'保存头像'}</button></div>
   </div>
  </Modal>;
 }

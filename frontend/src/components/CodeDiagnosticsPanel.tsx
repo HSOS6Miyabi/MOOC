@@ -30,11 +30,11 @@ export function useCodeDiagnosticsPanel(state:StaticState,documentKey:string,ena
    if(event.key==='Escape'&&!event.nativeEvent.isComposing&&event.keyCode!==229){event.preventDefault();event.stopPropagation();close(true);}
   }}>
    <div className="java-static-diagnostics-heading"><strong id={labelId}>静态诊断</strong>
+    <span role="status" className="java-static-diagnostics-summary muted">{state.phase==='checking'?'正在检查当前文件…':state.phase==='hidden'?'编辑器可见后检查当前文件。':
+      !result?'静态诊断暂不可用；仍可编辑或运行代码。':result.incomplete?'部分诊断未显示。':summary}</span>
     <button type="button" className="secondary" aria-label="关闭静态诊断" title="关闭" onClick={()=>close(true)}><X size={16} aria-hidden="true"/></button>
    </div>
    <div className="java-static-diagnostics-body">
-    <p role="status" className="muted">{state.phase==='checking'?'正在检查当前文件…':state.phase==='hidden'?'编辑器可见后检查当前文件。':
-      !result?'静态诊断暂不可用；仍可编辑或运行代码。':result.incomplete?'部分诊断未显示。':summary}</p>
     {!!result?.findings.length&&<ul aria-label="当前文件诊断">
      {result.findings.map(item=><li key={item.key}><button type="button" onClick={()=>select(item)}>
       <span className={'java-static-diagnostic-level level-'+item.severity}>{levels[item.severity]}</span>

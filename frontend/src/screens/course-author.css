@@ -13,6 +13,8 @@
 }
 .course-author-meta-fields>label,.course-author-condition-fields>label,.course-block-body>label,.course-block-video>label{margin:0;min-width:0}
 .course-author-meta input,.course-author-meta textarea,.course-block-title input,.course-block-video input,.course-block-video select,.course-code-commands input,.course-code-commands select{margin-top:5px;padding:8px 10px;min-height:40px;width:100%}
+.course-block-video .video-upload>label.checkbox{display:flex;align-items:center;justify-content:flex-start;gap:8px;min-height:44px;min-width:0;cursor:pointer}
+.course-block-video .video-upload>label.checkbox>input[type=checkbox]{flex:0 0 18px;width:18px;height:18px;min-height:18px;margin:0;padding:0}
 .course-author-conditions summary,.course-block-subtitle summary,.course-draft-actions summary{cursor:pointer;font-weight:650;font-size:13px}
 .course-author-conditions>summary{min-height:32px;padding-block:5px;font-size:15px;line-height:1.35}
 .course-author-condition-body{display:grid;min-width:0;gap:8px}
