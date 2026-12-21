@@ -4,7 +4,7 @@ import {teacherTrial} from '../lib/teacherTrial';
 import PlainTextArea from "../components/PlainTextArea";
 import {EditorPolicy} from '../components/EditorActions';
 import AssessmentMarkdown from '../components/AssessmentMarkdown';
-import AdaptiveVideo from '../components/AdaptiveVideo';
+import QuestionAttachmentVideo from '../components/QuestionAttachmentVideo';
 import {UserIdentity} from '../components/UserAvatar';
 import {useCallback,useContext,useEffect,useRef,useState} from 'react';
 import {NavigationGuardContext} from '../lib/navigationGuard';
@@ -25,15 +25,15 @@ import QualityReview from '../components/QualityReview';
 import JudgeTaskStatus from '../components/JudgeTaskStatus';
 import ManualGrade from '../components/ManualGrade';
 
-function QuestionAttachments({attemptId,attachments}:{attemptId?:string;attachments:any[]}){
+export function QuestionAttachments({attemptId,attachments}:{attemptId?:string;attachments:any[]}){
  if(!attachments?.length)return null;
  return <div className="question-attachments" aria-label="题目附件">{attachments.map(attachment=>{
   const url=!attemptId?`/api/v1/assets/${attachment.id}`:`/api/v1/attempts/${attemptId}/assets/${attachment.id}`;
   const preview=`${url}/preview`;
-  return <div className="question-attachment" key={attachment.id}>
+  return <div className={'question-attachment'+(String(attachment.media_type||'').startsWith('video/')?' question-video-attachment':'')} key={attachment.id}>
    {String(attachment.media_type||'').startsWith('image/')
     ?<img src={url} alt={attachment.name||'题目图片'} loading="lazy"/>
-    :String(attachment.media_type||'').startsWith('video/')?<AdaptiveVideo className="discussion-video" controls playsInline preload="metadata" crossOrigin="anonymous" src={url} codec={attachment.codec}/>:<span className="attachment-icon" aria-hidden="true">📎</span>}
+    :String(attachment.media_type||'').startsWith('video/')?<QuestionAttachmentVideo src={url} codec={attachment.codec} name={attachment.name}/>:<span className="attachment-icon" aria-hidden="true">📎</span>}
    <div><strong>{attachment.name||'题目附件'}</strong><small>{attachment.media_type||'文件'}</small></div>
    <a className="text-button" href={attachment.preview_ready?preview:url} target="_blank" rel="noreferrer">{attachment.preview_ready?'预览':'打开'}</a>
   </div>;
