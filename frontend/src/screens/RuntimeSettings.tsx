@@ -1,5 +1,5 @@
 import FederationSources from '../components/FederationSources';
-import {useCallback,useEffect,useRef,useState,type FormEvent} from 'react';
+import {useCallback,useEffect,useLayoutEffect,useRef,useState,type FormEvent} from 'react';
 import {RefreshCw,Settings2,ShieldCheck} from 'lucide-react';
 import {request} from '../lib/api';
 import {Panel,ErrorMessage} from '../components/ui';
@@ -51,7 +51,14 @@ export default function RuntimeSettings({onDirtyChange,onBusyChange}:{onDirtyCha
  const [data,setData]=useState<RuntimeData|null>(null),[group,setGroup]=useState('identity'),[identitySection,setIdentitySection]=useState('cas'),[brandingSection,setBrandingSection]=useState('identity'),[draft,setDraft]=useState<Draft>({}),[reset,setReset]=useState<string[]>([]),[loading,setLoading]=useState(true),[saving,setSaving]=useState(false),[testing,setTesting]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const imageRead=useRef(0),[readingImage,setReadingImage]=useState<string|null>(null),[ssoReading,setSsoReading]=useState(false);
  const dirty=Object.keys(draft).length+reset.length>0,busy=loading||saving||!!testing||!!readingImage||ssoReading;
- useEffect(()=>()=>{imageRead.current++;},[]);
+ const logoPicker=useRef<HTMLButtonElement>(null),faviconPicker=useRef<HTMLButtonElement>(null);
+ const imageFocus=useRef<{origin:HTMLButtonElement;generation:number;abandoned:boolean;cleanup:()=>void}|null>(null);
+ useEffect(()=>()=>{imageRead.current++;imageFocus.current?.cleanup();imageFocus.current=null;},[]);
+ useLayoutEffect(()=>{
+  const pending=imageFocus.current;if(!pending||readingImage!==null)return;
+  imageFocus.current=null;pending.cleanup();
+  if(!pending.abandoned&&pending.generation===imageRead.current&&pending.origin.isConnected&&!pending.origin.disabled&&document.hasFocus()&&document.activeElement===document.body)pending.origin.focus();
+ },[readingImage]);
  useEffect(()=>{onDirtyChange(dirty);return()=>onDirtyChange(false);},[dirty,onDirtyChange]);
  useEffect(()=>{onBusyChange(saving||!!testing||!!readingImage||ssoReading);return()=>onBusyChange(false);},[saving,testing,readingImage,ssoReading,onBusyChange]);
  const load=useCallback(async(signal?:AbortSignal)=>{
@@ -107,7 +114,15 @@ export default function RuntimeSettings({onDirtyChange,onBusyChange}:{onDirtyCha
   if(!file)return;
   setError('');
   if(!file.type.startsWith('image/')){setError('请选择图片文件。');return;}
-  const generation=++imageRead.current;setReadingImage(field.key);
+  const generation=++imageRead.current;
+  imageFocus.current?.cleanup();imageFocus.current=null;
+  const origin=(field.key==='SITE_FAVICON'?faviconPicker:logoPicker).current;
+  if(origin&&document.activeElement===origin){
+   const pending={origin,generation,abandoned:false,cleanup:()=>document.removeEventListener('focusin',onFocus)};
+   function onFocus(event:FocusEvent){if(event.target!==origin&&event.target!==document.body)pending.abandoned=true;}
+   imageFocus.current=pending;document.addEventListener('focusin',onFocus);
+  }
+  setReadingImage(field.key);
   try{
    const {compressImage}=await import('../lib/mediaCompression');
    const converted=await compressImage(file,512*1024,false,undefined,field.key==='SITE_FAVICON'?128:512);
@@ -127,7 +142,7 @@ export default function RuntimeSettings({onDirtyChange,onBusyChange}:{onDirtyCha
   const label=field.label;
   return <div key={field.key} className={'runtime-setting '+(['prompt','urls'].includes(field.kind)?'runtime-setting-wide':'')}>
    <div className="runtime-setting-heading"><label htmlFor={id}>{label}</label><span className="runtime-setting-source">{resetting?'待恢复':hasDraft?(field.kind==='secret'&&value===''?'待清除':'待保存'):sourceLabels[field.source]}</span></div>
-   {field.kind==='brand_image'?<div className="branding-image-control"><div className={'branding-image-preview '+(field.key==='SITE_FAVICON'?'branding-icon-preview':'')}>{value?<img src={String(value)} alt={label+'预览'}/>:<span>默认图标</span>}</div><div className="branding-image-actions"><UploadPicker label={'选择'+label} inputLabel={label} inputId={id} describedBy={described} accept="image/*" disabled={disabled} compact drop={false} onFiles={files=>{void selectBrandImage(field,files[0]);}}/><button type="button" className="secondary" disabled={disabled||!value} onClick={()=>edit(field,'')}>使用默认图标</button>{readingImage===field.key&&<span role="status">正在处理{label}…</span>}</div></div>:
+   {field.kind==='brand_image'?<div className="branding-image-control"><div className={'branding-image-preview '+(field.key==='SITE_FAVICON'?'branding-icon-preview':'')}>{value?<img src={String(value)} alt={label+'预览'}/>:<span>默认图标</span>}</div><div className="branding-image-actions"><UploadPicker buttonRef={field.key==='SITE_FAVICON'?faviconPicker:logoPicker} label={'选择'+label} inputLabel={label} inputId={id} describedBy={described} accept="image/*" disabled={disabled} compact drop={false} onFiles={files=>{void selectBrandImage(field,files[0]);}}/><button type="button" className="secondary" disabled={disabled||!value} onClick={()=>edit(field,'')}>使用默认图标</button>{readingImage===field.key&&<span role="status">正在处理{label}…</span>}</div></div>:
     field.kind==='brand_color'?<div className="sso-color-field"><input id={id} aria-describedby={described} type="text" pattern="#[0-9a-fA-F]{6}" maxLength={7} value={String(value??'')} disabled={disabled} placeholder="默认颜色" onChange={e=>edit(field,e.target.value)}/><input type="color" aria-label={label+'选色器'} value={validColor(value)?value:field.key==='SITE_LOGIN_ACCENT_COLOR'?'#78e6d3':'#101e2f'} disabled={disabled} onChange={e=>edit(field,e.target.value)}/><button type="button" className="secondary" disabled={disabled||!value} onClick={()=>edit(field,'')}>默认</button></div>:
     field.kind==='boolean'?<label className="checkbox runtime-toggle"><input id={id} aria-label={label} aria-describedby={described} type="checkbox" checked={value===true} disabled={disabled} onChange={e=>edit(field,e.target.checked)}/>启用</label>:
     field.kind==='choice'?<select id={id} aria-describedby={described} value={String(value??'')} disabled={disabled} onChange={e=>edit(field,e.target.value)}>{!field.options?.some(option=>option.value===String(value??''))&&<option value={String(value??'')} disabled>无效配置：{String(value??'')||'未设置'}</option>}{field.options?.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select>:
