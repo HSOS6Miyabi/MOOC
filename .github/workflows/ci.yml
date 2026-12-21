@@ -940,6 +940,37 @@ jobs:
           SMARTCOURSE_ADMIN_TOKEN: smartcourse-development-admin-token-2026
           SMARTCOURSE_BROWSER_MEDIA_RESULT: ${{ github.workspace }}/.local/browser-media-e2e.json
         run: node frontend/tests/browser_media_e2e.cjs
+      - name: Verify shared native upload picker and all viewport screenshots
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_EDITOR_ARTIFACT_DIR: ${{ github.workspace }}/.local/ui-visual/upload-picker
+          SMARTCOURSE_UPLOAD_PICKER_ORIGIN: http://127.0.0.1:5198
+        working-directory: frontend
+        run: |
+          node tests/upload_picker_e2e.cjs
+          for theme in light dark; do
+            for width in 1440 390 320; do
+              test -s "$SMARTCOURSE_EDITOR_ARTIFACT_DIR/upload-picker-$theme-$width.png"
+            done
+          done
+      - name: Verify existing course author document upload and save
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_AUTHOR_SCREENSHOTS: ${{ github.workspace }}/.local/ui-visual/course-upload-author
+        working-directory: frontend
+        run: node tests/course_blocks_author_e2e.cjs
+      - name: Verify existing Markdown image upload encoding, retry and cancel
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual/markdown-upload
+          SMARTCOURSE_UI_ORIGIN: http://127.0.0.1:5193
+        working-directory: frontend
+        run: node tests/markdown_images_e2e.cjs
+      - name: Verify existing video upload and native SSE progress recovery
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+        working-directory: frontend
+        run: node tests/video_job_sse_e2e.cjs
       - name: Verify native editor hint preferences and latency
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright

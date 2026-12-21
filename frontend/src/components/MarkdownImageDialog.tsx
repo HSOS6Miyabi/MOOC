@@ -12,6 +12,7 @@ import {
 import {upload,type UploadPhase} from '../lib/api';
 import {markdownImageUrl} from '../lib/markdownImageUrl';
 import Modal from './Modal';
+import UploadPicker from './UploadPicker';
 import './markdown-image-dialog.css';
 
 type Source = 'file'|'url';
@@ -291,12 +292,12 @@ function ImageForm({launch,edit}:{
      <button type="button" className="secondary" aria-pressed={source==='file'} onClick={()=>{setSource('file');setError('');setRetry(false);}}>本地图片</button>
      <button type="button" className="secondary" aria-pressed={source==='url'} onClick={()=>{setSource('url');setError('');setRetry(false);}}>图片链接</button>
     </div>
-    {source==='file'?<div key="file" className="markdown-image-select-file" role="group" aria-label="选择图片">
-     <input hidden ref={fileInput} aria-label="本地图片文件" type="file" accept={ACCEPT} multiple={!edit}
-      onChange={event=>{setFiles(Array.from(event.target.files??[]));setError('');setRetry(false);setCancelled(false);}}/>
-     <button type="button" ref={fileButton} className="secondary" aria-describedby={id+'-selected'} onClick={()=>fileInput.current?.click()}>选择图片文件</button>
-     <small id={id+'-selected'} className="markdown-image-filename">{files.length===1?files[0].name:files.length>1?'已选择 '+files.length+' 张图片':'尚未选择图片'}</small>
-    </div>:<label key="url" htmlFor={id+'-url'}>图片地址
+    {source==='file'?<UploadPicker key="file" label="选择图片" buttonLabel="选择图片文件" inputLabel="本地图片文件"
+     inputRef={fileInput} buttonRef={fileButton} accept={ACCEPT} multiple={!edit} disabled={!!activity} drop
+     description={edit?'选择或拖入一张本地图片。':'选择或拖入本地图片，确认后上传。'}
+     selectedSummary={files.length===1?files[0].name:files.length>1?'已选择 '+files.length+' 张图片':'尚未选择图片'}
+     onFiles={selected=>{setFiles(selected);setError('');setRetry(false);setCancelled(false);}}/>
+    :<label key="url" htmlFor={id+'-url'}>图片地址
      <input ref={urlInput} id={id+'-url'} inputMode="url" type="text" maxLength={2048} spellCheck={false} value={url}
       aria-describedby={id+'-url-help'} onChange={event=>{setUrl(event.target.value);setError('');}}/>
      <small id={id+'-url-help'}>{context.external?'支持本站图片和允许外站嵌入的公开 HTTPS 图片。显示失败时，请下载后上传。':'仅支持已上传至本站的图片。'}</small>

@@ -1,0 +1,92 @@
+'use strict';
+const {chromium}=require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE||'playwright');
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const {spawn}=require('node:child_process');
+const {fixtureHttpOrigin}=require('./fixture-loopback.cjs');
+const origin=fixtureHttpOrigin(process.env.SMARTCOURSE_UPLOAD_PICKER_ORIGIN||'http://127.0.0.1:5198','SMARTCOURSE_UPLOAD_PICKER_ORIGIN');
+const link=new URL(origin),bindHost=link.hostname==='[::1]'?'::1':link.hostname;
+const output=process.env.SMARTCOURSE_EDITOR_ARTIFACT_DIR||process.env.SMARTCOURSE_VISUAL_DIR||'.local/upload-picker';
+const vite=spawn(process.execPath,[path.join(__dirname,'../node_modules/vite/bin/vite.js'),'--host',bindHost,'--port',link.port||'80','--strictPort'],{
+ cwd:path.join(__dirname,'..'),stdio:['ignore','pipe','inherit'],
+});
+let browser;
+(async()=>{
+ fs.mkdirSync(output,{recursive:true});
+ await new Promise((resolve,reject)=>{
+  const timer=setTimeout(()=>reject(new Error('Vite did not start')),15000);
+  vite.stdout.on('data',d=>{if(d.toString().includes('Local:')){clearTimeout(timer);resolve();}});
+  vite.once('exit',code=>{clearTimeout(timer);reject(new Error('Vite exited: '+code));});
+ });
+ browser=await chromium.launch({headless:true,executablePath:process.env.SMARTCOURSE_CHROMIUM,args:['--no-sandbox']});
+ const context=await browser.newContext({viewport:{width:1440,height:900},serviceWorkers:'block'});
+ const page=await context.newPage(),unexpected=[],errors=[];
+ page.on('pageerror',error=>errors.push(String(error)));
+ await page.route('**/*',route=>{if(new URL(route.request().url()).origin!==origin){unexpected.push(route.request().url());return route.abort();}return route.continue();});
+ const base=origin+'/tests/upload_picker_mock.html';
+ let passed=0;
+ const received=async()=>JSON.parse(await page.locator('#received').textContent());
+ async function check(name,fn){await fn();passed++;console.log('PASS',name);}
+ const file={name:'讲义.pdf',mimeType:'application/pdf',buffer:Buffer.from('synthetic')};
+ async function drop(target,n=1,type='Files'){
+  return target.evaluate((el,{n,type})=>{
+   const dt=new DataTransfer();
+   if(type==='Files'){for(let i=0;i<n;i++)dt.items.add(new File(['synthetic'],'droppable-'+i+'.txt',{type:'text/plain'}));}
+   else dt.setData('text/plain','ordinary text');
+   const e=new DragEvent('drop',{dataTransfer:dt,bubbles:true,cancelable:true});
+   el.dispatchEvent(e);return e.defaultPrevented;
+  },{n,type});
+ }
+ try{
+  await page.goto(base);await page.getByRole('heading',{name:'文件上传'}).waitFor();
+  const doc=page.getByTestId('document'),video=page.getByTestId('video'),images=page.getByTestId('images'),compact=page.getByTestId('compact');
+  await check('native accessible input and reselect same file without stale value',async()=>{
+   const input=doc.getByLabel('上传文档',{exact:true});assert.equal(await input.getAttribute('type'),'file');
+   await input.setInputFiles(file);await page.waitForFunction(()=>JSON.parse(document.querySelector('#received').textContent).document?.length===1);
+   assert.equal(await input.inputValue(),'');await input.setInputFiles(file);await page.waitForFunction(()=>JSON.parse(document.querySelector('#received').textContent).document?.length===2);assert.equal(await input.inputValue(),'');
+  });
+  await check('keyboard Enter invokes native chooser',async()=>{
+   const b=video.getByRole('button',{name:'选择视频文件'});await b.focus();
+   assert.equal(await b.evaluate(e=>document.activeElement===e),true);
+   const chooser=page.waitForEvent('filechooser');await page.keyboard.press('Enter');
+   await (await chooser).setFiles({name:'demo.mp4',mimeType:'video/mp4',buffer:Buffer.from('synthetic')});
+   await video.getByText(/demo.mp4/).waitFor();
+   await video.getByRole('button',{name:'选择视频文件'}).focus();
+   const nextChooser=page.waitForEvent('filechooser');await page.keyboard.press('Space');await (await nextChooser).setFiles({name:'next.webm',mimeType:'video/webm',buffer:Buffer.from('synthetic')});
+   await video.getByText(/next.webm/).waitFor();
+  });
+  await check('same original accept/multiple properties and selected summary',async()=>{
+   assert.equal(await video.getByLabel('视频文件',{exact:true}).getAttribute('accept'),'.mp4,.webm,.mov');
+   const input=images.getByLabel('本地图片文件');assert.equal(await input.evaluate(e=>e.multiple),true);
+   await input.setInputFiles([{name:'a.png',mimeType:'image/png',buffer:Buffer.from('synthetic')},{name:'b.jpg',mimeType:'image/jpeg',buffer:Buffer.from('synthetic')}]);
+   await page.waitForFunction(()=>JSON.parse(document.querySelector('#received').textContent).images?.length===2);assert.equal(await input.inputValue(),'');
+  });
+  await check('single drop works and multiple drop is refused',async()=>{
+   assert.equal(await drop(doc.locator('.upload-picker')),true);
+   await page.waitForFunction(()=>JSON.parse(document.querySelector('#received').textContent).document?.length===3);
+   assert.equal(await drop(doc.locator('.upload-picker'),2),true);await doc.getByRole('alert').waitFor();assert.equal((await received()).document.length,3);
+  });
+  await check('non-file drag is not intercepted',async()=>assert.equal(await drop(doc.locator('.upload-picker'),0,'text'),false));
+  await check('drop=false leaves editor imports unchanged',async()=>{assert.equal(await drop(compact.locator('.upload-picker')),false);assert.equal((await received()).compact,undefined);});
+  await check('disabled drag prevents browser default and no caller invocation',async()=>{
+   await page.getByRole('button',{name:'切换禁用'}).click();assert.equal(await doc.locator('input').isDisabled(),true);
+   assert.equal(await drop(doc.locator('.upload-picker')),true);assert.equal((await received()).document.length,3);
+   await page.getByRole('button',{name:'切换禁用'}).click();
+  });
+  await check('desktop/mobile layout and focus target sizes',async()=>{
+   for(const width of [1440,390,320]){
+    await page.setViewportSize({width,height:900});
+    await page.evaluate(()=>document.documentElement.scrollTop=0);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+    for(const b of await page.locator('.upload-picker-button').all()){const box=await b.boundingBox();assert.ok(box&&box.height>=44);}
+    await page.screenshot({path:path.join(output,'upload-picker-light-'+width+'.png'),fullPage:true});
+   }
+   await page.getByRole('button',{name:'切换主题'}).click();await page.waitForFunction(()=>document.documentElement.dataset.theme==='dark');
+   for(const width of [1440,390,320]){
+    await page.setViewportSize({width,height:900});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+    await page.screenshot({path:path.join(output,'upload-picker-dark-'+width+'.png'),fullPage:true});
+   }
+  });
+  assert.deepEqual(unexpected,[],'fixture made a non-loopback request');assert.deepEqual(errors,[],'browser runtime errors');
+  console.log('RESULT',passed,'/8');
+ }finally{await context.close();if(browser)await browser.close();vite.kill();}
+})().catch(e=>{console.error(e);vite.kill();process.exitCode=1});
