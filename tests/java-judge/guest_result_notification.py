@@ -5,6 +5,7 @@ from pathlib import Path
 import tempfile
 import json
 import statistics
+import sys
 import threading
 import time
 
@@ -70,6 +71,23 @@ with tempfile.TemporaryDirectory() as directory:
         assert guest.wait_for_controller_result(result, lambda: publish(result), 2) == "fixture"
         result.unlink()
     assert handles() <= before + 1, (before, handles())
+def report_publication_failure(arm, error, result, thread):
+    # Diagnostic only: preserve the original test failure and do not retry reads.
+    # No path, result contents, credentials, or actual judge data are logged.
+    state = {"arm": arm, "error_type": type(error).__name__,
+             "errno": error.errno, "winerror": getattr(error, "winerror", None),
+             "writer_alive": thread.is_alive()}
+    for name, predicate in (("is_file", result.is_file), ("exists", result.exists)):
+        try:
+            state[name] = predicate()
+        except OSError as probe_error:
+            state[name] = None
+            state[name + "_errno"] = probe_error.errno
+            state[name + "_winerror"] = getattr(probe_error, "winerror", None)
+    print("synthetic publication failure: " + json.dumps(state, sort_keys=True),
+          file=sys.stderr, flush=True)
+
+
 def latency_sample(base, arm, offset):
     result = base / "timed-result.json"
     started_publish = []
@@ -83,7 +101,15 @@ def latency_sample(base, arm, offset):
 
     thread = threading.Thread(target=write)
     if arm == "notification":
-        observed = guest.wait_for_controller_result(result, thread.start, 2)
+        try:
+            observed = guest.wait_for_controller_result(result, thread.start, 2)
+        except OSError as error:
+            try:
+                report_publication_failure(arm, error, result, thread)
+            except Exception:
+                # A diagnostic failure must not replace the original test error.
+                pass
+            raise
     else:
         # Benchmark control only: model the exact shipped 250 ms result probe
         # cadence on the same trusted synthetic fixture.
