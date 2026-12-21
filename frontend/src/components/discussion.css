@@ -8,3 +8,9 @@
 .discussion .discussion-quality-option small{font-size:.73rem;font-weight:400;white-space:nowrap}
 .discussion .discussion-quality-option:has(input:disabled){cursor:not-allowed;opacity:.7}
 @media(max-width:480px){.discussion .discussion-attachment-tools{flex-basis:100%;flex-direction:column;align-items:flex-start;gap:2px}}
+
+/* Keep the compact default attachment size; the shared grip can expand the actual video without changing playback. */
+.discussion .discussion-video-attachment{width:min(100%,420px)}
+.discussion .embedded-video-frame.discussion-video-frame{width:min(100%,420px);max-width:100%;min-width:0;margin-block:0}
+.discussion .discussion-video-frame .discussion-video{width:100%;margin:0;object-fit:contain}
+.discussion .discussion-video-frame .embedded-video-custom .discussion-video{height:var(--embedded-video-height);max-height:none;width:100%;object-fit:contain}

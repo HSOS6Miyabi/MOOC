@@ -62,9 +62,9 @@ export function EmbeddedHeightGrip({target,state,label,observeKey,beforeChange}:
  </div>;
 }
 /** For both managed and ordinary linked/legacy videos, preserve object-fit. */
-export function ResizableCourseVideo({children,label}:{children:ReactNode;label:string}){
+export function ResizableCourseVideo({children,label,className}:{children:ReactNode;label:string;className?:string}){
  const target=useRef<HTMLDivElement>(null),height=useEmbeddedViewportHeight();
- return <div className="embedded-video-frame">
+ return <div className={'embedded-video-frame'+(className?' '+className:'')}>
   <div ref={target} className={'embedded-video-viewport'+(height.height===null?'':' embedded-video-custom')}
    style={height.height===null?undefined:{'--embedded-video-height':height.height+'px'} as CSSProperties}>{children}</div>
   <EmbeddedHeightGrip target={target} state={height} label={label}/>
