@@ -1,28 +1,25 @@
 'use strict';
 const {chromium}=require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE||'playwright');
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
-const {spawn}=require('node:child_process');
-const {fixtureHttpOrigin}=require('./fixture-loopback.cjs');
-const origin=fixtureHttpOrigin(process.env.SMARTCOURSE_UPLOAD_PICKER_ORIGIN||'http://127.0.0.1:5198','SMARTCOURSE_UPLOAD_PICKER_ORIGIN');
-const link=new URL(origin),bindHost=link.hostname==='[::1]'?'::1':link.hostname;
+const os=require('node:os');
 const output=process.env.SMARTCOURSE_EDITOR_ARTIFACT_DIR||process.env.SMARTCOURSE_VISUAL_DIR||'.local/upload-picker';
-const vite=spawn(process.execPath,[path.join(__dirname,'../node_modules/vite/bin/vite.js'),'--host',bindHost,'--port',link.port||'80','--strictPort'],{
- cwd:path.join(__dirname,'..'),stdio:['ignore','pipe','inherit'],
-});
-let browser;
 (async()=>{
- fs.mkdirSync(output,{recursive:true});
- await new Promise((resolve,reject)=>{
-  const timer=setTimeout(()=>reject(new Error('Vite did not start')),15000);
-  vite.stdout.on('data',d=>{if(d.toString().includes('Local:')){clearTimeout(timer);resolve();}});
-  vite.once('exit',code=>{clearTimeout(timer);reject(new Error('Vite exited: '+code));});
- });
- browser=await chromium.launch({headless:true,executablePath:process.env.SMARTCOURSE_CHROMIUM,args:['--no-sandbox']});
- const context=await browser.newContext({viewport:{width:1440,height:900},serviceWorkers:'block'});
- const page=await context.newPage(),unexpected=[],errors=[];
- page.on('pageerror',error=>errors.push(String(error)));
- await page.route('**/*',route=>{if(new URL(route.request().url()).origin!==origin){unexpected.push(route.request().url());return route.abort();}return route.continue();});
- const base=origin+'/tests/upload_picker_mock.html';
+ const {createServer}=await import('vite'),{default:react}=await import('@vitejs/plugin-react');
+ const cacheDir=fs.mkdtempSync(path.join(os.tmpdir(),'smartcourse-upload-picker-'));
+ let server,browser,context;
+ try{
+  fs.mkdirSync(output,{recursive:true});
+  server=await createServer({configFile:false,root:path.resolve(__dirname,'..'),cacheDir,
+   plugins:[react()],optimizeDeps:{noDiscovery:false,entries:['tests/upload_picker_mock.html']},
+   server:{host:'127.0.0.1',port:0,strictPort:true}});
+  await server.listen();
+  const origin='http://127.0.0.1:'+server.httpServer.address().port;
+  browser=await chromium.launch({headless:true,executablePath:process.env.SMARTCOURSE_CHROMIUM,args:['--no-sandbox']});
+  context=await browser.newContext({viewport:{width:1440,height:900},serviceWorkers:'block'});
+  const page=await context.newPage(),unexpected=[],errors=[];
+  page.on('pageerror',error=>errors.push(String(error)));
+  await page.route('**/*',route=>{if(new URL(route.request().url()).origin!==origin){unexpected.push(route.request().url());return route.abort();}return route.continue();});
+  const base=origin+'/tests/upload_picker_mock.html';
  let passed=0;
  const received=async()=>JSON.parse(await page.locator('#received').textContent());
  async function check(name,fn){await fn();passed++;console.log('PASS',name);}
@@ -36,13 +33,15 @@ let browser;
    el.dispatchEvent(e);return e.defaultPrevented;
   },{n,type});
  }
- try{
   await page.goto(base);await page.getByRole('heading',{name:'文件上传'}).waitFor();
   const doc=page.getByTestId('document'),video=page.getByTestId('video'),images=page.getByTestId('images'),compact=page.getByTestId('compact');
   await check('native accessible input and reselect same file without stale value',async()=>{
    const input=doc.getByLabel('上传文档',{exact:true});assert.equal(await input.getAttribute('type'),'file');
    await input.setInputFiles(file);await page.waitForFunction(()=>JSON.parse(document.querySelector('#received').textContent).document?.length===1);
    assert.equal(await input.inputValue(),'');await input.setInputFiles(file);await page.waitForFunction(()=>JSON.parse(document.querySelector('#received').textContent).document?.length===2);assert.equal(await input.inputValue(),'');
+  });
+  await check('empty/cancelled native selection never calls the caller',async()=>{
+   const input=doc.getByLabel('上传文档',{exact:true});await input.setInputFiles([]);assert.equal((await received()).document.length,2);assert.equal(await input.inputValue(),'');
   });
   await check('keyboard Enter invokes native chooser',async()=>{
    const b=video.getByRole('button',{name:'选择视频文件'});await b.focus();
@@ -87,6 +86,6 @@ let browser;
    }
   });
   assert.deepEqual(unexpected,[],'fixture made a non-loopback request');assert.deepEqual(errors,[],'browser runtime errors');
-  console.log('RESULT',passed,'/8');
- }finally{await context.close();if(browser)await browser.close();vite.kill();}
-})().catch(e=>{console.error(e);vite.kill();process.exitCode=1});
+  console.log('RESULT',passed,'/9');
+ }finally{await context?.close();await browser?.close();await server?.close();fs.rmSync(cacheDir,{recursive:true,force:true});}
+})().catch(e=>{console.error(e);process.exitCode=1});

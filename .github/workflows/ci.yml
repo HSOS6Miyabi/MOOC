@@ -774,6 +774,11 @@ jobs:
         run: |
           node --experimental-strip-types --test frontend/tests/user_import.test.mjs
           node frontend/tests/academic_management_e2e.cjs
+          for kind in 03-excel-import 04-csv-import; do
+            for viewport in desktop mobile narrow; do
+              test -s "$SMARTCOURSE_VISUAL_DIR/academic-management/$kind-$viewport.webp"
+            done
+          done
       - name: Verify attendance teacher and mobile browser flows
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
@@ -786,7 +791,13 @@ jobs:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
           SMARTCOURSE_UI_ORIGIN: http://localhost:5174
           SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual
-        run: node frontend/tests/branding_e2e.cjs
+        run: |
+          node frontend/tests/branding_e2e.cjs
+          for kind in site-logo-picker favicon-picker sso-logo-picker; do
+            for viewport in desktop mobile narrow; do
+              test -s "$SMARTCOURSE_VISUAL_DIR/branding/$kind-$viewport.jpg"
+            done
+          done
       - name: Verify user avatars and high-quality cropping
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
@@ -795,6 +806,22 @@ jobs:
         run: |
           node --experimental-strip-types --test frontend/tests/avatar_crop.test.mjs
           node frontend/tests/user_avatars_e2e.cjs
+      - name: Verify discussion and avatar upload pickers across viewports
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_UI_ORIGIN: http://localhost:5174
+          SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual/upload-callers
+        run: |
+          node frontend/tests/discussion_upload_picker_e2e.cjs
+          node frontend/tests/profile_layout_avatar_e2e.cjs
+          for width in 1440 390 320; do
+            for theme in light dark; do
+              test -s "$SMARTCOURSE_VISUAL_DIR/discussion-upload/discussion-picker-$theme-$width.png"
+              test -s "$SMARTCOURSE_VISUAL_DIR/profile-avatar/avatar-picker-$theme-$width.png"
+            done
+            test -s "$SMARTCOURSE_VISUAL_DIR/discussion-upload/discussion-pending-$width.png"
+            test -s "$SMARTCOURSE_VISUAL_DIR/profile-avatar/avatar-crop-$width.png"
+          done
       - name: Verify platform management desktop and mobile workflows
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
@@ -944,7 +971,6 @@ jobs:
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
           SMARTCOURSE_EDITOR_ARTIFACT_DIR: ${{ github.workspace }}/.local/ui-visual/upload-picker
-          SMARTCOURSE_UPLOAD_PICKER_ORIGIN: http://127.0.0.1:5198
         working-directory: frontend
         run: |
           node tests/upload_picker_e2e.cjs
@@ -998,7 +1024,11 @@ jobs:
           SMARTCOURSE_UI_CONFIG: ${{ github.workspace }}/.local/ui-final-e2e-session.json
           SMARTCOURSE_UI_RESULT: ${{ github.workspace }}/.local/ui-final-full-flow-ci.json
           SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual
-        run: node frontend/tests/run_ui_final_full_flow.cjs
+        run: |
+          node frontend/tests/run_ui_final_full_flow.cjs
+          for width in 1440 390 320; do
+            test -s "$SMARTCOURSE_VISUAL_DIR/workflow/roster-picker-$width.jpg"
+          done
       - name: Verify light palette and unchanged Kenvix dark typography in desktop/mobile Chromium
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
