@@ -1,0 +1,51 @@
+name: Native email schema fixture only
+on:
+  push:
+    branches: [dot/verify-sc-email-schema-691502d]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  email-schema-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Native SQLx three isolated schema arms
+        shell: bash
+        run: |
+          set -euo pipefail
+          image='timescale/timescaledb:2.29.1-pg18@sha256:373eb0fee9c0f8e0b4b0d4e74c7d0dd463dce05de6b49982701c4b540e94cba0'
+          root=$(mktemp -d)
+          prior="$root/prior"
+          current="$root/current"
+          final="$root/final"
+          mkdir "$prior" "$current" "$final"
+          cp -- backend/migrations/*.sql "$current/"
+          cp -- backend/migrations/*.sql "$prior/"
+          [[ $(find "$current" -maxdepth 1 -name '*.sql' | wc -l) = 85 ]]
+          rm -- "$prior/20261221032100_judge_failure_reason.sql"
+          [[ $(find "$prior" -maxdepth 1 -name '*.sql' | wc -l) = 84 ]]
+          cp -- "$current"/*.sql "$final/"
+          cp -- tests/fixtures/profile-email-schema/*.sql "$final/"
+          [[ $(find "$final" -maxdepth 1 -name '*.sql' | wc -l) = 87 ]]
+          name="sc-email-schema-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          pw=$(openssl rand -hex 24)
+          cid=$(docker run -d --rm --name "$name" -p 127.0.0.1::5432 \
+            -e POSTGRES_USER=sc_email_fixture -e POSTGRES_DB=sc_ci_email_root \
+            -e POSTGRES_PASSWORD="$pw" "$image")
+          trap 'docker stop "$cid" >/dev/null 2>&1 || true' EXIT
+          [[ "$cid" =~ ^[0-9a-f]{64}$ ]]
+          ready=0
+          for _ in $(seq 1 60); do
+            if docker exec "$cid" pg_isready -h 127.0.0.1 -U sc_email_fixture -d sc_ci_email_root >/dev/null; then ready=1; break; fi
+            sleep 1
+          done
+          [[ "$ready" = 1 ]]
+          endpoint=$(docker port "$cid" 5432/tcp)
+          [[ "$endpoint" =~ ^127\.0\.0\.1:([0-9]+)$ ]]
+          port=${BASH_REMATCH[1]}
+          SMARTCOURSE_EMAIL_CI_PG_URL="postgresql://sc_email_fixture:${pw}@127.0.0.1:${port}/sc_ci_email_root" \
+            SMARTCOURSE_EMAIL_CI_PRIOR_DIR="$prior" SMARTCOURSE_EMAIL_CI_CURRENT_DIR="$current" SMARTCOURSE_EMAIL_CI_FINAL_DIR="$final" \
+            cargo test --locked -p smartcourse --test profile_email_upgrade_fixture_only -- --ignored --nocapture
