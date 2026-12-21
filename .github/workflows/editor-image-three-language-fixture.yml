@@ -68,6 +68,17 @@ jobs:
           trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
           docker cp "$cid:/srv/editor/gateway.py" "$out/gateway.py"
           cmp "$out/gateway.py" deploy/editor-analysis/gateway.py
+          # Java/Kotlin admission intentionally rejects new starts within 550 ms.
+          # Pace only fresh ordinary edits in the test copy; retain immediate cached and stale assertions.
+          python3 - "$out" <<'PY'
+          from pathlib import Path
+          import sys
+          source=Path("deploy/editor-analysis/test_diagnostics_ws.py").read_text()
+          anchor='                await ws.send_json(dict(op="diagnostics",id=rev+1,name=name,rev=rev+1,'
+          assert source.count(anchor)==1
+          paced='                if language != "python":\n                    await asyncio.sleep(.60)\n'+anchor
+          Path(sys.argv[1],"test_diagnostics_ws.py").write_text(source.replace(anchor,paced))
+          PY
           docker rm "$cid" >/dev/null
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true \
             --entrypoint python smartcourse/editor-gateway:retained-7a6f38b -I -c \
@@ -75,7 +86,7 @@ jobs:
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true \
             --tmpfs /tmp:rw,nosuid,nodev,noexec,size=2g,mode=1777 \
             --mount "type=bind,src=$out/gateway.py,dst=/srv/editor/gateway.py,readonly" \
-            --mount "type=bind,src=$PWD/deploy/editor-analysis/test_diagnostics_ws.py,dst=/srv/editor/test_diagnostics_ws.py,readonly" \
+            --mount "type=bind,src=$out/test_diagnostics_ws.py,dst=/srv/editor/test_diagnostics_ws.py,readonly" \
             --mount "type=bind,src=$PWD/deploy/editor-analysis/test_java_semantic_ws.py,dst=/srv/editor/test_java_semantic_ws.py,readonly" \
             --mount "type=bind,src=$PWD/deploy/editor-analysis/test_java_semantic.py,dst=/srv/editor/test_java_semantic.py,readonly" \
             --env TEST_DIAGNOSTICS_JDK25=1 \
