@@ -14,7 +14,8 @@ const choice={id:'choice',type:'single',prompt:'哪一个是偶数？',points:2,
 async function scenario(browser,origin,width){
  const compact=width<500,context=await browser.newContext({viewport:{width,height:compact?820:900},isMobile:compact,hasTouch:compact});
  const page=await context.newPage(),requests=[],errors=[],messages=[],posts=[];
- let releaseData;const dataGate=new Promise(resolve=>{releaseData=resolve;});
+ let releaseData,releaseCancel;const dataGate=new Promise(resolve=>{releaseData=resolve;}),cancelGate=new Promise(resolve=>{releaseCancel=resolve;});
+ const dataPosts=[];
  page.setDefaultTimeout(14000);
  page.on('pageerror',err=>errors.push(err.message));
  page.on('console',msg=>{if(msg.type()==='error'&&msg.text().includes('not focusable'))messages.push(msg.text());});
@@ -28,6 +29,9 @@ async function scenario(browser,origin,width){
    if(method==='GET'&&p==='/api/v1/classes/class-1/questions')return json({items:[],judge_runtimes:judgeRuntimes});
    if(method==='GET'&&p==='/api/v1/classes/class-1')return json({id:'class-1',upload_max_mib:20});
    if(method==='POST'&&p==='/api/v1/classes/class-1/question-data'){
+    const body=req.postDataJSON();dataPosts.push(body);
+    if(body.name==='cancel.txt'){await cancelGate;return route.fulfill({json:{id:'cancel-data',name:body.name,size:1}}).catch(()=>{});}
+    if(body.name==='success.txt')return json({id:'success-data',name:body.name,size:Buffer.from(body.base64,'base64').length,media_type:'text/plain'});
     await dataGate;return route.fulfill({status:400,json:{error:'合成运行资料上传错误'}});
    }
    if(method==='GET'&&p==='/api/v1/assessments/assessment-1')return json(assessment);
@@ -76,15 +80,47 @@ async function scenario(browser,origin,width){
   await sample.press('ArrowLeft');
   assert.equal(await tab('学生代码与样例').getAttribute('aria-selected'),'true','text editor arrow remains native');
   await editor.evaluate(el=>el.scrollIntoView({block:'start'}));await capture('student');
-  if(width===320){
+  {
+   const region=panel('学生代码与样例').getByRole('region',{name:'程序运行资料'}),picker=region.getByLabel('添加 TXT / 图片',{exact:true});
+   await picker.waitFor({state:'attached'});
+   const file=(name,buffer)=>({name,mimeType:'text/plain',buffer});
+   await picker.setInputFiles(file('oversized.txt',Buffer.alloc(2*1024*1024+1)));
+   await region.getByText(/资料超过当前单文件限制/).waitFor();
+   assert.equal(dataPosts.length,0,'oversized preflight sends no request');
+   await picker.setInputFiles([file('same.txt',Buffer.from('a')),file('same.txt',Buffer.from('b'))]);
+   await region.getByText('该题已使用同名资料：same.txt',{exact:true}).waitFor();
+   assert.equal(dataPosts.length,0,'duplicate batch sends no request');
    const uploading=page.waitForRequest(r=>r.method()==='POST'&&r.url().endsWith('/question-data'));
-   await panel('学生代码与样例').getByRole('region',{name:'程序运行资料'}).locator('input[type=file]').setInputFiles({name:'synthetic.txt',mimeType:'text/plain',buffer:Buffer.from('synthetic')});
+   await picker.setInputFiles(file('synthetic.txt',Buffer.from('synthetic')));
    await uploading;assert(await save.isDisabled());
+   await region.getByRole('status').filter({hasText:'synthetic.txt'}).waitFor();
+   await tab('题目与展示').click();
+   const disclosure=editor.locator('.form-stage').filter({hasText:'题目附件与大小限制'});
+   await disclosure.locator('summary').click();
+   assert(await disclosure.getByLabel('选择附件',{exact:true}).isDisabled(),'same question attachments cannot start while runtime data is uploading');
+   assert(await editor.getByLabel('题型',{exact:true}).isDisabled());
+   await editor.getByRole('button',{name:'查看运行资料',exact:true}).click();
+   await region.getByRole('status').filter({hasText:'synthetic.txt'}).waitFor();
+   await capture('runtime-data-uploading');
    await tab('判题与用例').click();releaseData();
    await editor.getByText('合成运行资料上传错误',{exact:true}).first().waitFor();
    await editor.getByRole('button',{name:'查看运行资料',exact:true}).click();
    assert.equal(await tab('学生代码与样例').getAttribute('aria-selected'),'true');assert(await save.isEnabled());
-   assert(await panel('学生代码与样例').getByText('合成运行资料上传错误',{exact:true}).isVisible());
+   assert(await region.getByText('合成运行资料上传错误',{exact:true}).isVisible());
+   const cancelling=page.waitForRequest(r=>r.method()==='POST'&&r.url().endsWith('/question-data')&&r.postDataJSON()?.name==='cancel.txt');
+   await picker.setInputFiles(file('cancel.txt',Buffer.from('x')));await cancelling;
+   await region.getByRole('button',{name:'取消运行资料上传',exact:true}).click();
+   await region.getByRole('status').filter({hasText:'已取消运行资料上传'}).waitFor();
+   await page.waitForFunction(()=>[...document.querySelectorAll('button')].some(b=>b.textContent?.trim()==='保存'&&!b.disabled));assert(await save.isEnabled());
+   releaseCancel();
+   assert.equal(await region.getByText('cancel.txt',{exact:true}).count(),0,'cancelled file is not applied to the question');
+   const raw=Buffer.from('original UTF-8\n资料');
+   await picker.setInputFiles(file('success.txt',raw));
+   await region.getByRole('link',{name:'success.txt',exact:true}).waitFor();
+   assert.deepEqual(Buffer.from(dataPosts.find(p=>p.name==='success.txt').base64,'base64'),raw,'runtime data preserves original bytes');
+   await capture('runtime-data-completed');
+   await region.getByRole('button',{name:'移除 success.txt',exact:true}).click();
+   assert.equal(await region.getByRole('link',{name:'success.txt',exact:true}).count(),0);
   }
   await tab('学生代码与样例').focus();await page.keyboard.press('End');
   assert.equal(await tab('判题与用例').getAttribute('aria-selected'),'true');
@@ -141,7 +177,7 @@ async function scenario(browser,origin,width){
   const finalWidths=await page.evaluate(()=>[document.documentElement.scrollWidth,document.documentElement.clientWidth]);
   assert(finalWidths[0]<=width+1&&finalWidths[1]===width);
   console.log(JSON.stringify({width,pass:true,submits:posts.length,initialGeometry,finalWidths,invalidFieldFocused:true,examConfigUnchanged:true}));
- }finally{releaseData();await context.close();}
+ }finally{releaseData();releaseCancel();await context.close();}
 }
 
 (async()=>{

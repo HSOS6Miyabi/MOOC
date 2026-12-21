@@ -3,6 +3,7 @@ import {request} from '../lib/api';
 import {appearanceColors,defaultSsoBackground,defaultSsoForeground,parseAppearances,validColor,validLogo,type SsoAppearance,type SsoProtocol} from '../lib/loginAppearance';
 import {LoginProviderButton} from '../screens/LoginPage';
 import {ErrorMessage} from './ui';
+import UploadPicker from './UploadPicker';
 
 type Source={key:string;label:string;protocol:SsoProtocol;enabled:boolean};
 type Provider={id:string;label:string;protocol:SsoProtocol|'ldap';enabled:boolean};
@@ -95,7 +96,7 @@ export default function SsoAppearanceEditor({raw,casSources,defaultCasEnabled,di
    {colorField('按钮背景颜色','background',defaultSsoBackground)}
    {colorField('按钮文字颜色','foreground',defaultSsoForeground)}
   </div>
-  <label>机构 Logo<input type="file" accept="image/*,.svg" disabled={disabled||reading} onChange={e=>{void upload(e.target.files?.[0]);e.target.value='';}}/></label>
+  <UploadPicker label="机构 Logo" buttonLabel="选择 Logo" accept="image/*,.svg" disabled={disabled||reading} drop={false} onFiles={files=>{void upload(files[0]);}}/>
   <p className="muted">支持浏览器可解码的 PNG、WebP、AVIF、SVG 等图片，转换为最长边 512 像素、不超过 64 KiB 的 AVIF 图片。</p>
   {reading&&<p role="status">正在处理 Logo…</p>}
   {validLogo(value.logo)&&<button type="button" className="secondary" disabled={disabled||reading} onClick={()=>update(source.key,{logo:''})}>移除 Logo</button>}
