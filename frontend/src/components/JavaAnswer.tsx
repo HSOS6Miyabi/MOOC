@@ -1,7 +1,7 @@
 import {languageOf,runtimes,template} from './programming';
 import JavaWindow from './JavaWindow';
 import {teacherTrial,storedTrial,readTrial} from '../lib/teacherTrial';
-import {memo,useCallback,useContext,useEffect,useId,useRef,useState} from 'react';
+import {memo,useCallback,useContext,useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
 import {CurrentAvatarContext} from './UserAvatar';
 import {makeCodeHistory} from '../lib/codeHistory';
 import {Check,Clock3,LoaderCircle,Play,TriangleAlert,X} from 'lucide-react';
@@ -53,9 +53,46 @@ export default memo(function JavaAnswer({navigationView,attemptId,semanticEnable
   question.starter_files?.length?'恢复题目提供的初始文件':'恢复这道题的默认代码模板',exam);
  const [importRevision,setImportRevision]=useState(0),[stdin,setStdin]=useState(''),[job,setJob]=useState<string|null>(null),[result,setResult]=useState<any>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const [expectedSample,setExpectedSample]=useState<string|null>(null),[importing,setImporting]=useState(false),[importStatus,setImportStatus]=useState(''),[importError,setImportError]=useState(''),[jobRetry,setJobRetry]=useState(0),[statusUnavailable,setStatusUnavailable]=useState(false);
- const importRequest=useRef<AbortController|null>(null);
+ const importRequest=useRef<AbortController|null>(null),importPicker=useRef<HTMLButtonElement>(null);
+ const importFocus=useRef<{origin:HTMLButtonElement;abandoned:boolean;cleanup:()=>void}|null>(null);
+ const importRevealCleanup=useRef<(()=>void)|null>(null);
+ function rememberImportFocus(origin:HTMLButtonElement|null){
+  importRevealCleanup.current?.();importFocus.current?.cleanup();importFocus.current=null;
+  if(exam||!origin||document.activeElement!==origin)return;
+  const pending={origin,abandoned:false,cleanup:()=>document.removeEventListener('focusin',onFocus)};
+  function onFocus(event:FocusEvent){if(event.target!==origin&&event.target!==document.body)pending.abandoned=true;}
+  importFocus.current=pending;document.addEventListener('focusin',onFocus);
+ }
+ useLayoutEffect(()=>{
+  const pending=importFocus.current;if(!pending||importing)return;
+  importFocus.current=null;pending.cleanup();
+  const target=importPicker.current;
+  if(!exam&&!pending.abandoned&&target?.isConnected&&!target.disabled&&document.hasFocus()&&(document.activeElement===document.body||document.activeElement===pending.origin)){
+   target.focus();
+   const workspace=target.closest<HTMLElement>('.java-file-workspace'),stage=workspace?.querySelector<HTMLElement>('.java-workspace-editor-stage');
+   if(workspace&&stage&&typeof ResizeObserver!=='undefined'){
+    const dimensions=()=>[workspace.offsetHeight,workspace.offsetWidth,stage.offsetHeight,stage.offsetWidth].join(':');
+    let previous=dimensions();
+    const cleanup=()=>{
+     observer.disconnect();window.clearTimeout(timer);target.removeEventListener('blur',cleanup);
+     window.removeEventListener('wheel',cleanup,true);window.removeEventListener('touchstart',cleanup,true);window.removeEventListener('pointerdown',cleanup,true);window.removeEventListener('keydown',cleanup,true);
+     if(importRevealCleanup.current===cleanup)importRevealCleanup.current=null;
+    };
+    const observer=new ResizeObserver(()=>{
+     if(!target.isConnected||document.activeElement!==target){cleanup();return;}
+     const next=dimensions();if(next===previous)return;previous=next;
+     const r=target.getBoundingClientRect();
+     if(r.top<0||r.bottom>innerHeight||!target.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2))){cleanup();target.scrollIntoView({block:'center',inline:'nearest'});}
+    });
+    const timer=window.setTimeout(cleanup,1500);
+    importRevealCleanup.current=cleanup;target.addEventListener('blur',cleanup,{once:true});
+    window.addEventListener('wheel',cleanup,{capture:true,passive:true});window.addEventListener('touchstart',cleanup,{capture:true,passive:true});window.addEventListener('pointerdown',cleanup,true);window.addEventListener('keydown',cleanup,true);
+    observer.observe(workspace);observer.observe(stage);
+   }
+  }
+ },[exam,importing,importRevision]);
  const latest=useRef({value,readOnly,allowImport,files});latest.current={value,readOnly,allowImport,files};
- useEffect(()=>()=>{const pending=importRequest.current;importRequest.current=null;pending?.abort();},[]);
+ useEffect(()=>()=>{importRevealCleanup.current?.();importFocus.current?.cleanup();importFocus.current=null;const pending=importRequest.current;importRequest.current=null;pending?.abort();},[]);
  useEffect(()=>{if(readOnly||!allowImport){importRequest.current?.abort();setImportStatus('');setImportError('');}},[readOnly,allowImport]);
  const updateFiles=useCallback((files:JavaFile[])=>onChange(question.id,{files}),[onChange,question.id]);
  useEffect(()=>{
@@ -98,6 +135,7 @@ export default memo(function JavaAnswer({navigationView,attemptId,semanticEnable
   const original=latest.current.value;
   if(original?.files?.some((file:JavaFile)=>file.content.trim())&&!window.confirm('导入将替换当前所有源码文件。是否继续？'))return;
   const controller=new AbortController();
+  rememberImportFocus(importPicker.current);
   importRequest.current=controller;setError('');setImportError('');setImportStatus(`正在导入 ${input.length} 个文件…`);setImporting(true);
   try{
    const form=new FormData();for(const file of input)form.append('file',file);
@@ -140,7 +178,7 @@ export default memo(function JavaAnswer({navigationView,attemptId,semanticEnable
   <span className="run-result-history" title="历史结果未与当前源码核对。">上次运行{timestamp&&<> · <time dateTime={historical.updatedAt}>{timestamp.toLocaleString([],{dateStyle:'short',timeStyle:'short'})}</time></>}</span>
   {sourceSnapshot(files)!==historical.source&&<span className="run-result-dirty" title="打开上次运行结果后，当前源码发生了修改。">代码已修改</span>}
  </span>;
- return <div className="java-answer"><JavaFileWorkspace navigationView={navigationView} history={history} historyDisabled={busy||importing} focusDisabled={importing} scope={semanticEnabled?{kind:trialRevision===undefined?'attempts':'assessments',id:attemptId,question:question.id}:undefined} language={lang} key={importRevision} files={files} onChange={updateFiles} readOnly={readOnly} toolbarActions={!readOnly?toolbarRun:undefined} editorFeedback={!readOnly?feedback:undefined} editorFeedbackRequireVisible={!editorInitiated} extraActions={allowImport&&!readOnly?<div className="java-import-actions"><UploadPicker label={`导入 ${runtime.ext} / ZIP`} multiple accept={runtime.ext+',.zip'} compact drop={false} disabled={busy||importing||resumeBusy||!!job} onFiles={files=>void importFiles(files)}/>{importStatus&&<p className="muted" role="status">{importStatus}</p>}{importError&&<ErrorMessage message={exam&&trialRevision===undefined?'操作未完成，请重试或联系教师。':importError}/>} {importing&&<button type="button" className="text-button" onClick={()=>{setImportStatus('已取消导入，原源码保留。');importRequest.current?.abort();}}>取消导入</button>}</div>:undefined}/>
+ return <div className="java-answer"><JavaFileWorkspace navigationView={navigationView} history={history} historyDisabled={busy||importing} focusDisabled={importing} scope={semanticEnabled?{kind:trialRevision===undefined?'attempts':'assessments',id:attemptId,question:question.id}:undefined} language={lang} key={importRevision} files={files} onChange={updateFiles} readOnly={readOnly} toolbarActions={!readOnly?toolbarRun:undefined} editorFeedback={!readOnly?feedback:undefined} editorFeedbackRequireVisible={!editorInitiated} extraActions={allowImport&&!readOnly?<div className="java-import-actions"><UploadPicker buttonRef={importPicker} label={`导入 ${runtime.ext} / ZIP`} multiple accept={runtime.ext+',.zip'} compact drop={false} disabled={busy||importing||resumeBusy||!!job} onFiles={files=>void importFiles(files)}/>{importStatus&&<p className="muted" role="status">{importStatus}</p>}{importError&&<ErrorMessage message={exam&&trialRevision===undefined?'操作未完成，请重试或联系教师。':importError}/>} {importing&&<button type="button" className="text-button" onClick={event=>{rememberImportFocus(event.currentTarget);setImportStatus('已取消导入，原源码保留。');importRequest.current?.abort();}}>取消导入</button>}</div>:undefined}/>
  {!readOnly&&<>{!allowRun&&<p className="muted">本题暂不支持在线运行。</p>}{!trialJUnit&&<label>运行输入<textarea rows={3} value={stdin} onChange={e=>setStdin(e.target.value)} placeholder="输入公开样例或自己的调试数据"/></label>}<div className="section-actions"><span className="muted">{exam?'提交后统一评分。':question.judge_mode==='junit'?'提交后通过教师提供的 JUnit 测试判分。':'提交后通过教师提供的测试用例判分。'}</span><button type="button" className="java-primary-run" aria-label={runLabel} title={runLabel+(phaseLabel?' · '+phaseLabel:'')}
   aria-busy={busy||!!job} data-compact-label={!job&&!busy||undefined} disabled={disabledRun} onClick={()=>void run()}>
   <Icon size={15} aria-hidden="true"/><span className="java-run-label">运行</span>
