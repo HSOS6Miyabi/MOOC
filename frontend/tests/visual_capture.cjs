@@ -7,8 +7,15 @@ function createCapture(group) {
   if (!root) return async () => {};
   const directory = path.join(root, group);
   fs.mkdirSync(directory, { recursive: true });
-  return async (page, name) => {
+  return async (page, name, {structuralOnly=false}={}) => {
     const key = name.replace(/[^a-zA-Z0-9_-]+/g, '-');
+    if(structuralOnly){
+      // This failure-only capture is confined to the synthetic test page and masks text entry/identity/editor content.
+      const mask=[page.locator('input,textarea,[contenteditable],.identity-text,.user-identity,.markdown-body,.monaco-editor,.cm-editor')];
+      await page.screenshot({type:'jpeg',quality:85,timeout:5000,mask,path:path.join(directory,key+'-structural.jpg')});
+      console.log('[visual] '+group+'/'+key+'-structural');
+      return;
+    }
     await page.evaluate(async () => { await document.fonts.ready; await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))); });
     const state = await page.evaluate(() => {
       const visible = element => {

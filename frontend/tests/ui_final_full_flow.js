@@ -116,13 +116,82 @@ async (sourcePage, capture = async () => {}) => {
 
   // New content starts with no blocks; create exactly one explicit prose block.
   const courseAuthorTitle=teacher.locator('.course-author-page').getByRole('textbox',{name:'标题',exact:true});
+  // Markdown failure diagnostics: only structural metadata, never source text or URLs.
+  let markdownAddSequence=0;
   const addCourseMarkdown=async()=>{
-    await teacher.getByRole('button',{name:'添加正文',exact:true}).click();
-    const block=teacher.locator('.course-block-card[data-block-kind="markdown"]');
-    const editor=block.locator('[aria-label="editable markdown"]');
-    await editor.waitFor({state:'visible'});
-    return editor;
+    const sequence=++markdownAddSequence;
+    const snapshot=async()=>{
+      let timer;
+      try{return await Promise.race([teacher.evaluate(()=>{
+      const rect=node=>{
+        if(!node)return null;
+        const r=node.getBoundingClientRect(),style=getComputedStyle(node);
+        return {x:Math.round(r.x),y:Math.round(r.y),width:Math.round(r.width),height:Math.round(r.height),
+          display:style.display,visibility:style.visibility,
+          inViewport:r.width>0&&r.height>0&&r.bottom>0&&r.right>0&&r.top<innerHeight&&r.left<innerWidth};
+      };
+      const visible=node=>{
+        const box=rect(node);
+        return !!box&&box.width>0&&box.height>0&&box.display!=='none'&&box.visibility==='visible'&&!node.closest('[hidden]');
+      };
+      const cards=[...document.querySelectorAll('.course-block-card[data-block-kind="markdown"]')];
+      return {
+        viewport:{width:innerWidth,height:innerHeight},scrollY:Math.round(scrollY),
+        blocks:document.querySelectorAll('.course-block-card').length,markdownBlocks:cards.length,
+        cards:cards.slice(0,8).map(card=>{
+          const body=card.querySelector('.course-block-body'),toggle=card.querySelector('.course-block-toggle');
+          const fallback=[...card.querySelectorAll('p[role="status"]')].find(node=>node.textContent?.trim()==='正在载入正文编辑器…');
+          const editables=[...card.querySelectorAll('[aria-label="editable markdown"]')];
+          return {expanded:toggle?.getAttribute('aria-expanded')??null,bodyHidden:body?.hidden??null,
+            bodyInert:!!body?.closest('[inert]')||!!body?.querySelector('[inert]'),card:rect(card),body:rect(body),
+            fallbackPresent:!!fallback,fallbackVisible:visible(fallback),editableCount:editables.length,
+            editables:editables.slice(0,4).map(node=>({expectedAria:node.getAttribute('aria-label')==='editable markdown',
+              contentEditable:node.isContentEditable,hidden:!!node.closest('[hidden]'),inert:!!node.closest('[inert]'),
+              visible:visible(node),geometry:rect(node)}))};
+        })
+      };
+      }),new Promise(resolve=>{timer=setTimeout(()=>resolve({unavailable:true}),1500);})]);
+      }catch{return {unavailable:true};}finally{clearTimeout(timer);}
+    };
+    const failures=[],maxFailures=20;
+    const remember=entry=>{if(failures.length<maxFailures)failures.push(entry);};
+    const resource=request=>{
+      try{
+        const url=new URL(request.url()),base=new URL(teacher.url());
+        const kind=request.resourceType();
+        return url.origin===base.origin&&['script','stylesheet'].includes(kind)?kind:null;
+      }catch{return null;}
+    };
+    const onResponse=response=>{const kind=resource(response.request());if(kind&&response.status()>=400)remember({kind,status:response.status()});};
+    const onRequestFailed=request=>{const kind=resource(request);if(kind)remember({kind,failure:'transport'});};
+    const safeErrorType=error=>['Error','TypeError','SyntaxError','ReferenceError','RangeError','TimeoutError','AbortError'].includes(error?.name)?error.name:'OtherError';
+    const onPageError=error=>remember({kind:'page-error',type:safeErrorType(error)});
+    teacher.on('response',onResponse);
+    teacher.on('requestfailed',onRequestFailed);
+    teacher.on('pageerror',onPageError);
+    let before,afterClick,phase='click';
+    try{
+      before=await snapshot();
+      await teacher.getByRole('button',{name:'添加正文',exact:true}).click();
+      afterClick=await snapshot();
+      const block=teacher.locator('.course-block-card[data-block-kind="markdown"]');
+      const editor=block.locator('[aria-label="editable markdown"]');
+      phase='visible-wait';
+      await editor.waitFor({state:'visible'});
+      return editor;
+    }catch(original){
+      const afterFailure=await snapshot();
+      console.error('[course-markdown-diagnostic] '+JSON.stringify({sequence,phase,errorType:safeErrorType(original),
+        before,afterClick,afterFailure,sameOriginResourceFailures:failures}));
+      try{await capture(teacher,'markdown-failure-'+sequence,{structuralOnly:true});}catch{/* keep original failure */}
+      throw original;
+    }finally{
+      teacher.off('response',onResponse);
+      teacher.off('requestfailed',onRequestFailed);
+      teacher.off('pageerror',onPageError);
+    }
   };
+  // End Markdown failure diagnostics.
   await teacher.getByRole('button', { name: '共享内容库' }).click();
   await teacher.getByRole('button', { name: '创建集合' }).click();
   await teacher.getByLabel('名称').fill(collectionName);
