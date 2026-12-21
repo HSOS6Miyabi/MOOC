@@ -991,6 +991,18 @@ jobs:
               test -s "$SMARTCOURSE_EDITOR_ARTIFACT_DIR/upload-picker-$theme-$width.png"
             done
           done
+      - name: Verify class member form layout and keyboard
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_EDITOR_ARTIFACT_DIR: ${{ github.workspace }}/.local/ui-visual/classroom-member-form
+        working-directory: frontend
+        run: |
+          node tests/classroom_member_form_e2e.cjs
+          for theme in light dark; do
+            for width in 320 390 1440; do
+              test -s "$SMARTCOURSE_EDITOR_ARTIFACT_DIR/$theme-$width.png"
+            done
+          done
       - name: Verify existing course author document upload and save
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
