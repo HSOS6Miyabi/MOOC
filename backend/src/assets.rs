@@ -965,11 +965,15 @@ async fn linked_access(
             JOIN collections c ON c.id=i.collection_id
             WHERE NOT i.deleted
               AND (
-                c.owner_id=$2
+                (c.exclusive_class_id IS NULL AND (c.owner_id=$2
                 OR EXISTS(
                     SELECT 1 FROM collaborators x
                     WHERE x.collection_id=c.id AND x.user_id=$2
-                )
+                )))
+                OR (c.exclusive_class_id IS NOT NULL
+                    AND c.purged_at IS NULL
+                    AND EXISTS(SELECT 1 FROM classes cl WHERE cl.id=c.exclusive_class_id AND cl.deleted_at IS NULL)
+                    AND authorization_legacy_manager($2,c.exclusive_class_id))
                 OR (
                     NOT c.deleted
                     AND c.published
@@ -1004,11 +1008,15 @@ async fn linked_access(
             JOIN collections c ON c.id=i.collection_id
             WHERE i.purged_at IS NULL AND c.purged_at IS NULL
               AND (
-                c.owner_id=$2
+                (c.exclusive_class_id IS NULL AND (c.owner_id=$2
                 OR EXISTS(
                     SELECT 1 FROM collaborators x
                     WHERE x.collection_id=c.id AND x.user_id=$2
-                )
+                )))
+                OR (c.exclusive_class_id IS NOT NULL
+                    AND c.purged_at IS NULL
+                    AND EXISTS(SELECT 1 FROM classes cl WHERE cl.id=c.exclusive_class_id AND cl.deleted_at IS NULL)
+                    AND authorization_legacy_manager($2,c.exclusive_class_id))
               )
         )
         OR EXISTS(
