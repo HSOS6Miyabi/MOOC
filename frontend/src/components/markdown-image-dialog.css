@@ -11,6 +11,7 @@
 .markdown-image-select-file{display:grid;grid-template-columns:max-content minmax(0,1fr);align-items:center;gap:10px}\n.markdown-image-select-file input[hidden]{display:none}\n.markdown-image-select-file button{min-height:44px}\n.markdown-image-filename{display:block;overflow-wrap:anywhere}
 .markdown-image-sources{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .markdown-image-sources button[aria-pressed=true]{outline:2px solid #006bc7;outline-offset:-2px;background:#e3efff;color:#134782}
+.markdown-image-bottom{display:grid;gap:15px;min-width:0;background:inherit}
 .markdown-image-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
 .markdown-image-actions button,.markdown-image-sources button{min-height:44px}
 .markdown-image-form button:focus-visible,.markdown-image-form input:focus-visible,.markdown-insert-image:focus-visible{outline:2px solid #0082d9;outline-offset:-2px}
@@ -25,4 +26,7 @@
 :root[data-theme=dark] .markdown-image-modal .markdown-image-fields input{background:#102034;color:#e6eefb;border-color:#687b95}
 :root[data-theme=dark] .markdown-image-modal .markdown-image-sources button[aria-pressed=true]{background:#204372;color:#e6eefb;outline-color:#79bafa}
 :root[data-theme=dark] .markdown-image-error{background:#4c2632;color:#ffd1d6}
-@media(max-width:480px){.markdown-editor .markdown-insert-image{min-height:44px}}
+@media(max-width:480px){
+ .markdown-editor .markdown-insert-image{min-height:44px}
+ .markdown-image-bottom:has(.markdown-image-progress){position:sticky;bottom:0;z-index:2;padding:8px 0 max(4px,env(safe-area-inset-bottom))}
+}
