@@ -3,7 +3,7 @@ SELECT jsonb_build_object(
     'collections',COALESCE((
         SELECT jsonb_agg(jsonb_build_object(
             'name',c.name,'kind',c.kind,'description',c.description,
-            'published',c.published,'position',cc.position,'allow_download',cc.allow_download,
+            'published',c.published,'position',cc.position,'allow_download',cc.allow_download,'exclusive',c.exclusive_class_id IS NOT NULL,
             'items',COALESCE((
                 SELECT jsonb_agg(jsonb_build_object(
                     'title',i.title,'description',i.description,'kind',i.kind,

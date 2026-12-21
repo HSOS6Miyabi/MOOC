@@ -780,6 +780,7 @@ jobs:
         run: |
           node --experimental-strip-types --test frontend/tests/user_import.test.mjs
           node frontend/tests/academic_management_e2e.cjs
+          node frontend/tests/course_exclusive_collections_e2e.cjs
           for kind in 03-excel-import 04-csv-import; do
             for viewport in desktop mobile narrow; do
               test -s "$SMARTCOURSE_VISUAL_DIR/academic-management/$kind-$viewport.webp"
@@ -1805,7 +1806,7 @@ jobs:
           trap 'rm -f -- "$prior"/*.sql "$current"/*.sql "$deployed"/*.sql; rmdir -- "$prior" "$current" "$deployed"' EXIT
           for migration in backend/migrations/*.sql; do
             version="$(basename -- "$migration" | cut -d_ -f1)"
-            if [[ "$version" == 20261221032300 || "$version" == 20261221043301 ]]; then continue; fi
+            if [[ "$version" == 20261221032300 || "$version" == 20261221043301 || "$version" == 20261221220400 ]]; then continue; fi
             cp -- "$migration" "$deployed/"
             if [[ "$version" != 20261221040010 && "$version" != 20261221040011 ]]; then
               cp -- "$migration" "$current/"
@@ -1817,6 +1818,18 @@ jobs:
           [[ $(find "$deployed" -maxdepth 1 -name '*.sql' | wc -l) = 87 ]]
           SMARTCOURSE_EMAIL_CI_PG_URL="$DATABASE_URL" SMARTCOURSE_EMAIL_CI_PRIOR_DIR="$prior" SMARTCOURSE_EMAIL_CI_CURRENT_DIR="$current" SMARTCOURSE_EMAIL_CI_DEPLOYED_DIR="$deployed" \
             cargo test --locked -p smartcourse --test profile_email_upgrade -- --ignored --nocapture
+
+      - name: Check course-exclusive collection native old migration
+        run: |
+          set -euo pipefail
+          prior="$(mktemp -d)"
+          trap 'rm -f -- "$prior"/*.sql; rmdir -- "$prior"' EXIT
+          for migration in backend/migrations/*.sql; do
+            [[ "$(basename -- "$migration")" == 20261221220400_course_exclusive_collections.sql ]] && continue
+            cp -- "$migration" "$prior/"
+          done
+          SMARTCOURSE_EMAIL_CI_PG_URL="$DATABASE_URL" SMARTCOURSE_EXCLUSIVE_PRIOR_DIR="$prior" \
+            cargo test --locked -p smartcourse --test course_exclusive_upgrade -- --ignored --nocapture
 
   full-validation:
     name: Full validation
