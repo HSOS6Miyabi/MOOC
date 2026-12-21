@@ -90,8 +90,32 @@ async fn record(
             "课程已更新，请刷新后继续学习".into(),
         ));
     }
-    sqlx::query("INSERT INTO progress(class_id,user_id,item_id,revision) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING").bind(class).bind(user.id).bind(item).bind(revision).execute(&mut *tx).await?;
-    let prior=sqlx::query("SELECT * FROM progress WHERE class_id=$1 AND user_id=$2 AND item_id=$3 AND revision=$4 FOR UPDATE").bind(class).bind(user.id).bind(item).bind(revision).fetch_one(&mut *tx).await?;
+    // Most learning events update an existing progress row. Lock it first, and
+    // retain the original INSERT/unique-key/re-read path when it does not exist.
+    let lock_progress = "SELECT * FROM progress WHERE class_id=$1 AND user_id=$2 AND item_id=$3 AND revision=$4 FOR UPDATE";
+    let prior = match sqlx::query(lock_progress)
+        .bind(class)
+        .bind(user.id)
+        .bind(item)
+        .bind(revision)
+        .fetch_optional(&mut *tx)
+        .await?
+    {
+        Some(row) => row,
+        None => {
+            sqlx::query("INSERT INTO progress(class_id,user_id,item_id,revision) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING")
+                .bind(class).bind(user.id).bind(item).bind(revision).execute(&mut *tx).await?;
+            // A concurrent first event may own the row; the unique-key conflict
+            // waits for that transaction, and this read locks the committed row.
+            sqlx::query(lock_progress)
+                .bind(class)
+                .bind(user.id)
+                .bind(item)
+                .bind(revision)
+                .fetch_one(&mut *tx)
+                .await?
+        }
+    };
     let previous_time: chrono::DateTime<chrono::Utc> = prior.get("updated_at");
     let recorded_at: chrono::DateTime<chrono::Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
         .fetch_one(&mut *tx)
