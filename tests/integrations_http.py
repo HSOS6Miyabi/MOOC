@@ -32,7 +32,7 @@ def sql(statement):
     ).strip()
 
 
-def request(method, path, expected, *, cookie=None, token=None, data=None, origin=None, raw=None, extra_headers=None):
+def request(method, path, expected, *, cookie=None, token=None, data=None, origin=None, raw=None, extra_headers=None, decode_json=True):
     headers = {"Accept": "application/json, text/event-stream"}
     headers.update(extra_headers or {})
     if cookie:
@@ -54,7 +54,7 @@ def request(method, path, expected, *, cookie=None, token=None, data=None, origi
     with response:
         content = response.read()
         check(response.status == expected, f"{method} {path}: expected {expected}, received {response.status}")
-        return json.loads(content) if content else None
+        return (json.loads(content) if content else None) if decode_json else content
 
 
 def split_cookie_request(method, path, expected, cookie, data=None):

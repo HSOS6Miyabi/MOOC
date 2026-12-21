@@ -66,6 +66,8 @@ jobs:
           while IFS= read -r -d '' file; do
             node --check "$file"
           done < <(find tests deploy frontend/tests frontend/scripts frontend/public -type f \( -name '*.js' -o -name '*.mjs' -o -name '*.cjs' \) -print0)
+      - name: Verify maintenance history pagination and compound UTC filters
+        run: python3 tests/maintenance_pagination.unit.py
       - name: Validate vendored browser runtime
         shell: pwsh
         run: ./deploy/wasm/Get-Runtime.ps1 -OutputPath 'frontend/vendor/ffmpeg-core-mt' -ValidateOnly
@@ -1009,6 +1011,36 @@ jobs:
           SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual/admin-date-filters
         working-directory: frontend
         run: node tests/admin_date_filters_e2e.cjs
+      - name: Verify AI-call historical UTC date filters
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual/ai-call-date-filters
+        working-directory: frontend
+        run: node tests/ai_call_date_filters_e2e.cjs
+      - name: Verify bounded scheduled task history UTC filters
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual/scheduler-date-filters
+        working-directory: frontend
+        run: node tests/scheduler_date_filters_e2e.cjs
+      - name: Verify maintenance history filters in both consoles
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual/maintenance-date-filters
+        working-directory: frontend
+        run: node tests/maintenance_date_filters_e2e.cjs
+      - name: Verify teaching report generation UTC date filters
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual/report-history-dates
+        working-directory: frontend
+        run: node tests/report_history_dates_e2e.cjs
+      - name: Verify announcement history compound UTC filters
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual/announcement-date-filters
+        working-directory: frontend
+        run: node tests/announcement_date_filters_e2e.cjs
       - name: Verify attendance history UTC filters and live snapshot without refetch
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
