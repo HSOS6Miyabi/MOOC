@@ -255,8 +255,8 @@ def main():
         INSERT INTO class_collections(class_id,collection_id) VALUES ('{classroom}','{course}');
         INSERT INTO items(id,collection_id,title,kind,body_markdown) VALUES ('{item}','{course}','Management course item','content','Course material');
     """)
-    def api(role, method, path, expected=200, data=None):
-        return request(method, path, expected, cookie=cookies[role], data=data, origin=ORIGIN)
+    def api(role, method, path, expected=200, data=None, *, decode_json=True):
+        return request(method, path, expected, cookie=cookies[role], data=data, origin=ORIGIN, decode_json=decode_json)
     verify_scheduled_tasks_and_priorities(api, student, suffix)
     verify_admin_date_filters(api, admin, student, suffix)
     grade_path = f"/classes/{classroom}/grade-calculation"
@@ -712,7 +712,9 @@ def verify_announcement_dates(api, admin, student, outsider, suffix):
         check(api("admin", "GET", base+"&date_to=2000-01-01")["total"]==3, "announcement upper bound only")
         check(api("admin", "GET", base.replace("email=true", "email=false")+date)["total"]==1, "announcement email filter false combines with dates")
         api("admin", "GET", base+"&date_from=2000-01-02&date_to=2000-01-01", 400)
-        api("admin", "GET", base+"&date_from=2000-02-30", 400)
+        # Axum query extraction rejects malformed calendar dates before the endpoint JSON response.
+        malformed = api("admin", "GET", base+"&date_from=2000-02-30", 400, decode_json=False)
+        check(bool(malformed), "announcement malformed date rejected with HTTP 400 and a response body")
         api("teacher", "GET", base+date, 403)
     finally:
         for id in ids:
