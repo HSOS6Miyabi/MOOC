@@ -3,6 +3,7 @@ import {ArrowLeft,CheckCircle2,RefreshCw,MapPin,Wifi,Maximize,Monitor,X} from 'l
 import {request} from '../lib/api';
 import {usePersistentPageSize} from '../lib/usePersistentPageSize';
 import {PageSizeSelect} from '../components/AdminTableTools';
+import AdminDateRange,{invalidDateRange} from '../components/AdminDateRange';
 import {AttendanceReadTimeout,withAttendanceReadTimeout} from '../lib/attendanceRead';
 import {useNavigationProtection} from '../lib/navigationGuard';
 import {csv} from '../lib/export';
@@ -228,6 +229,7 @@ function StudentCheckin({classId,activity,onSuccess,onBusyChange}:{classId:strin
 
 export default function Attendance({classId,manage}:{classId:string;manage:boolean}){
  const [items,setItems]=useState<Activity[]>([]),[offset,setOffset]=useState(0),[now,setNow]=useState(Date.now()),[selected,setSelected]=useState(''),[detail,setDetail]=useState<Detail|null>(null),[draft,setDraft]=useState<Draft|null>(null),[editing,setEditing]=useState(false),[changes,setChanges]=useState<Record<string,boolean>>({}),[error,setError]=useState(''),[listError,setListError]=useState(''),[detailError,setDetailError]=useState(''),[notice,setNotice]=useState(''),[loading,setLoading]=useState(true),[refreshingAfterSave,setRefreshingAfterSave]=useState(false),[listPage,setListPage]=useState(1),[busy,setBusy]=useState(false),[studentBusy,setStudentBusy]=useState(false),[networkCheck,setNetworkCheck]=useState<{state:'checking'|'ready'|'unavailable';ip?:string;cidr?:string;reason?:string}>({state:'checking'}),[listSort,setListSort]=useState<Sort>({key:'starts_at',desc:true}),[rosterSort,setRosterSort]=useState<Sort>({key:'student_no',desc:false}),[search,setSearch]=useState('');
+ const [historyFrom,setHistoryFrom]=useState(''),[historyTo,setHistoryTo]=useState(''),[historyPhase,setHistoryPhase]=useState(''),[historySearch,setHistorySearch]=useState('');
  const [streamError,setStreamError]=useState(''),[streamRevision,setStreamRevision]=useState(0),[teacherCode,setTeacherCode]=useState<CodeSnapshot|null>(null);
  const lock=useRef(false),alive=useRef(true),listRequest=useRef<AbortController|null>(null),actionRequest=useRef<AbortController|null>(null),screen=useRef<HTMLDivElement>(null),networkRequest=useRef<AbortController|null>(null);
  const pendingDetail=useRef<Detail|null>(null),detailTime=useRef(0),listTime=useRef(0);
@@ -403,6 +405,23 @@ export default function Attendance({classId,manage}:{classId:string;manage:boole
   await run(async signal=>{await request(`${base}/${selected}`,'DELETE',undefined,signal);if(signal.aborted||!alive.current)return;setDetail(null);setSelected('');setChanges({});setDraft(null);setDetailError('');setItems(old=>old.filter(item=>item.id!==selected));setNotice('考勤已删除。');void load();});
  }
  const studentActivity=items.find(a=>a.id===selected),current=detail?.attendance,serverNow=now+offset;
+ const invalidHistoryRange=invalidDateRange(historyFrom,historyTo);
+ const hasHistoryFilter=!!(historyFrom||historyTo||historyPhase||historySearch.trim());
+ const visibleActivities=useMemo(()=>{
+  if(invalidHistoryRange)return [];
+  if(!hasHistoryFilter)return items;
+  const keyword=historySearch.trim().toLocaleLowerCase();
+  return items.filter(a=>{
+   if(keyword&&!a.title.toLocaleLowerCase().includes(keyword))return false;
+   if(historyPhase&&phase(a,serverNow)!==historyPhase)return false;
+   if(!historyFrom&&!historyTo)return true;
+   const starts=Date.parse(a.starts_at);
+   if(!Number.isFinite(starts))return false;
+   const utcDay=new Date(starts).toISOString().slice(0,10);
+   return (!historyFrom||utcDay>=historyFrom)&&(!historyTo||utcDay<=historyTo);
+  });
+ },[items,invalidHistoryRange,hasHistoryFilter,historyFrom,historyTo,historyPhase,historySearch,serverNow]);
+ const resetHistory=()=>{setHistoryFrom('');setHistoryTo('');setHistoryPhase('');setHistorySearch('');setListPage(1);};
  const roster=useMemo(()=>{const keyword=search.trim().toLocaleLowerCase();return (detail?.items??[]).filter(s=>[s.display_name,s.student_no,s.username].join(' ').toLocaleLowerCase().includes(keyword));},[detail?.items,search]);
  const closed=!!current&&phase(current,serverNow)==='已结束';
  const recordStatus=useCallback((s:Student)=>(changes[s.id]??s.present)?'出勤':hasOwn(changes,s.id)||s.source==='manual'||closed?'缺勤':'待考勤',[changes,closed]);
@@ -434,7 +453,14 @@ export default function Attendance({classId,manage}:{classId:string;manage:boole
   {page!=='list'&&<div className="attendance-back"><button type="button" className="secondary" disabled={busy||studentBusy} onClick={back}><ArrowLeft size={16}/>返回考勤列表</button></div>}
   <ErrorMessage message={error}/><ErrorMessage message={listError}/><ErrorMessage message={streamError}/>{streamError&&<button type="button" className="secondary" disabled={busy} onClick={()=>setStreamRevision(n=>n+1)}>重新连接实时考勤</button>}{page==='detail'&&<ErrorMessage message={detailError}/>}{notice&&<p className="notice" role="status">{notice}</p>}{refreshingAfterSave&&<p className="muted" role="status">正在刷新考勤名单…</p>}
   {page==='list'&&<Panel title="课程考勤" actions={<div className="actions"><button type="button" className="secondary" disabled={busy||loading} onClick={()=>void load(true)}><RefreshCw size={16}/>刷新</button>{manage&&<button type="button" disabled={busy} onClick={create}>新建考勤</button>}</div>}>
-   {loading?<p role="status">正在读取考勤…</p>:!items.length?<Empty>{listError?'暂时无法读取考勤记录，请刷新重试。':'暂无考勤记录。'}</Empty>:<AttendanceTable rows={items} columns={listColumns} sort={listSort} onSort={setListSort} label="考勤列表" preferenceName="attendance-activities" page={listPage} onPageChange={setListPage}/>}
+   {!loading&&<div className="attendance-history-tools admin-filter-fields">
+    <label>搜索考勤<input value={historySearch} onChange={e=>{setHistorySearch(e.target.value);setListPage(1);}} placeholder="考勤名称"/></label>
+    <label>考勤状态<select aria-label="考勤状态" value={historyPhase} onChange={e=>{setHistoryPhase(e.target.value);setListPage(1);}}><option value="">全部状态</option><option>未开始</option><option>进行中</option><option>已结束</option></select></label>
+    <AdminDateRange from={historyFrom} to={historyTo} onFrom={v=>{setHistoryFrom(v);setListPage(1);}} onTo={v=>{setHistoryTo(v);setListPage(1);}}/>
+    <button type="button" className="secondary" disabled={!hasHistoryFilter} onClick={resetHistory}>重置筛选</button>
+    <p className="muted admin-date-note">按考勤开始时间的 UTC 日期筛选，包含结束当天；表格时间按本地时区显示。仅筛选列表，不影响实时考勤。</p>
+   </div>}
+   {loading?<p role="status">正在读取考勤…</p>:invalidHistoryRange?<p role="alert" className="error">开始日期不能晚于结束日期。</p>:!visibleActivities.length?<Empty>{hasHistoryFilter?'没有符合筛选条件的考勤记录。':listError?'暂时无法读取考勤记录，请刷新重试。':'暂无考勤记录。'}</Empty>:<AttendanceTable rows={visibleActivities} columns={listColumns} sort={listSort} onSort={setListSort} label="考勤列表" preferenceName="attendance-activities" page={listPage} onPageChange={setListPage}/>}
   </Panel>}
   {manage&&draft&&<Panel title={editing?'编辑考勤':'新建考勤'}><form className="attendance-form" onSubmit={e=>void save(e)}>
    <label>考勤名称<input required maxLength={200} disabled={busy} value={draft.title} onChange={e=>setDraft({...draft,title:e.target.value})} placeholder="例如：第 1 次课堂考勤"/></label>
