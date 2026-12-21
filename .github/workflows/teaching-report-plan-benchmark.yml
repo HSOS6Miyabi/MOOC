@@ -1,0 +1,44 @@
+name: Teaching report CTE PostgreSQL benchmark
+on:
+  push:
+    branches: [dot/sc-report-plan-benchmark-aa7f43d]
+    paths:
+      - 'tests/teaching_report_plan_benchmark.py'
+      - '.github/workflows/teaching-report-plan-benchmark.yml'
+permissions:
+  contents: read
+jobs:
+  isolated-report-benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SC_BENCH_CONTAINER: sc-report-plan-bench-${{ github.run_id }}-${{ github.run_attempt }}
+      SC_BENCH_IMAGE: timescale/timescaledb:2.29.1-pg18@sha256:373eb0fee9c0f8e0b4b0d4e74c7d0dd463dce05de6b49982701c4b540e94cba0
+    steps:
+      - uses: actions/checkout@v6
+      - name: Start dedicated synthetic PostgreSQL and TimescaleDB benchmark
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if docker pull "$SC_BENCH_IMAGE"; then break; fi
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep 5
+          done
+          docker run -d --name "$SC_BENCH_CONTAINER" -e POSTGRES_USER=fixture_bench -e POSTGRES_DB=fixture_bench -e POSTGRES_PASSWORD=synthetic-local-benchmark-only "$SC_BENCH_IMAGE" postgres -c shared_preload_libraries=timescaledb,pg_stat_statements
+          for attempt in $(seq 1 40); do
+            if docker exec "$SC_BENCH_CONTAINER" pg_isready -h 127.0.0.1 -U fixture_bench -d fixture_bench; then exit 0; fi
+            sleep 2
+          done
+          docker logs "$SC_BENCH_CONTAINER"
+          exit 1
+      - name: Compare teaching report CTE plans and actual timings
+        run: python3 tests/teaching_report_plan_benchmark.py --container "$SC_BENCH_CONTAINER" --out .local/teaching-report-plan-benchmark
+      - name: Save synthetic benchmark evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: teaching-report-plan-benchmark
+          path: .local/teaching-report-plan-benchmark
+      - name: Remove only dedicated synthetic fixture
+        if: always()
+        run: docker rm -f "$SC_BENCH_CONTAINER" || true
