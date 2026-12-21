@@ -1,0 +1,60 @@
+name: Independent synthetic collection directory index
+on:
+  push:
+    branches: [dot/verify-sc-collection-index-e594863]
+permissions:
+  contents: read
+jobs:
+  native-collection-index:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      fixture:
+        image: timescale/timescaledb:2.29.1-pg18@sha256:373eb0fee9c0f8e0b4b0d4e74c7d0dd463dce05de6b49982701c4b540e94cba0
+        env:
+          POSTGRES_USER: sc_fixture
+          POSTGRES_PASSWORD: synthetic-collection-fixture-only
+          POSTGRES_DB: sc_collection_fixture
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U sc_fixture -d sc_collection_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      SC_COLLECTION_FIXTURE_DSN: postgresql://sc_fixture:synthetic-collection-fixture-only@127.0.0.1:5432/sc_collection_fixture
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install dedicated fixture dependency
+        run: python -m pip install 'psycopg[binary]==3.2.9'
+      - name: Enable PGSTAT only on the disposable CI fixture
+        shell: bash
+        env:
+          FIXTURE_CID: ${{ job.services.fixture.id }}
+        run: |
+          set -euo pipefail
+          [[ "$FIXTURE_CID" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$(docker port "$FIXTURE_CID" 5432/tcp)" == '127.0.0.1:5432' ]]
+          docker exec "$FIXTURE_CID" psql -v ON_ERROR_STOP=1 -U sc_fixture -d sc_collection_fixture -c "ALTER SYSTEM SET shared_preload_libraries='timescaledb,pg_stat_statements'"
+          docker restart "$FIXTURE_CID" >/dev/null
+          python - <<'PY'
+          import os,time,psycopg
+          for _ in range(60):
+              try:
+                  with psycopg.connect(os.environ['SC_COLLECTION_FIXTURE_DSN'],autocommit=True,connect_timeout=2) as c:
+                      assert c.execute('SELECT current_database(),current_user').fetchone()==('sc_collection_fixture','sc_fixture')
+                      c.execute('CREATE EXTENSION IF NOT EXISTS timescaledb')
+                      c.execute('CREATE EXTENSION IF NOT EXISTS pg_stat_statements')
+                      assert 'pg_stat_statements' in c.execute('SHOW shared_preload_libraries').fetchone()[0]
+                  break
+              except psycopg.OperationalError:
+                  time.sleep(1)
+          else:
+              raise SystemExit('Disposable fixture never became TCP-ready')
+          PY
+      - name: Synthetic ABBA read write and exact directory result gates
+        run: python -B tests/fixtures/collection-index/verify.py
