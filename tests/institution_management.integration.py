@@ -36,7 +36,7 @@ def sql(statement):
     ).strip()
 
 
-def call(method, path, cookie=None, body=None, expected=200, return_cookie=False):
+def call(method, path, cookie=None, body=None, expected=200, return_cookie=False, decode_json=True):
     headers = {"Origin": ORIGIN, "Accept": "application/json"}
     if cookie:
         headers["Cookie"] = "smartcourse_session=" + cookie
@@ -52,7 +52,7 @@ def call(method, path, cookie=None, body=None, expected=200, return_cookie=False
     with response:
         content = response.read()
         check(response.status == expected, f"{method} {path}: {response.status}, expected {expected}: {content[:250] if response.status != expected else ''}")
-        value = json.loads(content) if content else None
+        value = (json.loads(content) if content else None) if decode_json else content
         if return_cookie:
             return value, response.headers["Set-Cookie"].split(";", 1)[0].split("=", 1)[1]
         return value
@@ -484,7 +484,9 @@ def verify_report_history_dates(admin, ordinary, start, end):
         check(call("GET", base+"&date_from=2000-01-01", admin)["total"]==3, "report lower UTC date bound only")
         check(call("GET", base+"&date_to=2000-01-01", admin)["total"]==3, "report upper UTC date bound only")
         call("GET", base+"&date_from=2000-01-02&date_to=2000-01-01", admin, expected=400)
-        call("GET", base+"&date_from=2000-02-30", admin, expected=400)
+        # Malformed calendar dates are rejected by the query extractor with a plaintext HTTP 400.
+        malformed = call("GET", base+"&date_from=2000-02-30", admin, expected=400, decode_json=False)
+        check(bool(malformed), "report malformed date rejected with HTTP 400 and a response body")
         call("GET", base+date, ordinary, expected=403)
         detail = call("GET", f"/admin/reports/{ids[1]}", admin)
         check(detail["payload"]["fixture"] is True and detail["starts_on"]==start.isoformat(), "report snapshot and detail unaffected by filtering")
