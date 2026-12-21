@@ -487,6 +487,9 @@ def verify_report_history_dates(admin, ordinary, start, end):
         # Malformed calendar dates are rejected by the query extractor with a plaintext HTTP 400.
         malformed = call("GET", base+"&date_from=2000-02-30", admin, expected=400, decode_json=False)
         check(bool(malformed), "report malformed date rejected with HTTP 400 and a response body")
+        for bad in ("not-a-date", "2041-02-29"):
+            invalid_upper = call("GET", base + "&date_from=2000-01-01&date_to=" + bad, admin, expected=400, decode_json=False)
+            check(bool(invalid_upper), "report malformed upper UTC day rejected")
         call("GET", base+date, ordinary, expected=403)
         detail = call("GET", f"/admin/reports/{ids[1]}", admin)
         check(detail["payload"]["fixture"] is True and detail["starts_on"]==start.isoformat(), "report snapshot and detail unaffected by filtering")
