@@ -129,8 +129,11 @@ async function importFile(page,filename,buffer,expected){
  assert.equal(await input.getAttribute('accept'),'.xlsx,.csv');
  assert.ok(await input.isHidden(),'native import input is hidden');
  async function choose(payload){
-  const opened=page.waitForEvent('filechooser');await picker.getByRole('button',{name:'选择文件',exact:true}).click();await (await opened).setFiles(payload);
+  const chooseButton=picker.getByRole('button',{name:'选择文件',exact:true});
+  await chooseButton.focus();const opened=page.waitForEvent('filechooser');await page.keyboard.press('Enter');await (await opened).setFiles(payload);
   assert.equal(await input.inputValue(),'','native import selection clears for retry');
+  await page.waitForFunction(()=>!document.querySelector('.academic-import-modal .upload-picker-button')?.disabled);
+  assert.ok(await chooseButton.evaluate(el=>document.activeElement===el),'keyboard file selection retains usable picker focus');
  }
  if(filename.endsWith('.xlsx')){
   await choose({name:'invalid.txt',mimeType:'text/plain',buffer:Buffer.from('synthetic fixture')});
@@ -145,8 +148,20 @@ async function importFile(page,filename,buffer,expected){
  await picker.getByText(filename,{exact:true}).waitFor();
  await d.getByText(new RegExp('共 '+expected+' 条记录')).waitFor();
  if(filename.endsWith('.csv')){
+  await input.setInputFiles([]);
+  await d.getByText(new RegExp('共 '+expected+' 条记录')).waitFor();
   await choose(payload);
   await d.getByText(new RegExp('共 '+expected+' 条记录')).waitFor();
+  // Hold only this synthetic read while moving keyboard focus within the dialog.
+  await page.evaluate(name=>{const original=File.prototype.arrayBuffer;File.prototype.arrayBuffer=async function(){if(this.name===name){File.prototype.arrayBuffer=original;await new Promise(resolve=>{window.releaseSyntheticImportRead=resolve;});}return original.call(this);};},filename);
+  const chooseButton=picker.getByRole('button',{name:'选择文件',exact:true});await chooseButton.focus();
+  const delayed=page.waitForEvent('filechooser');await page.keyboard.press('Enter');await (await delayed).setFiles(payload);
+  await page.waitForFunction(()=>typeof window.releaseSyntheticImportRead==='function');
+  assert.ok(await chooseButton.isDisabled(),'picker is disabled during read');
+  const other=d.getByLabel('统一所属组织机构');await other.focus();
+  await page.evaluate(()=>{window.releaseSyntheticImportRead();delete window.releaseSyntheticImportRead;});
+  await d.getByText(new RegExp('共 '+expected+' 条记录')).waitFor();
+  assert.ok(await other.evaluate(el=>document.activeElement===el),'reading must not steal another control focus');
  }
  await d.getByLabel('统一所属组织机构').locator('option[value="'+organization+'"]').waitFor({state:'attached'});
  await d.getByLabel('统一所属组织机构').selectOption(organization);
