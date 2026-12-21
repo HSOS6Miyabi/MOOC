@@ -1,0 +1,7 @@
+.insight-history{min-width:0}
+.insight-history-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(160px,100%),1fr));gap:10px;align-items:end;margin:12px 0}
+.insight-history-filters label{margin:0;min-width:0}
+.insight-history-filters input,.insight-history-filters select{width:100%;min-width:0;min-height:44px;margin-bottom:0}
+.insight-history-filters button{min-height:44px}
+.insight-history .content-row>div{min-width:0;overflow-wrap:anywhere}
+@media(max-width:480px){.insight-history .insight-history-filters{grid-template-columns:minmax(0,1fr)}}

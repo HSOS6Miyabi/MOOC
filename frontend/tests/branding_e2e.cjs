@@ -54,6 +54,27 @@ async function snap(page,name,width,height){
   chunks.forEach((chunk,i)=>console.log(`MOOC_VISUAL branding-${name} ${i+1}/${chunks.length} ${chunk}`));
  }
 }
+async function chooseBrandFile(page,picker,file,accept){
+ const input=picker.locator('input[type="file"]');
+ check(await input.getAttribute('accept')===accept,'brand picker preserves accept');
+ check(await input.isHidden(),'brand picker uses hidden native input');
+ const opened=page.waitForEvent('filechooser');
+ await picker.locator('.upload-picker-button').click();
+ await (await opened).setFiles(file);
+ check(await input.inputValue()==='','brand picker clears native selection for retry');
+}
+async function captureBrandPicker(page,picker,name,width,height){
+ await page.setViewportSize({width,height});
+ await picker.scrollIntoViewIfNeeded();
+ if(await picker.evaluate(el=>el.classList.contains('upload-picker-compact'))){
+  const label=await picker.locator('input[type="file"]').getAttribute('aria-label');
+  check(!!label&&await picker.getByRole('button',{name:'选择'+label,exact:true}).count()===1,name+' exposes a contextual native chooser button');
+ }
+ await page.evaluate(async()=>{await document.fonts.ready;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));});
+ const geometry=await picker.evaluate(el=>{const b=el.getBoundingClientRect(),button=el.querySelector('.upload-picker-button').getBoundingClientRect();return {width:button.width,height:button.height,fits:button.left>=b.left-1&&button.right<=b.right+1,overflow:document.documentElement.scrollWidth-innerWidth};});
+ check(geometry.width>=44&&geometry.height>=44&&geometry.fits&&geometry.overflow<=1,name+' accessible picker and no overflow');
+ await capture(page,name);
+}
 async function checkColorControls(page){
  const rows=await page.locator('.branding-grid .sso-color-field').evaluateAll(fields=>fields.map(field=>{
   const bounds=field.getBoundingClientRect();
@@ -121,10 +142,19 @@ async function main(){
    const canvas=document.createElement('canvas');canvas.width=180;canvas.height=90;let ctx=canvas.getContext('2d');ctx.fillStyle='#174c79';ctx.fillRect(0,0,180,90);ctx.fillStyle='#e4bd63';ctx.fillRect(20,20,140,50);const logo=canvas.toDataURL('image/png');
    canvas.width=64;canvas.height=64;ctx=canvas.getContext('2d');ctx.fillStyle='#174c79';ctx.fillRect(0,0,64,64);ctx.fillStyle='#e4bd63';ctx.fillRect(12,12,40,40);return {logo,icon:canvas.toDataURL('image/webp',1)};
   });
-  await page.locator('#runtime-SITE_LOGO').setInputFiles({name:'logo.png',mimeType:'image/png',buffer:Buffer.from(images.logo.split(',')[1],'base64')});
+  const siteLogoPicker=page.locator('.runtime-setting').filter({has:page.locator('#runtime-SITE_LOGO')}).locator('.upload-picker');
+  const faviconPicker=page.locator('.runtime-setting').filter({has:page.locator('#runtime-SITE_FAVICON')}).locator('.upload-picker');
+  await chooseBrandFile(page,siteLogoPicker,{name:'not-image.txt',mimeType:'text/plain',buffer:Buffer.from('synthetic fixture')},'image/*');
+  await page.getByText('请选择图片文件。',{exact:true}).waitFor();
+  await chooseBrandFile(page,siteLogoPicker,{name:'logo.png',mimeType:'image/png',buffer:Buffer.from(images.logo.split(',')[1],'base64')},'image/*');
   await page.getByAltText('站点 Logo预览',{exact:true}).waitFor();
-  await page.locator('#runtime-SITE_FAVICON').setInputFiles({name:'favicon.webp',mimeType:'image/webp',buffer:Buffer.from(images.icon.split(',')[1],'base64')});
+  await chooseBrandFile(page,faviconPicker,{name:'favicon.webp',mimeType:'image/webp',buffer:Buffer.from(images.icon.split(',')[1],'base64')},'image/*');
   await page.getByAltText('浏览器标签页图标预览',{exact:true}).waitFor();
+  for(const [device,width,height] of [['desktop',1440,900],['mobile',390,844],['narrow',320,720]]){
+   await captureBrandPicker(page,siteLogoPicker,'site-logo-picker-'+device,width,height);
+   await captureBrandPicker(page,faviconPicker,'favicon-picker-'+device,width,height);
+  }
+  await page.setViewportSize({width:1440,height:900});
   const saveResponse=page.waitForResponse(r=>r.request().method()==='PATCH'&&new URL(r.url()).pathname==='/api/v1/admin/runtime-settings');
   await page.getByRole('button',{name:'保存运行配置',exact:true}).click();
   const saved=await saveResponse;
@@ -148,8 +178,38 @@ async function main(){
   await appearance.getByLabel('按钮显示名称',{exact:true}).fill('示范大学 CAS 登录');
   await appearance.getByLabel('按钮背景颜色',{exact:true}).fill('#005539');
   await appearance.getByLabel('按钮文字颜色',{exact:true}).fill('#ffffff');
-  await appearance.getByLabel('机构 Logo',{exact:true}).setInputFiles({name:'logo.svg',mimeType:'image/svg+xml',buffer:Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="180" height="90" viewBox="0 0 180 90"><rect width="180" height="90" fill="#ffffff"/><circle cx="90" cy="45" r="30" fill="#005539"/></svg>')});
-  await appearance.locator('.login-provider-mark img').waitFor({timeout:60000});
+  const ssoLogoPicker=appearance.locator('.upload-picker');
+  const ssoInput=ssoLogoPicker.locator('input[type=file]'),ssoButton=ssoLogoPicker.getByRole('button',{name:'选择 Logo',exact:true});
+  async function chooseSsoLogo(payload){
+   check(await ssoInput.getAttribute('accept')==='image/*,.svg'&&await ssoInput.isHidden(),'institution logo preserves native selection policy');
+   await page.bringToFront();await ssoButton.waitFor({state:'visible'});await ssoButton.focus();
+   await page.waitForFunction(el=>document.hasFocus()&&document.activeElement===el&&!el.disabled,await ssoButton.elementHandle());
+   const opened=page.waitForEvent('filechooser');await ssoButton.press('Enter');const native=await opened;
+   assert.equal(await native.element().evaluate((el,expected)=>el===expected,await ssoInput.elementHandle()),true,'native chooser belongs to institution logo input');
+   await native.setFiles(payload);
+   check(await ssoInput.inputValue()==='','institution logo clears native selection for retry');
+   await page.waitForFunction(()=>!document.querySelector('.sso-appearance-editor .upload-picker-button')?.disabled,{},{timeout:60000});
+   check(await ssoButton.evaluate(el=>document.activeElement===el),'institution logo reading retains picker keyboard focus');
+  }
+  await chooseSsoLogo({name:'oversized-logo.png',mimeType:'image/png',buffer:Buffer.alloc(10*1024*1024+1)});
+  await appearance.getByText('请选择不超过 10 MiB 的图片文件。',{exact:true}).waitFor();
+  const syntheticLogo={name:'logo.svg',mimeType:'image/svg+xml',buffer:Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="180" height="90" viewBox="0 0 180 90"><rect width="180" height="90" fill="#ffffff"/><circle cx="90" cy="45" r="30" fill="#005539"/></svg>')};
+  await chooseSsoLogo(syntheticLogo);
+  const logoPreview=appearance.locator('.login-provider-mark img');await logoPreview.waitFor({timeout:60000});
+  const beforeSelection=await logoPreview.getAttribute('src');await ssoInput.setInputFiles([]);
+  check(await logoPreview.getAttribute('src')===beforeSelection,'cancelling institution logo selection preserves preview');
+  await chooseSsoLogo(syntheticLogo);await logoPreview.waitFor({timeout:60000});
+  const squareLogo={name:'square-logo.svg',mimeType:'image/svg+xml',buffer:Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96"><rect width="96" height="96" fill="#005539"/></svg>')};
+  async function assertLogoBounds(){
+   check(await logoPreview.evaluate(img=>{const r=img.getBoundingClientRect(),m=img.parentElement.getBoundingClientRect();return r.width>0&&r.height>0&&r.left>=m.left-1&&r.right<=m.right+1&&r.top>=m.top-1&&r.bottom<=m.bottom+1&&getComputedStyle(img).objectFit==='contain';}),'institution logo fits preview mark with contain sizing');
+  }
+  for(const [device,width,height] of [['desktop',1440,900],['mobile',390,844],['narrow',320,720]]){
+   await page.setViewportSize({width,height});
+   await chooseSsoLogo(squareLogo);await assertLogoBounds();
+   await chooseSsoLogo(syntheticLogo);await assertLogoBounds();
+   await captureBrandPicker(page,ssoLogoPicker,'sso-logo-picker-'+device,width,height);
+  }
+  await page.setViewportSize({width:1440,height:900});
   check(await appearance.locator('.login-provider-custom').evaluate(el=>getComputedStyle(el).backgroundColor)==='rgb(0, 85, 57)','CAS button preview uses configured color');
   await appearance.getByLabel('认证源',{exact:true}).selectOption('cas:brand-disabled');
   await appearance.getByLabel('按钮显示名称',{exact:true}).fill('停用源外观');

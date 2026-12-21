@@ -939,6 +939,7 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 .avatar-crop-stage canvas:active{cursor:grabbing}
 .avatar-crop-stage:after{content:"";position:absolute;inset:0;border:1px solid white;border-radius:50%;box-shadow:0 0 0 150px #0f172a99;pointer-events:none}
 .avatar-crop-controls{display:grid;gap:10px}
+.avatar-editor>.text-button{min-height:44px}
 .avatar-crop-controls label{display:grid;gap:5px;font-size:13px}
 .avatar-crop-controls input[type=range]{width:100%;padding:0;accent-color:#2563eb}
 .avatar-editor .actions{flex-wrap:wrap;justify-content:flex-end}

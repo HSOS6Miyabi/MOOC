@@ -1,8 +1,9 @@
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {request} from '../lib/api';
 import {appearanceColors,defaultSsoBackground,defaultSsoForeground,parseAppearances,validColor,validLogo,type SsoAppearance,type SsoProtocol} from '../lib/loginAppearance';
 import {LoginProviderButton} from '../screens/LoginPage';
 import {ErrorMessage} from './ui';
+import UploadPicker from './UploadPicker';
 
 type Source={key:string;label:string;protocol:SsoProtocol;enabled:boolean};
 type Provider={id:string;label:string;protocol:SsoProtocol|'ldap';enabled:boolean};
@@ -45,6 +46,17 @@ async function prepareLogo(file:File,signal:AbortSignal){
 export default function SsoAppearanceEditor({raw,casSources,defaultCasEnabled,disabled,onChange,onReadingChange}:{raw:string;casSources:string;defaultCasEnabled:boolean;disabled:boolean;onChange:(value:string)=>void;onReadingChange:(reading:boolean)=>void}){
  const [providers,setProviders]=useState<Provider[]>([]),[selected,setSelected]=useState('cas:default'),[loading,setLoading]=useState(true),[loadError,setLoadError]=useState(''),[error,setError]=useState(''),[reading,setReading]=useState(false),[reload,setReload]=useState(0);
  const activeRead=useRef<AbortController|null>(null);
+ const logoButton=useRef<HTMLButtonElement>(null),restoreLogoFocus=useRef(false);
+ useLayoutEffect(()=>{
+  if(reading){
+   const changedFocus=(event:FocusEvent)=>{if(event.target!==logoButton.current&&event.target!==document.body)restoreLogoFocus.current=false;};
+   document.addEventListener('focusin',changedFocus);
+   return()=>document.removeEventListener('focusin',changedFocus);
+  }
+  if(!restoreLogoFocus.current)return;
+  restoreLogoFocus.current=false;
+  if(document.activeElement===document.body&&logoButton.current&&!logoButton.current.disabled)logoButton.current.focus();
+ },[reading]);
  const latest=useRef({raw,onChange});latest.current={raw,onChange};
  useEffect(()=>{
   const controller=new AbortController();setLoading(true);setLoadError('');
@@ -73,6 +85,7 @@ export default function SsoAppearanceEditor({raw,casSources,defaultCasEnabled,di
  }
  async function upload(file:File|undefined){
   if(!file||reading||disabled)return;
+  restoreLogoFocus.current=document.activeElement===logoButton.current;
   const controller=new AbortController();activeRead.current=controller;
   const key=source.key;setError('');setReading(true);onReadingChange(true);
   try{
@@ -95,7 +108,7 @@ export default function SsoAppearanceEditor({raw,casSources,defaultCasEnabled,di
    {colorField('按钮背景颜色','background',defaultSsoBackground)}
    {colorField('按钮文字颜色','foreground',defaultSsoForeground)}
   </div>
-  <label>机构 Logo<input type="file" accept="image/*,.svg" disabled={disabled||reading} onChange={e=>{void upload(e.target.files?.[0]);e.target.value='';}}/></label>
+  <UploadPicker label="机构 Logo" buttonRef={logoButton} buttonLabel="选择 Logo" accept="image/*,.svg" disabled={disabled||reading} drop={false} onFiles={files=>{void upload(files[0]);}}/>
   <p className="muted">支持浏览器可解码的 PNG、WebP、AVIF、SVG 等图片，转换为最长边 512 像素、不超过 64 KiB 的 AVIF 图片。</p>
   {reading&&<p role="status">正在处理 Logo…</p>}
   {validLogo(value.logo)&&<button type="button" className="secondary" disabled={disabled||reading} onClick={()=>update(source.key,{logo:''})}>移除 Logo</button>}

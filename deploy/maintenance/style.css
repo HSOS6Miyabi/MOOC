@@ -9,3 +9,7 @@ button.secondary:not(:disabled):hover{background:#edf3fa}
 .schedule-fields input,.schedule-fields select{min-width:0}
 #pending-plan{border-color:#a4b8ce}
 @media(max-width:700px){.plan-actions button{flex:1 1 140px;white-space:normal}.schedule-fields{gap:8px}}
+
+.history-filter{margin:12px 0 20px}.history-filter label{min-width:0}.history-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(160px,100%),1fr));gap:10px}.history-fields input,.history-fields select{width:100%;min-width:0;min-height:44px}.history-filter button{min-height:44px}
+
+.failed-job-progress{accent-color:#b42338}.failed-job-progress::-webkit-progress-value{background:#b42338}.failed-job-progress::-moz-progress-bar{background:#b42338}

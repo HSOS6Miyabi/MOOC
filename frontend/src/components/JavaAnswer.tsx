@@ -4,7 +4,9 @@ import {teacherTrial,storedTrial,readTrial} from '../lib/teacherTrial';
 import {memo,useCallback,useContext,useEffect,useId,useRef,useState} from 'react';
 import {CurrentAvatarContext} from './UserAvatar';
 import {makeCodeHistory} from '../lib/codeHistory';
-import {Check,Clock3,LoaderCircle,Play,TriangleAlert,Upload,X} from 'lucide-react';
+import {Check,Clock3,LoaderCircle,Play,TriangleAlert,X} from 'lucide-react';
+import UploadPicker from './UploadPicker';
+import './question-upload.css';
 import JavaFileWorkspace,{type JavaFile} from './JavaFileWorkspace';
 import {ApiError,request} from '../lib/api';
 import {ErrorMessage} from './ui';
@@ -50,11 +52,11 @@ export default memo(function JavaAnswer({navigationView,attemptId,semanticEnable
   [attemptId,String(question.id??''),lang,...(trialRevision===undefined?[]:[String(trialRevision)])],{files:starter},
   question.starter_files?.length?'恢复题目提供的初始文件':'恢复这道题的默认代码模板',exam);
  const [importRevision,setImportRevision]=useState(0),[stdin,setStdin]=useState(''),[job,setJob]=useState<string|null>(null),[result,setResult]=useState<any>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
- const [expectedSample,setExpectedSample]=useState<string|null>(null),[importing,setImporting]=useState(false),[jobRetry,setJobRetry]=useState(0),[statusUnavailable,setStatusUnavailable]=useState(false);
+ const [expectedSample,setExpectedSample]=useState<string|null>(null),[importing,setImporting]=useState(false),[importStatus,setImportStatus]=useState(''),[importError,setImportError]=useState(''),[jobRetry,setJobRetry]=useState(0),[statusUnavailable,setStatusUnavailable]=useState(false);
  const importRequest=useRef<AbortController|null>(null);
  const latest=useRef({value,readOnly,allowImport,files});latest.current={value,readOnly,allowImport,files};
- useEffect(()=>()=>importRequest.current?.abort(),[]);
- useEffect(()=>{if(readOnly||!allowImport)importRequest.current?.abort();},[readOnly,allowImport]);
+ useEffect(()=>()=>{const pending=importRequest.current;importRequest.current=null;pending?.abort();},[]);
+ useEffect(()=>{if(readOnly||!allowImport){importRequest.current?.abort();setImportStatus('');setImportError('');}},[readOnly,allowImport]);
  const updateFiles=useCallback((files:JavaFile[])=>onChange(question.id,{files}),[onChange,question.id]);
  useEffect(()=>{
   if(!job)return;
@@ -92,18 +94,18 @@ export default memo(function JavaAnswer({navigationView,attemptId,semanticEnable
  }
 
  async function importFiles(input:File[]){
-  if(!allowImport||readOnly||runInFlight.current||importRequest.current||!input.length)return;
+  if(!latest.current.allowImport||latest.current.readOnly||runInFlight.current||resumeInFlight.current||importRequest.current||job||!input.length)return;
   const original=latest.current.value;
   if(original?.files?.some((file:JavaFile)=>file.content.trim())&&!window.confirm('导入将替换当前所有源码文件。是否继续？'))return;
   const controller=new AbortController();
-  importRequest.current=controller;setError('');setImporting(true);
+  importRequest.current=controller;setError('');setImportError('');setImportStatus(`正在导入 ${input.length} 个文件…`);setImporting(true);
   try{
    const form=new FormData();for(const file of input)form.append('file',file);
    const value=await request(`/attempts/${attemptId}/import-code?${new URLSearchParams({question_id:question.id})}`,'POST',form,controller.signal);
    if(controller.signal.aborted||latest.current.readOnly||!latest.current.allowImport)return;
-   if(latest.current.value!==original){setError('导入期间源代码已修改，请重新导入。');return;}
-   onChange(question.id,value);setImportRevision(value=>value+1);
-  }catch(e){if(!controller.signal.aborted)setError((e as Error).message);}
+   if(latest.current.value!==original){setImportStatus('');setImportError('导入期间源代码已修改，请重新导入。');return;}
+   onChange(question.id,value);setImportRevision(value=>value+1);setImportStatus('源码已导入。');
+  }catch(e){if(!controller.signal.aborted){setImportStatus('');setImportError((e as Error).message);}}
   finally{if(importRequest.current===controller){importRequest.current=null;setImporting(false);}}
  }
  const runLabel=trialJUnit?'运行 JUnit 测试':'运行代码';
@@ -138,7 +140,7 @@ export default memo(function JavaAnswer({navigationView,attemptId,semanticEnable
   <span className="run-result-history" title="历史结果未与当前源码核对。">上次运行{timestamp&&<> · <time dateTime={historical.updatedAt}>{timestamp.toLocaleString([],{dateStyle:'short',timeStyle:'short'})}</time></>}</span>
   {sourceSnapshot(files)!==historical.source&&<span className="run-result-dirty" title="打开上次运行结果后，当前源码发生了修改。">代码已修改</span>}
  </span>;
- return <div className="java-answer"><JavaFileWorkspace navigationView={navigationView} history={history} historyDisabled={busy||importing} scope={semanticEnabled?{kind:trialRevision===undefined?'attempts':'assessments',id:attemptId,question:question.id}:undefined} language={lang} key={importRevision} files={files} onChange={updateFiles} readOnly={readOnly} toolbarActions={!readOnly?toolbarRun:undefined} editorFeedback={!readOnly?feedback:undefined} editorFeedbackRequireVisible={!editorInitiated} extraActions={allowImport?<label className="file-button"><Upload size={15}/>导入 {runtime.ext} / ZIP<input type="file" multiple accept={runtime.ext+',.zip'} disabled={busy||importing} onChange={e=>{const selected=Array.from(e.currentTarget.files||[]);e.currentTarget.value='';void importFiles(selected);}}/></label>:undefined}/>
+ return <div className="java-answer"><JavaFileWorkspace navigationView={navigationView} history={history} historyDisabled={busy||importing} focusDisabled={importing} scope={semanticEnabled?{kind:trialRevision===undefined?'attempts':'assessments',id:attemptId,question:question.id}:undefined} language={lang} key={importRevision} files={files} onChange={updateFiles} readOnly={readOnly} toolbarActions={!readOnly?toolbarRun:undefined} editorFeedback={!readOnly?feedback:undefined} editorFeedbackRequireVisible={!editorInitiated} extraActions={allowImport&&!readOnly?<div className="java-import-actions"><UploadPicker label={`导入 ${runtime.ext} / ZIP`} multiple accept={runtime.ext+',.zip'} compact drop={false} disabled={busy||importing||resumeBusy||!!job} onFiles={files=>void importFiles(files)}/>{importStatus&&<p className="muted" role="status">{importStatus}</p>}{importError&&<ErrorMessage message={exam&&trialRevision===undefined?'操作未完成，请重试或联系教师。':importError}/>} {importing&&<button type="button" className="text-button" onClick={()=>{setImportStatus('已取消导入，原源码保留。');importRequest.current?.abort();}}>取消导入</button>}</div>:undefined}/>
  {!readOnly&&<>{!allowRun&&<p className="muted">本题暂不支持在线运行。</p>}{!trialJUnit&&<label>运行输入<textarea rows={3} value={stdin} onChange={e=>setStdin(e.target.value)} placeholder="输入公开样例或自己的调试数据"/></label>}<div className="section-actions"><span className="muted">{exam?'提交后统一评分。':question.judge_mode==='junit'?'提交后通过教师提供的 JUnit 测试判分。':'提交后通过教师提供的测试用例判分。'}</span><button type="button" className="java-primary-run" aria-label={runLabel} title={runLabel+(phaseLabel?' · '+phaseLabel:'')}
   aria-busy={busy||!!job} data-compact-label={!job&&!busy||undefined} disabled={disabledRun} onClick={()=>void run()}>
   <Icon size={15} aria-hidden="true"/><span className="java-run-label">运行</span>
@@ -147,8 +149,7 @@ export default memo(function JavaAnswer({navigationView,attemptId,semanticEnable
  {previous&&!busy&&<button type="button" className="text-button" disabled={resumeBusy} aria-busy={resumeBusy} onClick={()=>void resumeTrial()}>{resumeBusy?'读取中…':'查看上次试运行结果'}</button>}
  {phaseLabel&&(busy||job)&&<small className="muted run-progress" role="status">{phaseLabel}</small>}
  <ErrorMessage message={error&&exam&&trialRevision===undefined?'操作未完成，请重试或联系教师。':error}/>
- {importing&&<p className="muted" role="status">正在导入源代码…</p>}
- {statusUnavailable&&job&&!readOnly&&<button type="button" className="secondary" onClick={()=>{setStatusUnavailable(false);setError('');setJobRetry(n=>n+1);}}>重新查询运行状态</button>}
+  {statusUnavailable&&job&&!readOnly&&<button type="button" className="secondary" onClick={()=>{setStatusUnavailable(false);setError('');setJobRetry(n=>n+1);}}>重新查询运行状态</button>}
  {result?.runtime&&<small className="muted">运行环境：{result.runtime.language} {result.runtime.version}{result.runtime.language!=='java'&&result.runtime.jdk_version?' · JDK '+result.runtime.jdk_version:''}</small>}
  {result&&trialJUnit&&<div className="run-output" role="status"><div className="run-result-heading"><strong>{resultLabel} · {result.score} / {result.max_score} 分</strong>{historyBadge}</div><JavaWindow png={outputNote?undefined:result.window_png}/><JudgeDiagnostics result={result}/>{outputNote&&<p>{outputNote}</p>}
   {(result.details?.classes||[result.details]).map((item:any,i:number)=>item?.started!=null&&<p key={i}>{question.junit_classes?.[i]||'JUnit'} 通过 {item.passed} / {item.started} 项测试</p>)}

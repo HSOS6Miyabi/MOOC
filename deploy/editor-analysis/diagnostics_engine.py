@@ -11,6 +11,8 @@ import re
 import tempfile
 import time
 
+from python_literal_checks import supplement_python_literals
+
 _MAX_OUTPUT = 384 * 1024
 _MAX_ITEMS = 120
 _MAX_MESSAGE = 600
@@ -100,6 +102,8 @@ async def python_diagnostics(analyzer, ident, text, root):
                                  severity, notice, "Pyright"))
         if len(result) == _MAX_ITEMS:
             break
+    if len(result) < _MAX_ITEMS:
+        return await asyncio.to_thread(supplement_python_literals, text, result)
     return result
 
 

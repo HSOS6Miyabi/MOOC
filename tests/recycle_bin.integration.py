@@ -243,8 +243,19 @@ def main():
     sql(f"DELETE FROM jobs WHERE id='{ids['media_job']}'")
     directory = call("/admin/directory?search=Recycle&sort=name&direction=asc&secondary_filter=enabled&page_size=500", "admin")
     check(directory["total"] == 4 and len(directory["items"]) == 4, "combined directory filters and larger page")
+    check(sql("SELECT count(*) FROM timescaledb_information.hypertables "
+              "WHERE hypertable_schema='public' AND hypertable_name='storage_usage_history'") == "1",
+          "storage HTTP integration uses the real TimescaleDB history hypertable")
     storage = call("/admin/storage", "admin")
     check(storage["local_stored_bytes"] > 0 and len(storage["history"]) > 0, "storage usage and daily history available")
+    points = storage["history"]
+    point_keys = [(row["day"], row["provider_key"]) for row in points]
+    check(point_keys == sorted(set(point_keys)), "storage history preserves unique chronological provider order")
+    latest_day = point_keys[-1][0]
+    local_today = next(row for row in points if row["day"] == latest_day and row["provider_key"] == "local")
+    for field in ("asset_count", "logical_bytes", "stored_bytes", "recycled_bytes"):
+        check(storage["local_" + field] == local_today[field],
+              "storage statistics and latest history share the same snapshot for " + field)
 
     # Expire just the resource item; another live item retains the shared file.
     call(item_path, method="PATCH", body={"deleted": True})

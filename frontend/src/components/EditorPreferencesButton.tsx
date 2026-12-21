@@ -40,7 +40,7 @@ export default function EditorPreferencesButton({codeLanguage,canEdit,canRename}
    aria-describedby={id+'-note'} onClose={()=>{changeSizeDraft(null);setOpen(false);trigger.current?.focus({preventScroll:true});}}>
    <h2 id={id+'-title'}>编辑器设置</h2>
    <div className="editor-preferences-body">
-   <p id={id+'-note'}>字体和配色只影响编辑器，设置保存在当前浏览器。</p>
+   <p id={id+'-note'}>显示和提示设置只影响编辑器，保存在当前浏览器。</p>
    <div className="editor-preferences-fields">
     <label>字体
      <select value={settings.fontFamily} onChange={e=>inform({fontFamily:e.currentTarget.value as EditorPreferences['fontFamily']})}>
@@ -72,6 +72,13 @@ export default function EditorPreferencesButton({codeLanguage,canEdit,canRename}
     </label>
     <small>选「跟随全站」时，编辑器会随着站点主题一起切换。</small>
    </div>
+   {codeLanguage&&<fieldset className="editor-auto-hints">
+    <legend>自动提示</legend>
+    <label><input type="checkbox" checked={settings.autoCompletion} onChange={e=>inform({autoCompletion:e.currentTarget.checked})}/> 键入时显示补全</label>
+    <label><input type="checkbox" checked={settings.autoSignature} onChange={e=>inform({autoSignature:e.currentTarget.checked})}/> 键入时显示参数与重载</label>
+    <label><input type="checkbox" checked={settings.autoDocumentation} onChange={e=>inform({autoDocumentation:e.currentTarget.checked})}/> 自动展开补全文档</label>
+    <small>关闭自动提示后仍可手动打开。桌面选中候选后再按 Ctrl + 空格展开文档，移动端用「显示文档」。</small>
+   </fieldset>}
    <details className="editor-shortcuts">
     <summary>快捷键提示</summary>
     <p>使用实体键盘。系统或浏览器保留的按键可能无法传给编辑器。</p>

@@ -89,5 +89,7 @@
 .sso-appearance-preview{display:grid;gap:13px;margin:22px 0;padding:20px;border:1px solid #dce5ee;border-radius:12px;background:#f3f7fc}
 .sso-appearance-preview>.login-page{width:100%;max-width:430px;min-width:0;justify-self:center;padding:18px;background:#101e2f;border-radius:12px}
 .sso-appearance-preview .landing-login-card{margin:0;padding:0;background:none;box-shadow:none;border:0}
+.sso-appearance-preview .login-provider-mark{grid-template: minmax(0,1fr) / minmax(0,1fr)}
+.sso-appearance-preview .login-provider-mark img{min-width:0;min-height:0;max-width:100%;max-height:100%}
 .sso-appearance-preview p{margin:0}
 @media(max-width:760px){.sso-color-field button{padding:9px}.sso-appearance-preview{padding:12px}.sso-appearance-preview>.login-page{padding:12px}}

@@ -125,11 +125,60 @@ async function addCatalog(page,category,kind,name,parentId,dates){
 }
 async function importFile(page,filename,buffer,expected){
  await button(page,'导入用户').click();const d=dialog(page,'批量导入用户');
- await d.getByLabel('选择导入文件').setInputFiles({name:filename,mimeType:filename.endsWith('.xlsx')?'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':'text/csv',buffer});
+ const picker=d.locator('.upload-picker'),input=d.getByLabel('选择导入文件');
+ assert.equal(await input.getAttribute('accept'),'.xlsx,.csv');
+ assert.ok(await input.isHidden(),'native import input is hidden');
+ const chooseButton=picker.getByRole('button',{name:'选择文件',exact:true});
+ async function openNative(payload){
+  await page.bringToFront();await chooseButton.focus();
+  await page.waitForFunction(el=>document.hasFocus()&&document.activeElement===el&&!el.disabled,await chooseButton.elementHandle());
+  const opened=page.waitForEvent('filechooser');await chooseButton.press('Enter');
+  const native=await opened;assert(await native.element().evaluate((el,expected)=>el===expected,await input.elementHandle()),'keyboard opens this import dialog native input');
+  await native.setFiles(payload);await page.waitForFunction(el=>el.value==='',await input.elementHandle());
+  assert.equal(await input.inputValue(),'','native import selection clears for retry');
+ }
+ async function choose(payload){
+  await openNative(payload);
+  await page.waitForFunction(el=>!el.disabled,await chooseButton.elementHandle());
+  assert.ok(await chooseButton.evaluate(el=>document.activeElement===el),'keyboard file selection retains usable picker focus');
+ }
+ if(filename.endsWith('.xlsx')){
+  await choose({name:'invalid.txt',mimeType:'text/plain',buffer:Buffer.from('synthetic fixture')});
+  await d.getByText('请选择 Excel（.xlsx）或 CSV 文件。',{exact:true}).waitFor();
+  assert.ok(await button(d,'确认导入').isDisabled(),'invalid file cannot be imported');
+  await choose({name:'oversized.csv',mimeType:'text/csv',buffer:Buffer.alloc(8*1024*1024+1)});
+  await d.getByText('导入文件不得超过 8 MiB。',{exact:true}).waitFor();
+  assert.ok(await button(d,'确认导入').isDisabled(),'oversized file cannot be imported');
+ }
+ const payload={name:filename,mimeType:filename.endsWith('.xlsx')?'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':'text/csv',buffer};
+ await choose(payload);
+ await picker.getByText(filename,{exact:true}).waitFor();
  await d.getByText(new RegExp('共 '+expected+' 条记录')).waitFor();
+ if(filename.endsWith('.csv')){
+  await openNative([]);
+  await d.getByText(new RegExp('共 '+expected+' 条记录')).waitFor();
+  await choose(payload);
+  await d.getByText(new RegExp('共 '+expected+' 条记录')).waitFor();
+  // Hold only this synthetic read while moving keyboard focus within the dialog.
+  await page.evaluate(name=>{const original=File.prototype.arrayBuffer;File.prototype.arrayBuffer=async function(){if(this.name===name){File.prototype.arrayBuffer=original;await new Promise(resolve=>{window.releaseSyntheticImportRead=resolve;});}return original.call(this);};},filename);
+  await openNative(payload);
+  await page.waitForFunction(()=>typeof window.releaseSyntheticImportRead==='function');
+  assert.ok(await chooseButton.isDisabled(),'picker is disabled during read');
+  const other=d.getByLabel('统一所属组织机构');await other.focus();
+  await page.evaluate(()=>{window.releaseSyntheticImportRead();delete window.releaseSyntheticImportRead;});
+  await page.waitForFunction(el=>!el.disabled,await chooseButton.elementHandle());
+  await d.getByText(new RegExp('共 '+expected+' 条记录')).waitFor();
+  assert.ok(await other.evaluate(el=>document.activeElement===el),'reading must not steal another control focus');
+ }
  await d.getByLabel('统一所属组织机构').locator('option[value="'+organization+'"]').waitFor({state:'attached'});
  await d.getByLabel('统一所属组织机构').selectOption(organization);
- await both(page,filename.endsWith('.xlsx')?'03-excel-import':'04-csv-import');
+ const captureName=filename.endsWith('.xlsx')?'03-excel-import':'04-csv-import';
+ await both(page,captureName);
+ await page.setViewportSize({width:320,height:720});await picker.scrollIntoViewIfNeeded();
+ const rect=await picker.getByRole('button',{name:'选择文件',exact:true}).boundingBox();
+ assert.ok(rect&&rect.width>=44&&rect.height>=44,'import picker touch target');
+ await capture(page,captureName+'-narrow');
+ await page.setViewportSize({width:1440,height:900});
  await button(d,'确认导入').click();await d.waitFor({state:'hidden'});
 }
 async function adminFlow(page){

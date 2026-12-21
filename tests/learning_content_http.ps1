@@ -681,6 +681,47 @@ VALUES('$classId','$studentAId','$videoItemId',1,now()-interval '30 seconds'),
     Assert-Status $studentBProgress 200 'another student reads their own progress'
     Assert-True (@($studentBProgress.Json.items).Count -eq 0) 'student progress does not expose another students records'
 
+    # Exercise the natural first-visit race in the same real app/PG transaction
+    # isolation used by ordinary learning requests. Keep the original fixtures intact.
+    $firstIds = @([guid]::NewGuid().ToString(), [guid]::NewGuid().ToString())
+    $invalidFirstId = [guid]::NewGuid().ToString()
+    $firstPath = "/api/v1/classes/$classId/items/$unconfirmedItemId/learning"
+    $firstRequests = @()
+    $firstTasks = @()
+    try {
+        $badFirst = Invoke-Api -Method POST -Path $firstPath -Cookie $studentBCookie -Origin $script:AllowedOrigin -Body @{
+            event_id = $invalidFirstId; revision = 1; active_seconds = 0; ranges = 'invalid fixture format'
+        }
+        Assert-Status $badFirst 400 'invalid first learning event rolls back tentative progress'
+        Assert-True ((Invoke-DbSql -Sql "SELECT count(*) FROM progress WHERE class_id='$classId' AND user_id='$studentBId' AND item_id='$unconfirmedItemId' AND revision=1;") -eq '0') 'first-event rollback leaves no progress row'
+        foreach ($id in $firstIds) {
+            $req = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Post, "$($script:ServerRoot)$firstPath")
+            $null = $req.Headers.TryAddWithoutValidation('Origin', $script:AllowedOrigin)
+            $null = $req.Headers.TryAddWithoutValidation('Cookie', $studentBCookie)
+            $json = ConvertTo-Json -InputObject @{ event_id=$id; revision=1; active_seconds=0; confirm=$false } -Compress
+            $req.Content = [System.Net.Http.StringContent]::new($json, [System.Text.Encoding]::UTF8, 'application/json')
+            $firstRequests += $req
+            $firstTasks += $script:HttpClient.SendAsync($req)
+        }
+        foreach ($task in $firstTasks) {
+            $response = $task.GetAwaiter().GetResult()
+            try { Assert-True ([int]$response.StatusCode -eq 200) 'both concurrent first learning events succeed' }
+            finally { $response.Dispose() }
+        }
+        $rowCount = Invoke-DbSql -Sql "SELECT count(*) FROM progress WHERE class_id='$classId' AND user_id='$studentBId' AND item_id='$unconfirmedItemId' AND revision=1 AND active_seconds=0 AND NOT completed;"
+        $eventCount = Invoke-DbSql -Sql "SELECT count(*) FROM learning_events WHERE id IN ('$($firstIds[0])','$($firstIds[1])');"
+        Assert-True ($rowCount -eq '1' -and $eventCount -eq '2') 'concurrent first events preserve one progress row and two accepted event IDs'
+        $again = Invoke-Api -Method POST -Path $firstPath -Cookie $studentBCookie -Origin $script:AllowedOrigin -Body @{event_id=$firstIds[0];revision=1;active_seconds=0;confirm=$false}
+        Assert-Status $again 200 'existing progress duplicate remains idempotent'
+        Assert-True ((Invoke-DbSql -Sql "SELECT count(*) FROM learning_events WHERE id IN ('$($firstIds[0])','$($firstIds[1])');") -eq '2') 'duplicate event does not add a log row'
+    } finally {
+        if ($firstTasks.Count) {
+            try { [System.Threading.Tasks.Task]::WhenAll([System.Threading.Tasks.Task[]]$firstTasks).GetAwaiter().GetResult() | Out-Null } catch { }
+        }
+        foreach ($req in $firstRequests) { $req.Dispose() }
+        Invoke-DbSql -Sql "DELETE FROM learning_events WHERE id IN ('$invalidFirstId','$($firstIds[0])','$($firstIds[1])'); DELETE FROM progress WHERE class_id='$classId' AND user_id='$studentBId' AND item_id='$unconfirmedItemId' AND revision=1;" | Out-Null
+    }
+
     $studentLearningStatistics = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/statistics" -Cookie $studentACookie
     Assert-Status $studentLearningStatistics 200 'student reads their class learning statistics'
     Assert-True ($studentLearningStatistics.Json.can_manage -eq $false -and @($studentLearningStatistics.Json.students).Count -eq 1 -and $studentLearningStatistics.Json.students[0].id -eq $studentAId) 'student statistics include only the current student'
@@ -1067,8 +1108,8 @@ COMMIT;
         Assert-True (@($large.Json.courses | Where-Object { $_.started -ne 1000 -or $_.active_seconds -ne 90000 }).Count -eq 0) 'all course activity totals are exact'
         Assert-True (@($large.Json.daily).Count -eq 3 -and [double]$large.Json.daily[0].active_seconds -eq 3000000) 'daily aggregation counts each activity event once'
         $payloadBytes = [System.Text.Encoding]::UTF8.GetByteCount($large.Text)
-        Assert-True ($watch.Elapsed.TotalMilliseconds -lt 5000 -and $payloadBytes -lt 1048576) 'large statistics response stays below five seconds and one MiB'
         Write-Output ("Learning statistics scale: students=1000 courses=100 progress=100000 events=300000 latency_ms={0:N2} response_bytes={1}" -f $watch.Elapsed.TotalMilliseconds,$payloadBytes)
+        Assert-True ($watch.Elapsed.TotalMilliseconds -lt 5000 -and $payloadBytes -lt 1048576) 'large statistics response stays below five seconds and one MiB'
         $scaleExamId = [guid]::NewGuid().ToString()
         Invoke-DbSql -Sql @"
 BEGIN;
@@ -1091,8 +1132,8 @@ COMMIT;
         Assert-True (@($largeExam.Json.questions).Count -eq 20 -and @($largeExam.Json.questions | Where-Object { $_.count -ne 5000 -or $_.rate -ne 100 }).Count -eq 0) 'large question summary preserves exact counts'
         Assert-True (@($largeExam.Json.scatter).Count -le 2000 -and $largeExam.Json.assessments[0].submitted -eq 1000 -and $largeExam.Json.assessments[0].expected_students -eq 1000) 'scatter is bounded and participation counts distinct students'
         $examBytes = [System.Text.Encoding]::UTF8.GetByteCount($largeExam.Text)
-        Assert-True ($watch.Elapsed.TotalMilliseconds -lt 5000 -and $examBytes -lt 1048576) 'large assessment summary responds within five seconds and one MiB'
         Write-Output ("Assessment statistics scale: students=1000 attempts=5000 grades=100000 latency_ms={0:N2} response_bytes={1}" -f $watch.Elapsed.TotalMilliseconds,$examBytes)
+        Assert-True ($watch.Elapsed.TotalMilliseconds -lt 5000 -and $examBytes -lt 1048576) 'large assessment summary responds within five seconds and one MiB'
         $filtered = Invoke-Api -Method GET -Path "/api/v1/classes/$scaleClass/statistics?summary=true&chapter=First&search=Scale%20Student%201000" -Cookie $teacherCookie
         Assert-Status $filtered 200 'large statistics apply chapter and student search together'
         Assert-True (@($filtered.Json.students).Count -eq 1 -and @($filtered.Json.courses).Count -eq 50 -and $filtered.Json.students[0].active_seconds -eq 4500 -and $filtered.Json.students[0].completed -eq 25 -and $filtered.Json.daily[0].active_seconds -eq 1500) 'all summaries and daily activity honor the same filters'

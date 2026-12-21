@@ -1,4 +1,4 @@
-import FileDrop from './FileDrop';
+import UploadPicker from './UploadPicker';
 import AdaptiveVideo from './AdaptiveVideo';
 import {useEffect,useRef,useState} from 'react';
 import {ApiError,request,upload,type Asset} from '../lib/api';
@@ -52,6 +52,7 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
  const sourceAsset=useRef<Asset|null>(null);
  const [status,setStatus]=useState('');
  const [progress,setProgress]=useState(0);
+ const [terminal,setTerminal]=useState(false);
  const [error,setError]=useState('');
  const [taskLog,setTaskLog]=useState('');
  const [busy,setBusy]=useState(false);
@@ -123,17 +124,24 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
   sourceAsset.current=null;
   setStatus('');
   setProgress(0);
+  setTerminal(false);
   setTaskLog('');
   clearTrial();
   setFinalSize(null);
   setPendingChoice(null);
  }
- async function finishOperation(controller:AbortController){
+ async function finishOperation(controller:AbortController,label:string){
   const pendingJob=job.current;
   job.current=null;
   if(controller.signal.aborted&&pendingJob)await request(`/jobs/${pendingJob}/cancel`,'POST',{}).catch(()=>{});
+  if(controller.signal.aborted){setStatus(label+'已取消');setTerminal(true);setProgress(0);}
   control.current=null;
   setBusy(false);onBusy(false);
+ }
+ function finishWithError(controller:AbortController,label:string,e:unknown){
+  setTerminal(true);setProgress(0);
+  setStatus(controller.signal.aborted?'正在结束取消':label+'未完成');
+  setError(controller.signal.aborted?'操作已取消':(e as Error).message);
  }
  function check(signal:AbortSignal){if(signal.aborted)throw new Error('操作已取消');}
  function options(sampleSeconds?:number){
@@ -191,7 +199,7 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
   if(control.current||!file||pendingChoice||(optimize&&(!encoderAvailable||!encodingValid)))return;
   const controller=new AbortController();
   control.current=controller;
-  setBusy(true);onBusy(true);setError('');setProgress(0);setTaskLog('');
+  setBusy(true);onBusy(true);setError('');setProgress(0);setTerminal(false);setStatus('正在准备视频处理');setTaskLog('');
   try{
    let asset:Asset;
    let original:Asset|null=null;
@@ -234,16 +242,16 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
    }
    setProgress(100);
   }catch(e){
-   setError(controller.signal.aborted?'操作已取消':(e as Error).message);
+   finishWithError(controller,'视频处理',e);
   }finally{
-   await finishOperation(controller);
+   await finishOperation(controller,'视频处理');
   }
  }
  async function trialEncode(){
   if(control.current||pendingChoice||!file||!optimize||!encoderAvailable||!encodingValid)return;
   const controller=new AbortController();
   control.current=controller;
-  setBusy(true);onBusy(true);setError('');setProgress(0);clearTrial();
+  setBusy(true);onBusy(true);setError('');setProgress(0);setTerminal(false);setStatus('正在准备试编码');setTaskLog('');clearTrial();
   const started=performance.now();
   const parameters=encodingParameterSummary(method,encoder,crf,effort,cq,x264Preset,nvencPreset);
   try{
@@ -266,9 +274,9 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
    setStatus('试编码完成');
    setProgress(100);
   }catch(e){
-   setError(controller.signal.aborted?'操作已取消':(e as Error).message);
+   finishWithError(controller,'试编码',e);
   }finally{
-   await finishOperation(controller);
+   await finishOperation(controller,'试编码');
   }
  }
  function cancel(){control.current?.abort();}
@@ -292,8 +300,10 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
 
  return <div className="video-upload">
   <ErrorMessage message={error}/>
-  <FileDrop disabled={busy} onFile={chooseFile}><label>视频文件<input type="file" accept={videoUploadAccept} disabled={busy} onChange={e=>{const selected=e.currentTarget.files?.[0]||null;if(selected){chooseFile(selected);if(!supportedVideoFilename(selected.name)||selected.size===0)e.currentTarget.value='';}}}/></label></FileDrop>
-  <p className="muted">支持 MP4、WebM 和 MOV 格式。</p>
+  <UploadPicker label="视频文件" buttonLabel={file?'更换视频文件':'选择视频文件'} accept={videoUploadAccept}
+   description="支持 MP4、WebM 和 MOV。选择或拖入单个视频，确认参数后再上传。"
+   selectedSummary={file?<>{file.name} · {sizeLabel(file.size)}</>:undefined}
+   disabled={busy} drop onFiles={files=>{if(files[0])chooseFile(files[0]);}}/>
   <label className="checkbox"><input type="checkbox" checked={optimize} disabled={busy} onChange={e=>setOptimize(e.target.checked)}/>优化视频编码</label>
   {optimize&&<>
    <div className="form-grid">
@@ -322,8 +332,10 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
   {finalSize&&<p className="notice" role="status">编码前 {sizeLabel(finalSize.source)} · 编码后 {sizeLabel(finalSize.output)}{finalSize.output<finalSize.source?` · 减少 ${((1-finalSize.output/finalSize.source)*100).toFixed(1)}%`:finalSize.output>finalSize.source?` · 增加 ${((finalSize.output/finalSize.source-1)*100).toFixed(1)}%`:' · 大小相同'}</p>}
   {pendingChoice&&<div className="upload-box" role="group" aria-label="编码结果版本选择"><strong>编码结果没有减小文件体积</strong><p className="muted">原视频会继续保留。请选择课程内容实际使用的版本。</p><div className="actions"><button type="button" className="secondary" onClick={()=>{onAsset(pendingChoice.source);setPendingChoice(null);setStatus('已保留原视频');}}>保留原视频</button><button type="button" onClick={()=>{onAsset(pendingChoice.output);setPendingChoice(null);setStatus('已采用优化版本');}}>采用优化版本</button></div></div>}
   <div className="actions"><button disabled={busy||!file||!!pendingChoice||(optimize&&(!encoderAvailable||!encodingValid))} onClick={()=>void start()} type="button">{busy?'处理中…':error?'重试视频处理':'上传视频'}</button>{busy&&<button className="secondary" type="button" onClick={cancel}>取消</button>}</div>
-  {status&&<p role="status">{status} · {Math.round(progress)}%</p>}
+  {(status||busy)&&<div className="upload-transfer"><div className="upload-transfer-meta">
+   {status&&<span role="status">{status}{!terminal&&<> · {Math.round(progress)}%</>}</span>}
+   {busy&&!terminal&&<progress max={100} value={progress} aria-label="视频处理进度"/>}
+  </div></div>}
   {taskLog&&<details className="upload-box"><summary>服务器编码日志</summary><pre>{taskLog}</pre></details>}
-  {busy&&<progress max={100} value={progress}/>}
  </div>;
 }

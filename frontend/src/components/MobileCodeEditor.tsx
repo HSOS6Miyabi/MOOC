@@ -30,9 +30,10 @@ const kt=StreamLanguage.define(kotlin);
 const modes={java:[java(),javaLanguage.data.of(completion('java'))], python:[python(),pythonLanguage.data.of(completion('python'))],kotlin:[kt,kt.data.of(completion('kotlin'))],plaintext:[]};
 // One persistent extension; font updates only change the editor-scoped CSS variables.
 const TYPOGRAPHY=CodeMirrorView.theme({'.cm-scroller':{fontFamily:'var(--sc-editor-font)',fontSize:'var(--sc-editor-size)'}});
-const SETUP={lineNumbers:true,foldGutter:true,bracketMatching:true,closeBrackets:true,indentOnInput:true,history:true,autocompletion:true};
+const SETUP={lineNumbers:true,foldGutter:true,bracketMatching:true,closeBrackets:true,indentOnInput:true,history:true,autocompletion:false};
 
 export default memo(function MobileCodeEditor({positions,semantic,filename,commands,value,onChange,readOnly=false,height=400,label='Java 源代码编辑器',language='java',documentKey='source',fitHeight,diagnostics,diagnosticJump}:EngineProps){
+ const {fontFamily,fontSize,theme,autoCompletion,autoSignature,autoDocumentation}=useEditorPreferences();
  const canShowSignature=!!semantic&&semantic.role==='writer'&&!readOnly;
  const [signature,setSignature]=useState<EditorSignatureHelp|null>(null);
  const signatureRequest=useRef<AbortController|null>(null);
@@ -44,11 +45,10 @@ export default memo(function MobileCodeEditor({positions,semantic,filename,comma
   signatureRequest.current?.abort();signatureRequest.current=null;
   if(close){trackingSignature.current=false;setSignature(null);}
  },[]);
- useEffect(()=>{cancelSignature(true);return()=>cancelSignature(false)},[documentKey,semantic,filename,language,canShowSignature,cancelSignature]);
+ useEffect(()=>{cancelSignature(true);return()=>cancelSignature(false)},[documentKey,semantic,filename,language,canShowSignature,autoSignature,cancelSignature]);
  const active=canShowSignature?signature?.signatures[signature.activeSignature]:undefined;
  const param=active&&signature?parameterSpan(active,signature.activeParameter):undefined;
  const paramDoc=active&&signature?active.parameters[signature.activeParameter]?.documentation:undefined;
- const {fontFamily,fontSize,theme}=useEditorPreferences();
  const scheme=useCodeColorScheme(theme),tokens=useCodeTokenColors(language,value,documentKey,semantic,filename);
  const colorSnapshot=useMemo(()=>({text:editorLf(value),tokens}),[value,tokens]);
  const colorRef=useRef<CodeColorSnapshot>(colorSnapshot);
@@ -59,7 +59,7 @@ export default memo(function MobileCodeEditor({positions,semantic,filename,comma
  const requestSignature=useRef<(view:EditorView)=>void>(()=>{});
  requestSignature.current=view=>{
   cancelSignature(false);
-  if(!canShowSignature||!semantic||!filename||language==='plaintext'||view.state.readOnly)return;
+  if(!canShowSignature||!semantic||!filename||language==='plaintext'||view.state.readOnly||view.composing)return;
   trackingSignature.current=true;
   const doc=view.state.doc,pos=view.state.selection.main.head,control=new AbortController();
   signatureRequest.current=control;
@@ -70,6 +70,7 @@ export default memo(function MobileCodeEditor({positions,semantic,filename,comma
   }).catch(()=>{if(!control.signal.aborted)cancelSignature(true)});
  };
  const updateSignature=(update:ViewUpdate)=>{
+  if(update.docChanged&&(!autoSignature||update.view.composing)){cancelSignature(true);return;}
   if(!update.docChanged){
    if(update.selectionSet&&update.startState.selection.main.head!==update.state.selection.main.head)cancelSignature(true);
    return;
@@ -95,14 +96,17 @@ export default memo(function MobileCodeEditor({positions,semantic,filename,comma
   // Keep the current argument visible while ordinary typing advances the same caret.
   // Re-query the latest snapshot rather than clearing it or trusting an older response.
   cancelSignature(false);
-  signatureTimer.current=window.setTimeout(()=>requestSignature.current(update.view),115);
+  signatureTimer.current=window.setTimeout(()=>requestSignature.current(update.view),65);
  };
  useLayoutEffect(()=>{currentView.current?.dispatch({});},[colorSnapshot]);
  useLayoutEffect(()=>{currentView.current?.requestMeasure();},[fontSize,fontFamily]);
  const extensions=useMemo(()=>{
   const colors=[TYPOGRAPHY,diagnosticExtension,...modes[language],...(language==='plaintext'?[]:[codeMirrorSyntaxColor,colorPlugin])];
-  if(!semantic||!filename||language==='plaintext')return colors;
+  if(language==='plaintext')return colors;
+  const completionOptions={activateOnTyping:autoCompletion,activateOnTypingDelay:55};
+  if(!semantic||!filename)return [...colors,autocompletion(completionOptions)];
   return [...colors,autocompletion({
+   ...completionOptions,
    positionInfo(_view,list,_option,_info,space){
     // A long API document usually cannot fit beside a completion list on a phone.
     // Keep it in the same widget, below or above the whole list, with independent scrolling.
@@ -116,7 +120,7 @@ export default memo(function MobileCodeEditor({positions,semantic,filename,comma
      (left-list.left)+'px;width:'+width+'px;max-width:'+width+'px;max-height:'+height+'px'};
    },
    override:[async (ctx:CompletionContext)=>{
-   if(ctx.state.readOnly)return null;
+   if(ctx.state.readOnly||ctx.view?.composing)return null;
    const line=ctx.state.doc.lineAt(ctx.pos),raw=ctx.state.doc.toString(),ac=new AbortController();ctx.addEventListener('abort',()=>ac.abort(),{onDocChange:true});
    const items:EditorCompletion[]|undefined=await semantic.ask(filename,raw,ctx.pos,'completion',undefined,ac.signal);
    if(ctx.aborted)return null;
@@ -140,27 +144,40 @@ export default memo(function MobileCodeEditor({positions,semantic,filename,comma
      }:(language==='java'&&(i.kind===2||i.kind===4)?i.label:(i.insertText||i.label));
      const signature=language==='java'?javaCompletionRowSignature(i):undefined;
      return {label:i.label,apply,detail:signature??i.detail??'',type:i.kind===2?'method':i.kind===4||i.kind===7?'class':'variable',info:()=>{
-      const dom=document.createElement('pre');dom.style.whiteSpace='pre-wrap';dom.textContent=i.documentation||i.detail||i.label;
-      const view=ctx.view;
-      if(!i.token||i.documentation||!view||currentView.current!==view||!ctx.state.doc.eq(view.state.doc))return dom;
-      const cached=semantic.cachedResolution(filename,raw,ctx.pos,i.token);
-      if(cached){dom.textContent=cached.documentation;return dom;}
-      const resolve=new AbortController();
-      void completionSelectionSettled(resolve.signal).then(settled=>
-       settled&&currentView.current===view&&ctx.state.doc.eq(view.state.doc)?
-        semantic.ask(filename,raw,ctx.pos,'resolve',i.token,resolve.signal):null
-      ).then(result=>{
-       if(resolve.signal.aborted||currentView.current!==view||!ctx.state.doc.eq(view.state.doc))return;
-       if(result?.documentation||result?.detail){
-        dom.textContent=result.documentation||result.detail;view.requestMeasure();
-       }
-      }).catch(()=>{/* Retain the real completion detail if documentation is unavailable. */});
-      return {dom,destroy:()=>resolve.abort()};
+      if(!i.documentation&&!i.detail&&!i.token)return null;
+      const view=ctx.view, lifetime=new AbortController();
+      const dom=document.createElement('div'),body=document.createElement('pre');
+      body.style.whiteSpace='pre-wrap';
+      const current=()=>!lifetime.signal.aborted&&!!view&&currentView.current===view&&ctx.state.doc.eq(view.state.doc)&&view.state.selection.main.head===ctx.pos;
+      const show=(userRequested:boolean)=>{
+       if(!current())return;
+       body.textContent=i.documentation||i.detail||i.label;
+       dom.replaceChildren(body);view?.requestMeasure();
+       if(i.documentation||!i.token)return;
+       const token=i.token,cached=semantic.cachedResolution(filename,raw,ctx.pos,token);
+       if(cached){body.textContent=cached.documentation;return;}
+       void completionSelectionSettled(lifetime.signal,userRequested?0:undefined).then(settled=>
+        settled&&current()?semantic.ask(filename,raw,ctx.pos,'resolve',token,lifetime.signal):null
+       ).then(result=>{
+        if(current()&&(result?.documentation||result?.detail)){
+         body.textContent=result.documentation||result.detail||'';view?.requestMeasure();
+        }
+       }).catch(()=>{/* Retain real detail when documentation is unavailable. */});
+      };
+      if(autoDocumentation)show(false);
+      else {
+       const reveal=document.createElement('button');
+       reveal.type='button';reveal.textContent='显示文档';
+       reveal.addEventListener('mousedown',event=>event.preventDefault(),{signal:lifetime.signal});
+       reveal.addEventListener('click',()=>show(true),{once:true,signal:lifetime.signal});
+       dom.append(reveal);
+      }
+      return {dom,destroy:()=>lifetime.abort()};
     }};})};
    }
    const local=sourceCompletions(language,line.text,ctx.pos-line.from,ctx.explicit);return local?{from:line.from+local.from,to:line.from+local.to,options:local.options.map(i=>({label:i.label,type:i.kind}))}:null;
   }]}),hoverTooltip(async(view,pos)=>{const snapshot=view.state.doc,text=await semantic.ask(filename,snapshot.toString(),pos,'hover');return text&&snapshot===view.state.doc?{pos,create:()=>{const dom=document.createElement('div');dom.textContent=text;return {dom}}}:null;})]
- },[semantic,filename,language,colorPlugin,diagnosticExtension]);
+ },[semantic,filename,language,colorPlugin,diagnosticExtension,autoCompletion,autoDocumentation]);
  useLayoutEffect(()=>()=>{commands.current=null;currentView.current=null;},[commands]);
  const bind=useCallback((view:EditorView)=>{
   currentView.current=view;

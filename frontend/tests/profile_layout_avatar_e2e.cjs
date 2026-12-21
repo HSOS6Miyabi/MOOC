@@ -6,11 +6,22 @@ const path=require('node:path');
 const {chromium}=require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE||'playwright');
 
 const origin=process.env.SMARTCOURSE_UI_ORIGIN||'http://localhost:5173';
-const screenshotDirectory=path.resolve(__dirname,'..','..','.playwright-mcp');
+const screenshotDirectory=process.env.SMARTCOURSE_VISUAL_DIR?path.join(process.env.SMARTCOURSE_VISUAL_DIR,'profile-avatar'):path.resolve(__dirname,'..','..','.playwright-mcp');
 let checks=0;
 
 function check(value,message){assert(value,message);checks++;console.log('[check] '+message);}
 function json(route,status,value){return route.fulfill({status,contentType:'application/json',body:JSON.stringify(value)});}
+async function chooseAvatarFile(page,button,file){
+ await page.bringToFront();
+ await button.focus();
+ await page.waitForFunction(()=>document.hasFocus()&&document.activeElement?.matches('.upload-picker-button:not(:disabled)'));
+ const chooser=page.waitForEvent('filechooser');
+ await button.press('Enter');
+ const native=await chooser;
+ assert(await native.element().evaluate(el=>el.matches('.upload-picker input[type=file]')&&el.getAttribute('aria-label')==='选择头像图片'),'native chooser must belong to avatar picker');
+ await native.setFiles(file);
+}
+
 
 async function installAppApiMocks(page){
  await page.route('**/api/v1/**',async route=>{
@@ -102,6 +113,57 @@ async function verifyAvatarGestures(browser){
   await page.waitForFunction(()=>Number(document.querySelector('.avatar-crop-controls input[type="range"]')?.value)>1.1);
   const afterPinch=Number(await zoom.inputValue());
   check(afterPinch>afterWheel,'two-finger pinch increases avatar zoom');
+  const selector=dialog.getByLabel('选择头像图片');
+  check((await selector.getAttribute('accept'))==='image/jpeg,image/png,image/webp,image/avif','avatar native picker keeps exact MIME accept');
+  await selector.setInputFiles([]);
+  check(Number(await zoom.inputValue())===afterPinch,'cancelling file selection keeps the existing crop');
+  await selector.setInputFiles({name:'gesture.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});
+  await page.waitForFunction(()=>Number(document.querySelector('.avatar-crop-controls input[type="range"]')?.value)===1);
+  check(Number(await zoom.inputValue())===1,'reselecting the same image resets crop normally');
+
+ }finally{await context.close();}
+}
+
+async function verifyAvatarPickerGeometry(browser,width){
+ const context=await browser.newContext({viewport:{width,height:width<=390?844:960}}),page=await context.newPage();
+ try{
+  await page.goto(origin+'/tests/profile_layout_avatar_mock.html?editor=1',{waitUntil:'domcontentloaded'});
+  const dialog=page.getByRole('dialog',{name:'裁剪头像',exact:true});await dialog.waitFor();
+  const picker=dialog.locator('.upload-picker'),button=picker.locator('.upload-picker-button');
+  const bounds=await button.boundingBox();check(bounds&&bounds.height>=44,width+'px avatar picker target >=44px');
+  check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),width+'px avatar picker no horizontal overflow');
+  for(const theme of ['light','dark']){
+   await page.evaluate(theme=>{document.documentElement.dataset.themeSurface='workspace';document.documentElement.dataset.theme=theme;},theme);
+   await page.screenshot({path:path.join(screenshotDirectory,'avatar-picker-'+theme+'-'+width+'.png'),fullPage:true,animations:'disabled'});
+  }
+  const png=await page.evaluate(()=>{
+   const canvas=document.createElement('canvas');canvas.width=canvas.height=128;
+   const ctx=canvas.getContext('2d');ctx.fillStyle='#126451';ctx.fillRect(0,0,128,128);
+   return canvas.toDataURL('image/png').split(',')[1];
+  });
+  const image={name:'geometry.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')};
+  await chooseAvatarFile(page,button,image);
+  await dialog.locator('.avatar-crop-stage canvas').waitFor();
+  for(const name of ['重置裁剪','取消','保存头像']){
+   const action=dialog.getByRole('button',{name,exact:true});
+   await action.scrollIntoViewIfNeeded();
+   const target=await action.evaluate(el=>{const r=el.getBoundingClientRect();return {width:r.width,height:r.height,hit:el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))};});
+   check(target.width>=44&&target.height>=44&&target.hit,width+'px '+name+' target >=44px and center reachable');
+  }
+  const zoom=dialog.getByRole('slider').first();await zoom.focus();await page.keyboard.press('ArrowRight');
+  const changed=Number(await zoom.inputValue());check(changed>1,width+'px keyboard crop changes zoom');
+  await dialog.getByLabel('选择头像图片').setInputFiles([]);
+  check(Number(await zoom.inputValue())===changed,width+'px cancelling selection preserves crop');
+  await chooseAvatarFile(page,button,{name:'empty.png',mimeType:'image/png',buffer:Buffer.alloc(0)});
+  await dialog.getByText('图片不能为空。',{exact:true}).waitFor();
+  check(Number(await zoom.inputValue())===changed&&await button.evaluate(el=>document.activeElement===el),width+'px invalid file retains crop and picker focus');
+  await chooseAvatarFile(page,button,image);
+  await page.waitForFunction(()=>document.querySelector('.avatar-crop-controls input[type=range]')?.value==='1');
+  check(await button.evaluate(el=>document.activeElement===el),width+'px same-file retry keeps picker focus');
+  await zoom.focus();await page.keyboard.press('ArrowRight');await dialog.getByRole('button',{name:'重置裁剪',exact:true}).focus();await page.keyboard.press('Space');
+  check(Number(await zoom.inputValue())===1,width+'px keyboard reset restores default crop');
+  check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),width+'px crop geometry no horizontal overflow');
+  await page.screenshot({path:path.join(screenshotDirectory,'avatar-crop-'+width+'.png'),fullPage:true,animations:'disabled'});
  }finally{await context.close();}
 }
 
@@ -115,6 +177,7 @@ async function main(){
   await verifyLayout(browser,2560,1440,false);
   await verifyLayout(browser,393,852,true);
   await verifyAvatarGestures(browser);
+  for(const width of [320,390,1440])await verifyAvatarPickerGeometry(browser,width);
   console.log('[result] '+checks+' checks passed');
  }finally{await browser.close();}
 }
