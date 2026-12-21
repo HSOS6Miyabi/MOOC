@@ -31,6 +31,7 @@ type Props={
  editorLabel?:string;
  filenameLabel?:string;
  addLabel?:string;
+ compactCollapsedToolbar?:boolean;
  createFile?:(files:JavaFile[],name?:string)=>JavaFile;
  toolbarActions?:ReactNode;
  editorFeedback?:ReactNode;
@@ -48,9 +49,10 @@ export function uniqueJavaFile(files:JavaFile[],preferred:string,makeContent:(na
  while(files.some(file=>file.name===name)){name=stem+suffix+'.java';suffix++;}
  return {name,content:makeContent(name)};
 }
-export default memo(function JavaFileWorkspace({navigationView,history,historyDisabled=false,courseFiles,scope,language="java",files,onChange,readOnly=false,allowRename=true,allowEmpty=false,limit=50,active=true,onActivate,onDeactivate,editorLabel=runtimes[language].name+' 源代码编辑器',filenameLabel='文件名',addLabel='新建',createFile,extraActions,focusDisabled=false,toolbarActions,editorFeedback,editorFeedbackRequireVisible=false}:Props){
+export default memo(function JavaFileWorkspace({navigationView,history,historyDisabled=false,courseFiles,scope,language="java",files,onChange,readOnly=false,allowRename=true,allowEmpty=false,limit=50,active=true,onActivate,onDeactivate,editorLabel=runtimes[language].name+' 源代码编辑器',filenameLabel='文件名',addLabel='新建',compactCollapsedToolbar=false,createFile,extraActions,focusDisabled=false,toolbarActions,editorFeedback,editorFeedbackRequireVisible=false}:Props){
  const [selected,setSelected]=useState(()=>Math.max(0,files.findIndex(f=>f.name===navigationView?.selected))),[prompt,setPrompt]=useState<{kind:'new'|'rename';original:string;name:string}|null>(null),[error,setError]=useState(''),[removed,setRemoved]=useState<{file:JavaFile;index:number}[]>([]);
  const index=Math.min(selected,Math.max(0,files.length-1)),file=files[index];
+ const compactCollapsed=compactCollapsedToolbar&&!active;
  const workspace=useRef<HTMLDivElement>(null),stage=useRef<HTMLDivElement>(null);
  const [focusMode,setFocusMode]=useState(false),[focusHeight,setFocusHeight]=useState<number>();
  const hasFile=!!file,focused=focusMode&&active&&hasFile;
@@ -230,7 +232,7 @@ export default memo(function JavaFileWorkspace({navigationView,history,historyDi
   {remote?.role==='reader'&&<div role="status">该实验正在另一标签页编辑。本页只读。 <button type="button" onClick={()=>remote.take()}>接管编辑</button></div>}
   {file&&remote&&state?.conflict&&remote.role==='writer'&&<div role="alert">已保留本页草稿，另一个标签页有不同版本。 <button type="button" onClick={()=>remote.choose(file.name,true)}>保留本页草稿</button> <button type="button" onClick={()=>{const text=state.canonical;remote.choose(file.name,false);if(text!==null)updateContent(text)}}>采用已确认版本</button></div>}
 {removed.length>0&&!groupReadOnly&&<div className="notice section-actions" role="status"><span>已移除 {removed.at(-1)!.file.name}</span><button type="button" className="text-button" disabled={files.length>=limit||files.some(file=>conflicts(file.name,removed.at(-1)!.file.name))} onClick={undoRemovedFile}>撤销移除</button></div>}
-  {(active||!readOnly)&&<div className="java-files-toolbar">
+  {(active||!readOnly||compactCollapsed&&files.length>0)&&<div className={compactCollapsed?'java-files-toolbar java-starter-collapsed':'java-files-toolbar'}>
    {((active&&files.length>0)||!localReadOnly)&&<div className="code-tabs" ref={tabStrip} role="group" aria-label={courseFiles?'代码文件':language==='java'?'Java 文件':runtimes[language].name+' 文件'}>
     {active&&files.map((item,i)=><div key={docId(item.name)} ref={index===i?selectedTab:undefined} className={index===i?'selected':''}>
      <button type="button" aria-pressed={index===i} title={item.name} onClick={()=>{setPrompt(null);setError('');setSelected(i);}}
@@ -244,6 +246,8 @@ export default memo(function JavaFileWorkspace({navigationView,history,historyDi
      aria-haspopup="dialog" aria-expanded={prompt?.kind==='new'} aria-controls={prompt?.kind==='new'?promptId:undefined}
      disabled={files.length>=limit} onClick={add}><Plus size={18} aria-hidden="true"/><span className="java-toolbar-button-text">{addLabel}</span></button>}
    </div>}
+   {compactCollapsed&&files.length>0&&<button type="button" className="secondary java-starter-edit" onClick={onActivate}>编辑源码（{files.length} 个文件）</button>}
+   {compactCollapsed&&files.length===0&&<span className="muted java-starter-empty">0 个文件</span>}
    {active&&(file||history&&!groupReadOnly)&&<div className="java-toolbar-actions">
     {!localReadOnly&&file&&toolbarActions}
     {history&&<CodeHistoryControls config={history} value={{files,entrypoint:files.some(item=>item.name===history.reset.entrypoint)?history.reset.entrypoint:undefined}}
@@ -282,7 +286,7 @@ export default memo(function JavaFileWorkspace({navigationView,history,historyDi
    </div>
    {onDeactivate&&<button type="button" className="text-button java-close-editor" onClick={onDeactivate}>收起代码编辑器</button>}
   </>}
-  {!active&&files.length>0&&<button type="button" className="secondary" onClick={onActivate}>编辑源码（{files.length} 个文件）</button>}
+  {!compactCollapsed&&!active&&files.length>0&&<button type="button" className="secondary" onClick={onActivate}>编辑源码（{files.length} 个文件）</button>}
   {active&&!file&&<p className="muted">{readOnly?'未提交代码。':'尚未添加源码文件。'}</p>}
   {!localReadOnly&&extraActions&&<div className="code-file-form">{extraActions}</div>}
  </div>;

@@ -1,0 +1,40 @@
+/* Member-entry layout only; keep the native editor and its keyboard resize grip. */
+.classroom-add-member-form {
+ display:grid;
+ gap:14px;
+ min-width:0;
+}
+.classroom-add-member-form .classroom-member-accounts,
+.classroom-add-member-form .plain-text-field { min-width:0; width:100%; }
+.classroom-add-member-form .plain-text-field > textarea {
+ width:100%; min-height:108px; resize:none; margin:0; box-sizing:border-box;
+}
+.classroom-add-member-form .classroom-member-accounts p {
+ margin:6px 0 0; line-height:1.5; font-size:13px; overflow-wrap:anywhere;
+}
+.classroom-add-member-form .classroom-member-actions {
+ display:flex; flex-wrap:wrap; gap:12px; align-items:flex-end;
+}
+.classroom-add-member-form .classroom-member-actions label {
+ flex:1 1 180px; min-width:0; max-width:320px; margin:0;
+}
+.classroom-add-member-form .classroom-member-actions select {
+ width:100%; min-width:0; min-height:49px; margin-top:6px; box-sizing:border-box;
+}
+.classroom-add-member-form .classroom-member-actions button {
+ min-height:49px; flex:0 0 auto; white-space:nowrap;
+}
+@media(max-width:560px) {
+ .classroom-add-member-form .classroom-member-actions label {max-width:none; flex:1 1 120px;}
+ .classroom-add-member-form .classroom-member-actions button {min-width:92px;}
+}
+.classroom-add-member-form .editor-height-grip {
+ width:76px; min-height:44px; margin:4px auto 0; border:1px solid var(--workspace-theme-border,#dde5ef);
+ background:var(--workspace-theme-field,#f6f8fc);
+}
+.classroom-add-member-form .editor-height-grip::before {
+ background:var(--workspace-theme-muted,#879ab1);
+}
+.classroom-add-member-form .editor-height-grip:focus-visible::before {
+ background:var(--workspace-theme-accent,#2563eb);
+}
