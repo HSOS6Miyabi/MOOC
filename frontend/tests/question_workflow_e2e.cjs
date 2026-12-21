@@ -98,9 +98,14 @@ async function scenario(browser,origin,width){
    const disclosure=editor.locator('.form-stage').filter({hasText:'题目附件与大小限制'});
    await disclosure.locator('summary').click();
    assert(await disclosure.getByLabel('选择附件',{exact:true}).isDisabled(),'same question attachments cannot start while runtime data is uploading');
+   const attachmentTarget=await disclosure.getByRole('button',{name:'选择附件',exact:true}).boundingBox();assert(attachmentTarget&&attachmentTarget.height>=44&&attachmentTarget.width>=44,'attachment chooser target is at least 44px');
    assert(await editor.getByLabel('题型',{exact:true}).isDisabled());
    await editor.getByRole('button',{name:'查看运行资料',exact:true}).click();
    await region.getByRole('status').filter({hasText:'synthetic.txt'}).waitFor();
+   const visibleCancel=region.getByRole('button',{name:'取消运行资料上传',exact:true});await visibleCancel.scrollIntoViewIfNeeded();
+   const cancelBox=await visibleCancel.boundingBox();assert(cancelBox&&cancelBox.height>=44&&cancelBox.width>=44,'runtime upload cancel has a 44px target: '+JSON.stringify(cancelBox));
+   const visibleStatus=region.getByRole('status').filter({hasText:'synthetic.txt'}),statusBox=await visibleStatus.boundingBox();assert(statusBox&&statusBox.y>=0&&statusBox.y+statusBox.height<=page.viewportSize().height,'runtime upload status visible with cancel: '+JSON.stringify(statusBox));
+   const hit=await visibleCancel.evaluate(button=>{const r=button.getBoundingClientRect();const target=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);return !!target&&button.contains(target);});assert(hit,'runtime upload cancel is not covered by save footer');
    await capture('runtime-data-uploading');
    await tab('判题与用例').click();releaseData();
    await editor.getByText('合成运行资料上传错误',{exact:true}).first().waitFor();
@@ -119,6 +124,7 @@ async function scenario(browser,origin,width){
    await region.getByRole('link',{name:'success.txt',exact:true}).waitFor();
    assert.deepEqual(Buffer.from(dataPosts.find(p=>p.name==='success.txt').base64,'base64'),raw,'runtime data preserves original bytes');
    await capture('runtime-data-completed');
+   assert(await save.isEnabled());const saveHit=await save.evaluate(button=>{const r=button.getBoundingClientRect();const target=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);return !!target&&button.contains(target);});assert(saveHit,'save remains reachable after upload');
    await region.getByRole('button',{name:'移除 success.txt',exact:true}).click();
    assert.equal(await region.getByRole('link',{name:'success.txt',exact:true}).count(),0);
   }
