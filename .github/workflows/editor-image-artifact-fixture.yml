@@ -1,0 +1,100 @@
+name: Verify final editor analysis image artifacts
+on:
+  push:
+    branches: [dot/verify-sc-editor-images-7a6f38b]
+permissions:
+  contents: read
+jobs:
+  final-editor-images:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify fixed product contexts and configure isolated builder
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --quiet 7a6f38b496c51153a49b77a829d931c79c1bc065 HEAD -- deploy/editor-analysis deploy/windows-judge
+          mkdir -p .local/editor-image-artifacts
+          {
+            echo "checkout=$(git rev-parse HEAD)"
+            echo "candidate=7a6f38b496c51153a49b77a829d931c79c1bc065"
+            echo "analysis_tree=$(git rev-parse HEAD:deploy/editor-analysis)"
+            echo "runtime_tree=$(git rev-parse HEAD:deploy/windows-judge)"
+          } | tee .local/editor-image-artifacts/source-contexts.txt
+          docker buildx create --name sc-editor-artifact-fixture --driver docker-container --use
+          docker buildx inspect --bootstrap
+      - name: Build and verify immutable gateway and worker OCI artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$PWD/.local/editor-image-artifacts"
+          for target in gateway worker; do
+            tag="smartcourse/editor-$target:isolated-7a6f38b"
+            docker buildx build --platform linux/amd64 --target "$target" \
+              --build-context runtime=deploy/windows-judge --provenance=false --sbom=false \
+              --tag "$tag" --output type=docker --output "type=oci,dest=$out/$target.oci.tar" \
+              --metadata-file "$out/$target-build.json" deploy/editor-analysis
+            local_id="$(docker image inspect --format '{{.Id}}' "$tag")"
+            python3 tests/editor-image-artifact-verify.py "$out/$target.oci.tar" "$local_id" "$target" > "$out/$target-digests.json"
+            cat "$out/$target-digests.json"
+            (cd "$out"; sha256sum "$target.oci.tar" > "$target-archive.sha256")
+          done
+      - name: Run ordinary synthetic static diagnostics using actual image contents
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$PWD/.local/editor-image-artifacts"
+          work="$RUNNER_TEMP/editor-image-static-fixture"
+          mkdir -p "$work"
+          cid="$(docker create --network none smartcourse/editor-gateway:isolated-7a6f38b)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          docker cp "$cid:/srv/editor/gateway.py" "$work/gateway.py"
+          cmp "$work/gateway.py" deploy/editor-analysis/gateway.py
+          docker rm "$cid" >/dev/null
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+            --entrypoint python smartcourse/editor-gateway:isolated-7a6f38b -I -c \
+            'import ast,pathlib,aiohttp; ast.parse(pathlib.Path("/srv/editor/gateway.py").read_text()); print("PASS packaged gateway source and dependencies")'
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+            --tmpfs /tmp:rw,nosuid,nodev,noexec,size=2g,mode=1777 \
+            --mount "type=bind,src=$work/gateway.py,dst=/srv/editor/gateway.py,readonly" \
+            --mount "type=bind,src=$PWD/deploy/editor-analysis/test_python_diagnostics_ws.py,dst=/srv/editor/test_python_diagnostics_ws.py,readonly" \
+            --entrypoint python smartcourse/editor-worker:isolated-7a6f38b \
+            -B /srv/editor/test_python_diagnostics_ws.py | tee "$out/static-diagnostics.txt"
+          printf '%s\n' 'Static fixture runs packaged worker and extracted verified gateway source together on isolated loopback, not a deployed two-container topology.' > "$out/acceptance-scope.txt"
+      - name: Retain gateway OCI artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: editor-gateway-oci-7a6f38b
+          path: |
+            .local/editor-image-artifacts/gateway.oci.tar
+            .local/editor-image-artifacts/gateway-archive.sha256
+            .local/editor-image-artifacts/gateway-build.json
+            .local/editor-image-artifacts/gateway-digests.json
+            .local/editor-image-artifacts/source-contexts.txt
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 7
+          compression-level: 0
+      - name: Retain worker OCI artifact and diagnostic result
+        uses: actions/upload-artifact@v6
+        with:
+          name: editor-worker-oci-7a6f38b
+          path: |
+            .local/editor-image-artifacts/worker.oci.tar
+            .local/editor-image-artifacts/worker-archive.sha256
+            .local/editor-image-artifacts/worker-build.json
+            .local/editor-image-artifacts/worker-digests.json
+            .local/editor-image-artifacts/source-contexts.txt
+            .local/editor-image-artifacts/static-diagnostics.txt
+            .local/editor-image-artifacts/acceptance-scope.txt
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 7
+          compression-level: 0
+      - name: Remove isolated builder
+        if: always()
+        run: docker buildx rm sc-editor-artifact-fixture || true
