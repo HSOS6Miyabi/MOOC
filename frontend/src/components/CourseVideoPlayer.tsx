@@ -3,6 +3,7 @@ import {request} from '../lib/api';
 import {waitForJobEvents} from '../lib/jobStatus';
 import {mediaRetryPosition,retryAssetMedia} from '../lib/assetMedia';
 import AdaptiveVideo from './AdaptiveVideo';
+import {ResizableCourseVideo} from './EmbeddedViewportResize';
 import {ErrorMessage} from './ui';
 
 type Compatibility={status:string;url?:string};
@@ -71,6 +72,7 @@ const CourseVideoPlayer=forwardRef<HTMLVideoElement,Props>(function CourseVideoP
   }
  }
  return <>
+  <ResizableCourseVideo label={title?title+'视频高度':'调整视频高度'}>
   <AdaptiveVideo ref={element} className="course-video" controls playsInline crossOrigin="anonymous" aria-label={title}
    preload={showReload?'none':undefined} src={src} revision={revision} codec={src===assetSrc(assetId)?codec:undefined}
    onPlaybackError={last=>{if(last!==null)position.current=last;setFailed(true);}}
@@ -85,6 +87,7 @@ const CourseVideoPlayer=forwardRef<HTMLVideoElement,Props>(function CourseVideoP
    {subtitleId&&<track kind="subtitles" srcLang="zh" label="课程字幕" src={assetSrc(subtitleId)}
     onError={event=>retryAssetMedia(event.currentTarget)} default/>}
   </AdaptiveVideo>
+  </ResizableCourseVideo>
   <div className="video-controls">
    <label>播放速度<select aria-label="播放速度" value={rate} onChange={event=>{
     const next=Number(event.target.value);setRate(next);if(element.current)element.current.playbackRate=next;

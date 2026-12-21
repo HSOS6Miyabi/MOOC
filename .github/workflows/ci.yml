@@ -997,6 +997,12 @@ jobs:
           SMARTCOURSE_AUTHOR_SCREENSHOTS: ${{ github.workspace }}/.local/ui-visual/course-upload-author
         working-directory: frontend
         run: node tests/course_blocks_author_e2e.cjs
+      - name: Verify embedded course display height and document footer
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_EMBED_HEIGHT_SCREENSHOT_DIR: ${{ github.workspace }}/.local/ui-visual/embedded-heights
+        working-directory: frontend
+        run: node tests/embedded_viewport_resize_e2e.cjs
       - name: Verify existing Markdown image upload encoding, retry and cancel
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright

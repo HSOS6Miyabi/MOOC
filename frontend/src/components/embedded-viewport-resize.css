@@ -1,0 +1,19 @@
+.embedded-height-grip{display:grid;place-items:center;min-height:24px;cursor:ns-resize;touch-action:none;user-select:none;background:var(--embedded-grip-surface,#f6f8fc);border:1px solid var(--line,#dde5ef);border-radius:0 0 6px 6px;box-sizing:border-box;width:100%}
+.embedded-height-grip>span{width:46px;height:4px;border-radius:4px;background:var(--embedded-grip-mark,#879ab1)}
+.embedded-height-grip:is(:hover,:focus-visible,:active)>span{background:var(--workspace-theme-accent,#2563eb)}
+.embedded-height-grip:focus-visible{outline:2px solid var(--workspace-theme-accent,#2563eb);outline-offset:-2px}
+@media(pointer:coarse),(max-width:760px){.embedded-height-grip{min-height:44px}}
+:root[data-theme-surface=workspace][data-theme=dark] .embedded-height-grip{--embedded-grip-surface:var(--workspace-theme-raised,#252c38);--embedded-grip-mark:#879ab1}
+.pdf-viewer .pdf-page,.worksheet-preview .table-scroll{box-sizing:border-box}
+.embedded-video-frame{margin-block:20px;min-width:0;width:100%}
+.embedded-video-viewport{min-width:0;width:100%;display:flow-root}
+.embedded-video-viewport .course-video{display:block;margin-block:0;object-fit:contain}
+.embedded-video-viewport.embedded-video-custom .course-video{height:var(--embedded-video-height);max-height:none;width:100%;object-fit:contain}
+.course-original-link{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;min-height:44px;max-width:100%;vertical-align:middle}
+.course-original-link svg{flex:none}
+
+.pdf-viewer .pdf-page{scrollbar-gutter:stable}
+:root[data-theme-surface=workspace][data-theme=dark] .worksheet-preview td{background:var(--workspace-theme-field,Canvas);color:var(--workspace-theme-text,CanvasText);border-color:var(--workspace-theme-border)}
+:root[data-theme-surface=workspace][data-theme=dark] .worksheet-preview .worksheet-cell-value{color:var(--workspace-theme-accent,LinkText)}
+:root[data-theme-surface=workspace][data-theme=dark] .pdf-viewer .pdf-search-results{background:var(--workspace-theme-surface,Canvas);color:var(--workspace-theme-text,CanvasText)}
+:root[data-theme-surface=workspace][data-theme=dark] .pdf-viewer .pdf-search-results .text-button{color:var(--workspace-theme-text,CanvasText)}
