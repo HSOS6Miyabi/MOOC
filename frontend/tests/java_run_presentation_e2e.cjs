@@ -239,7 +239,33 @@ async function studentImport(browser,base,width,artifactDir,restricted=false){
    await page.evaluate(()=>{const e=document.querySelector('.lab-layout');window.scrollTo(0,Math.max(0,e.getBoundingClientRect().top+scrollY+40));});
    const navigator=page.getByRole('button',{name:/切换题目/});await navigator.waitFor({state:'visible'});
    const n=await navigator.boundingBox();assert(n&&n.y>=0&&n.y+n.height<=820&&n.width<=width,'mobile floating navigator stays reachable while reading');
-   await navigator.click();await page.getByRole('dialog',{name:'选择实验题目'}).waitFor();await page.getByRole('dialog',{name:'选择实验题目'}).getByRole('button',{name:'关闭',exact:true}).click();
+   const sheet=page.getByRole('dialog',{name:'选择实验题目'});
+   await navigator.click();await sheet.waitFor();
+   await sheet.evaluate(d=>{window.__ordinaryNavClosed=false;d.addEventListener('close',()=>{window.__ordinaryNavClosed=true;},{once:true});});
+   await sheet.getByRole('button',{name:'关闭',exact:true}).click();await page.waitForFunction(()=>window.__ordinaryNavClosed===true);
+   assert(await navigator.evaluate(el=>document.activeElement===el),'ordinary navigation close restores the original trigger');
+   await navigator.press('Enter');await sheet.waitFor();
+   await sheet.evaluate(d=>{window.__ordinaryNavClosed=false;d.addEventListener('close',()=>{window.__ordinaryNavClosed=true;},{once:true});});
+   await page.keyboard.press('Escape');await page.waitForFunction(()=>window.__ordinaryNavClosed===true);
+   assert(await navigator.evaluate(el=>document.activeElement===el),'ordinary navigation Escape restores the original trigger');
+   await navigator.press('Enter');await sheet.waitFor();
+   await page.evaluate(()=>{const d=document.querySelector('.lab-question-nav dialog'),trigger=document.querySelector('.lab-mobile-nav');
+    window.__ordinaryNavClosed=false;d.addEventListener('close',()=>{window.__ordinaryNavClosed=true;},{once:true});d.close();trigger.blur();
+   });
+   await page.waitForFunction(()=>window.__ordinaryNavClosed===true);
+   assert(await navigator.evaluate(el=>document.activeElement===el),'ordinary navigation restores the trigger if no other control owns focus');
+   await navigator.press('Enter');await sheet.waitFor();
+   // Native close restores focus synchronously, but its close event is delivered later.
+   // Keep the new ordinary picker focus when the user moves there during that gap.
+   await page.evaluate(()=>{const d=document.querySelector('.lab-question-nav dialog'),target=document.querySelector('.java-import-actions .upload-picker-button');
+    window.__ordinaryNavFocusRace=null;let immediate=false;
+    d.addEventListener('close',()=>requestAnimationFrame(()=>{window.__ordinaryNavFocusRace={immediate,final:document.activeElement===target,activeClass:typeof document.activeElement?.className==='string'?document.activeElement.className:''};}),{once:true});
+    d.close();target.focus();immediate=document.activeElement===target;
+   });
+   await page.waitForFunction(()=>window.__ordinaryNavFocusRace!==null);
+   const navRace=await page.evaluate(()=>window.__ordinaryNavFocusRace);
+   await page.screenshot({path:path.join(artifactDir,'student-import-'+width+'-nav-close-focus.png'),animations:'disabled'});
+   assert(navRace.immediate&&navRace.final,'late ordinary navigation close must not steal the picker focus: '+JSON.stringify(navRace));
   }
   const fixture={name:'Main.java',mimeType:'text/plain',buffer:Buffer.from(imported.content)};
   const chooseButton=page.getByRole('button',{name:'导入 .java / ZIP',exact:true});
