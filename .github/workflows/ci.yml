@@ -940,6 +940,12 @@ jobs:
           SMARTCOURSE_ADMIN_TOKEN: smartcourse-development-admin-token-2026
           SMARTCOURSE_BROWSER_MEDIA_RESULT: ${{ github.workspace }}/.local/browser-media-e2e.json
         run: node frontend/tests/browser_media_e2e.cjs
+      - name: Verify native editor hint preferences and latency
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_EDITOR_ARTIFACT_DIR: ${{ github.workspace }}/.local/ui-visual/editor-hints
+        working-directory: frontend
+        run: node tests/editor_preferences_e2e.cjs
       - name: Create isolated full-flow fixture
         shell: pwsh
         run: ./frontend/tests/setup_ui_final_e2e.ps1 -DatabaseUrl $env:DATABASE_URL -Origin 'http://localhost:5174'
