@@ -946,6 +946,12 @@ jobs:
           SMARTCOURSE_EDITOR_ARTIFACT_DIR: ${{ github.workspace }}/.local/ui-visual/editor-hints
         working-directory: frontend
         run: node tests/editor_preferences_e2e.cjs
+      - name: Verify administrator compound UTC date filters and CSV
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual/admin-date-filters
+        working-directory: frontend
+        run: node tests/admin_date_filters_e2e.cjs
       - name: Create isolated full-flow fixture
         shell: pwsh
         run: ./frontend/tests/setup_ui_final_e2e.ps1 -DatabaseUrl $env:DATABASE_URL -Origin 'http://localhost:5174'

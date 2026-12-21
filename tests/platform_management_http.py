@@ -190,6 +190,47 @@ def verify_scheduled_tasks_and_priorities(api, student, suffix):
         sql(f"DELETE FROM jobs WHERE id IN ('{first}','{second}','{completed}')")
 
 
+def verify_admin_date_filters(api, admin, student, suffix):
+    """Real isolated API/PG regression; fixtures occupy only a unique synthetic future day."""
+    prefix = suffix[:8]
+    ids = [f"{prefix}-0000-4000-8000-{i:012d}" for i in range(1, 7)]
+    audit_ids = [str(uuid.uuid4()) for _ in range(4)]
+    times = ["2040-06-14 23:59:59.999999+00", "2040-06-15 00:00:00+00",
+             "2040-06-15 23:59:59.999999+00", "2040-06-16 00:00:00+00"]
+    action = "fixture_admin_date_" + suffix
+    job_rows = [(ids[i], times[i], 0, "document") for i in range(4)] + [
+        (ids[4], times[1], 1, "document"), (ids[5], times[1], 0, "video")]
+    job_values = ",".join(
+        f"('{rid}','{kind}','{{}}','completed','{student}',0,'2040-06-01T00:00:00Z','{ts}', '{ts}',{priority})"
+        for rid, ts, priority, kind in job_rows)
+    audit_values = ",".join(
+        f"('{rid}','{admin}','{action}','{{}}','{ts}')"
+        for rid, ts in zip(audit_ids, times))
+    date = "date_from=2040-06-15&date_to=2040-06-15"
+    try:
+        sql(f"""INSERT INTO jobs(id,kind,payload,status,owner_id,progress,created_at,updated_at,available_at,priority) VALUES {job_values};
+                 INSERT INTO audit_log(id,actor_id,action,details,created_at) VALUES {audit_values};""")
+        jq = f"/admin/jobs?search={prefix}&filter=completed&secondary_filter=document&priority=0&sort=updated&direction=asc"
+        aq = f"/admin/audit?search={action}&secondary_filter={action}&sort=created&direction=asc"
+        for path, expected_ids in ((jq, ids[:4]), (aq, audit_ids)):
+            api("student", "GET", path + "&" + date, 403)
+            api("admin", "GET", path + "&date_from=2040-06-16&date_to=2040-06-15", 400)
+            one = api("admin", "GET", path + "&date_from=2040-06-15")
+            check(one["total"] == 3 and {r["id"] for r in one["items"]} == set(expected_ids[1:]), "one-sided UTC lower boundary")
+            other = api("admin", "GET", path + "&date_to=2040-06-15")
+            check(other["total"] == 3 and {r["id"] for r in other["items"]} == set(expected_ids[:3]), "one-sided UTC upper boundary")
+            for page in (1, 2):
+                result = api("admin", "GET", path + "&" + date + f"&page={page}&page_size=1")
+                check(result["total"] == 2 and [r["id"] for r in result["items"]] == [expected_ids[page]], "compound time range count and stable paginated row")
+            empty = api("admin", "GET", path + "&date_from=2040-06-17")
+            check(empty["total"] == 0 and empty["items"] == [], "empty interval")
+        filtered = api("admin", "GET", f"/admin/audit?secondary_filter={action}&" + date)
+        check(filtered["total"] == 2, "audit no-search fast count tracks date predicate")
+    finally:
+        sql("DELETE FROM jobs WHERE id IN (" + ",".join(f"'{rid}'" for rid in ids) + ");"
+            "DELETE FROM audit_log WHERE id IN (" + ",".join(f"'{rid}'" for rid in audit_ids) + ");")
+
+
 def main():
     suffix = uuid.uuid4().hex
     admin, teacher, student, outsider, classroom, course, item = [str(uuid.uuid4()) for _ in range(7)]
@@ -217,6 +258,7 @@ def main():
     def api(role, method, path, expected=200, data=None):
         return request(method, path, expected, cookie=cookies[role], data=data, origin=ORIGIN)
     verify_scheduled_tasks_and_priorities(api, student, suffix)
+    verify_admin_date_filters(api, admin, student, suffix)
     grade_path = f"/classes/{classroom}/grade-calculation"
     smtp_path = "/admin/smtp"
     ai_path = "/admin/ai-management"
