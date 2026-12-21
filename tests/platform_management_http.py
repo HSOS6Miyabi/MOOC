@@ -190,6 +190,17 @@ def verify_scheduled_tasks_and_priorities(api, student, suffix):
         sql(f"DELETE FROM jobs WHERE id IN ('{first}','{second}','{completed}')")
 
 
+def verify_malformed_utc_day_pair(api, endpoint, valid_day):
+    """Malformed day syntax and impossible calendar dates must fail on either bound."""
+    from urllib.parse import urlencode
+    separator = "&" if "?" in endpoint else "?"
+    for invalid in ("not-a-date", "2041-02-29"):
+        for params in ({"date_from": invalid, "date_to": valid_day},
+                       {"date_from": valid_day, "date_to": invalid}):
+            # Axum can reject malformed dates before the endpoint JSON handler.
+            body = api("admin", "GET", endpoint + separator + urlencode(params), 400, decode_json=False)
+            check(bool(body), "malformed UTC day rejected before list query")
+
 def verify_admin_date_filters(api, admin, student, suffix):
     """Real isolated API/PG regression; fixtures occupy only a unique synthetic future day."""
     prefix = suffix[:8]
@@ -215,6 +226,7 @@ def verify_admin_date_filters(api, admin, student, suffix):
         for path, expected_ids in ((jq, ids[:4]), (aq, audit_ids)):
             api("student", "GET", path + "&" + date, 403)
             api("admin", "GET", path + "&date_from=2040-06-16&date_to=2040-06-15", 400)
+            verify_malformed_utc_day_pair(api, path, '2040-06-15')
             one = api("admin", "GET", path + "&date_from=2040-06-15")
             check(one["total"] == 3 and {r["id"] for r in one["items"]} == set(expected_ids[1:]), "one-sided UTC lower boundary")
             other = api("admin", "GET", path + "&date_to=2040-06-15")
@@ -259,6 +271,7 @@ def verify_ai_call_dates(api, suffix):
         for invalid in ("&date_from=2000-06-15", "&date_from=2000-06-16&date_to=2000-06-15",
                         "&date_from=2000-01-01&date_to=2000-12-31"):
             api("admin", "GET", endpoint + invalid, 400)
+        verify_malformed_utc_day_pair(api, endpoint, '2000-06-15')
         maximum = api("admin", "GET", endpoint + "&date_from=2000-01-01&date_to=2000-12-30")
         check(maximum["total"] == 6, "365 inclusive UTC days allow older retained records")
         for page in (1, 2):
@@ -332,6 +345,7 @@ def verify_scheduler_run_dates(api, suffix):
             items = api("admin", "GET", path + query + "&result=" + result)["items"]
             check(len(items) == 1 and items[0]["succeeded"] is value, "scheduler history compound date and result")
         api("admin", "GET", path + "?date_from=2040-06-16&date_to=2040-06-15", 400)
+        verify_malformed_utc_day_pair(api, path, day)
         api("admin", "GET", path + "?result=unknown", 400)
         api("student", "GET", path + query, 403)
         role = api("admin", "POST", "/admin/roles", data={"name": "Scheduler date read " + suffix, "permissions": ["system.jobs.read"]})["id"]
