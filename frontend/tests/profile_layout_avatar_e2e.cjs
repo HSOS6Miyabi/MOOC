@@ -130,8 +130,28 @@ async function verifyAvatarPickerGeometry(browser,width){
    const ctx=canvas.getContext('2d');ctx.fillStyle='#126451';ctx.fillRect(0,0,128,128);
    return canvas.toDataURL('image/png').split(',')[1];
   });
-  await dialog.getByLabel('选择头像图片').setInputFiles({name:'geometry.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});
+  const image={name:'geometry.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')};
+  await button.focus();
+  const chooser=page.waitForEvent('filechooser');await page.keyboard.press('Enter');await (await chooser).setFiles(image);
   await dialog.locator('.avatar-crop-stage canvas').waitFor();
+  for(const name of ['重置裁剪','取消','保存头像']){
+   const action=dialog.getByRole('button',{name,exact:true});
+   await action.scrollIntoViewIfNeeded();
+   const target=await action.evaluate(el=>{const r=el.getBoundingClientRect();return {width:r.width,height:r.height,hit:el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))};});
+   check(target.width>=44&&target.height>=44&&target.hit,width+'px '+name+' target >=44px and center reachable');
+  }
+  const zoom=dialog.getByRole('slider').first();await zoom.focus();await page.keyboard.press('ArrowRight');
+  const changed=Number(await zoom.inputValue());check(changed>1,width+'px keyboard crop changes zoom');
+  await dialog.getByLabel('选择头像图片').setInputFiles([]);
+  check(Number(await zoom.inputValue())===changed,width+'px cancelling selection preserves crop');
+  await button.focus();const invalid=page.waitForEvent('filechooser');await page.keyboard.press('Enter');await (await invalid).setFiles({name:'empty.png',mimeType:'image/png',buffer:Buffer.alloc(0)});
+  await dialog.getByText('图片不能为空。',{exact:true}).waitFor();
+  check(Number(await zoom.inputValue())===changed&&await button.evaluate(el=>document.activeElement===el),width+'px invalid file retains crop and picker focus');
+  await button.focus();const retry=page.waitForEvent('filechooser');await page.keyboard.press('Enter');await (await retry).setFiles(image);
+  await page.waitForFunction(()=>document.querySelector('.avatar-crop-controls input[type=range]')?.value==='1');
+  check(await button.evaluate(el=>document.activeElement===el),width+'px same-file retry keeps picker focus');
+  await zoom.focus();await page.keyboard.press('ArrowRight');await dialog.getByRole('button',{name:'重置裁剪',exact:true}).focus();await page.keyboard.press('Space');
+  check(Number(await zoom.inputValue())===1,width+'px keyboard reset restores default crop');
   check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),width+'px crop geometry no horizontal overflow');
   await page.screenshot({path:path.join(screenshotDirectory,'avatar-crop-'+width+'.png'),fullPage:true,animations:'disabled'});
  }finally{await context.close();}
