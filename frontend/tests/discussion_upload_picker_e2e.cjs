@@ -71,6 +71,19 @@ async function main(){
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
    for(const theme of ['light','dark']){
     await page.evaluate(theme=>{document.documentElement.dataset.themeSurface='workspace';document.documentElement.dataset.theme=theme;},theme);
+    const contrast=await page.evaluate(()=>{
+     const rgba=value=>{const canvas=document.createElement('canvas');canvas.width=canvas.height=1;const ctx=canvas.getContext('2d',{willReadFrequently:true});ctx.fillStyle=value;ctx.fillRect(0,0,1,1);return [...ctx.getImageData(0,0,1,1).data].map((n,i)=>i===3?n/255:n);};
+     const blend=(top,bottom)=>top.slice(0,3).map((n,i)=>n*top[3]+bottom[i]*(1-top[3])).concat(1);
+     const luminance=rgb=>rgb.slice(0,3).map(n=>{const v=n/255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;}).reduce((sum,n,i)=>sum+n*[.2126,.7152,.0722][i],0);
+     return [...document.querySelectorAll('.discussion-quality-option span,.discussion-quality-option small')].map(el=>{
+      const ancestors=[];for(let a=el;a;a=a.parentElement)ancestors.unshift(a);
+      const background=ancestors.reduce((acc,a)=>blend(rgba(getComputedStyle(a).backgroundColor),acc),[255,255,255,1]);
+      const foreground=blend(rgba(getComputedStyle(el).color),background),a=luminance(foreground),b=luminance(background);
+      return {text:el.textContent,foreground:foreground.slice(0,3),background:background.slice(0,3),ratio:(Math.max(a,b)+.05)/(Math.min(a,b)+.05)};
+     });
+    });
+    assert.equal(contrast.length,2);for(const result of contrast)assert.ok(result.ratio>=4.5,`image quality contrast ${width}/${theme}: ${JSON.stringify(result)}`);
+    console.log(`DISCUSSION_QUALITY_CONTRAST ${width}/${theme} ${JSON.stringify(contrast)}`);
     await page.screenshot({path:path.join(output,'discussion-picker-'+theme+'-'+width+'.png'),fullPage:true,animations:'disabled'});
    }
    await page.evaluate(()=>{document.documentElement.dataset.theme='light';});
