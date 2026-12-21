@@ -558,7 +558,7 @@ async fn run_worker(
         },
     );
     let claim_sql = format!(
-        "UPDATE jobs SET status='running',progress=0,error=NULL,lease_id=$1,locked_at=now(),heartbeat_at=now(),tries=tries+1,updated_at=now() WHERE id=({eligible_claim} FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING id,kind,payload"
+        "UPDATE jobs SET status='running',progress=0,error=NULL,judge_failure_reason=NULL,lease_id=$1,locked_at=now(),heartbeat_at=now(),tries=tries+1,updated_at=now() WHERE id=({eligible_claim} FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING id,kind,payload"
     );
     let visible_sql = format!("{eligible_claim} LIMIT 1");
     tracing::info!(%role, "worker event listener started");
@@ -780,6 +780,7 @@ async fn recover_expired_jobs(app: &App) -> anyhow::Result<()> {
             &payload,
             "执行进程中断，等待重试",
             true,
+            None,
         )
         .await
         {
@@ -797,6 +798,7 @@ async fn record_failure(
     payload: &Value,
     message: &str,
     expired: bool,
+    judge_failure_reason: Option<i16>,
 ) -> anyhow::Result<()> {
     let mut tx = app.db.begin().await?;
     if expired {
@@ -836,6 +838,7 @@ async fn record_failure(
     let status: Option<String> = sqlx::query_scalar(
         "UPDATE jobs SET status=CASE WHEN $4 OR tries>=3 THEN 'failed' ELSE 'queued' END,
          error=CASE WHEN $5 AND tries>=3 THEN '执行进程多次中断，任务执行失败' ELSE $3 END,
+         judge_failure_reason=CASE WHEN $4 OR tries>=3 THEN $6 ELSE NULL END,
          log=RIGHT(COALESCE(log,'')||E'\\nerror='||$3,16000),
          available_at=CASE WHEN $5 OR $4 THEN now() ELSE now()+interval '20 seconds' END,
          lease_id=CASE WHEN $5 THEN NULL ELSE lease_id END,
@@ -851,6 +854,7 @@ async fn record_failure(
     .bind(message.chars().take(2000).collect::<String>())
     .bind(non_retryable)
     .bind(expired)
+    .bind(judge_failure_reason)
     .fetch_optional(&mut *tx)
     .await?;
     if status.as_deref() == Some("failed") {
@@ -1052,8 +1056,31 @@ async fn execute(
         }
         Err(error) => {
             tracing::warn!(%id,%error,"background processing failed");
-            let message = error.to_string();
-            record_failure(&app, id, Some(lease), &kind, &payload, &message, false).await?;
+            let reason = match kind.as_str() {
+                "judge" | "java_run" | "teacher_trial" => {
+                    crate::judging::infrastructure_failure(&error)
+                }
+                _ => None,
+            };
+            let message = if error.is::<crate::judging::InfrastructureFailure>() {
+                error
+                    .chain()
+                    .nth(1)
+                    .map_or_else(|| error.to_string(), ToString::to_string)
+            } else {
+                error.to_string()
+            };
+            record_failure(
+                &app,
+                id,
+                Some(lease),
+                &kind,
+                &payload,
+                &message,
+                false,
+                reason.map(|reason| reason as i16),
+            )
+            .await?;
         }
     }
     Ok(())

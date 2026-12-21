@@ -1182,10 +1182,39 @@ async (sourcePage, capture = async () => {}) => {
   await student.getByRole('tab', { name: '作业与考试' }).click();
   await student.waitForFunction(title => document.body.innerText.includes(title), homeworkName);
   await capture(student, '30-assessments-list');
-  const attemptStartPromise = student.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/assessments/${result.ids.homeworkId}/start`);
-  await student.getByRole('button', { name: '开始或继续作答' }).click();
-  const attemptStartResponse = await attemptStartPromise;
-  result.ids.homeworkAttemptId = (await attemptStartResponse.json()).attempt_id;
+  // Let the real transaction commit, but withhold the first response from Chromium.
+  // The 15 s deadline is real elapsed time; the history read must not re-POST.
+  async function startAfterLostResponse(assessmentId, name){
+    const pathname = `/api/v1/assessments/${assessmentId}/start`;
+    const matches = url => url.pathname === pathname;
+    let postCount = 0, first;
+    const intercept = async route => {
+      if (route.request().method() !== 'POST') return route.continue();
+      postCount++;
+      if (postCount !== 1) return route.continue();
+      first = await (await route.fetch({maxRetries:0})).json();
+      // The fetch reached the server; deliberately do not fulfill this browser request.
+    };
+    await student.route(matches, intercept);
+    try{
+      await student.getByRole('button', {name,exact:true}).click();
+      const recover=student.getByRole('button',{name:'继续已开始的作答',exact:true});
+      await recover.waitFor({state:'visible',timeout:35000});
+      check(`${name}: authoritative history after real timeout, no automatic repeat`,
+        postCount === 1 && Boolean(first?.attempt_id),{postCount});
+      const retry=student.waitForResponse(response=>response.request().method()==='POST'&&matches(new URL(response.url())));
+      await recover.click();
+      const response=await retry;
+      const value=await response.json();
+      check(`${name}: explicit recovery resumes the identical server attempt`,
+        response.ok()&&postCount===2&&value.attempt_id===first?.attempt_id&&value.resumed===true,
+        {postCount,status:response.status()});
+      return value.attempt_id;
+    } finally {
+      await student.unroute(matches,intercept);
+    }
+  }
+  result.ids.homeworkAttemptId=await startAfterLostResponse(result.ids.homeworkId,'开始或继续作答');
   await student.setViewportSize({ width: 390, height: 844 });
   await student.locator('.java-answer .shared-code-editor').scrollIntoViewIfNeeded();
   await student.locator('.cm-content').waitFor({ state: 'visible' });
@@ -1642,7 +1671,24 @@ async (sourcePage, capture = async () => {}) => {
   });
   await teacher.getByLabel('开始时间').fill(startAt);
   await teacher.getByLabel('统一结束时间').fill(endAt);
-  await teacher.getByLabel('安全考试名单导入').fill(config.users.student.studentNo);
+  const rosterInput=teacher.getByLabel('读取名单文件',{exact:true});
+  const rosterButton=teacher.getByRole('button',{name:'读取名单文件',exact:true});
+  check('teacher roster native file accept is unchanged',await rosterInput.getAttribute('accept')==='.txt,.csv,text/plain,text/csv');
+  const rosterChooser=teacher.waitForEvent('filechooser');
+  await rosterButton.click();
+  await (await rosterChooser).setFiles({name:'fixture-roster.txt',mimeType:'text/plain',buffer:Buffer.from(String(config.users.student.studentNo))});
+  await teacher.waitForFunction(studentNo=>document.querySelector('textarea[aria-label="安全考试名单导入"]')?.value===String(studentNo),config.users.student.studentNo);
+  check('teacher roster selection reads the local text and clears the native selection',await rosterInput.inputValue()==='');
+  const beforeRosterViewport=teacher.viewportSize();
+  for(const width of [320,390,1440]){
+    await teacher.setViewportSize({width,height:width===1440?900:844});
+    await rosterButton.scrollIntoViewIfNeeded();
+    const box=await rosterButton.boundingBox();
+    check('teacher roster picker touch target '+width,Boolean(box&&box.height>=44),box);
+    check('teacher roster picker does not overflow '+width,await teacher.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    await capture(teacher,'roster-picker-'+width);
+  }
+  await teacher.setViewportSize(beforeRosterViewport);
   await teacher.getByRole('button', { name: '校验并导入名单' }).click();
   await teacher.waitForFunction(() => document.body.innerText.includes('已选择 1 人'));
   await capture(teacher, '42-secure-roster');
@@ -1683,10 +1729,24 @@ async (sourcePage, capture = async () => {}) => {
   await student.getByLabel('发送问题').click();
   await delayedAssistantRequestPromise;
 
+  const examDetailPath = `/api/v1/assessments/${result.ids.examId}`;
+  const examDetailRequest = url => url.pathname === examDetailPath;
+  const stallExamDetail = async route => {
+    if(route.request().method()!=='GET')return route.continue();
+    // Hold the exact exam metadata read until Chromium times out.
+  };
+  await studentSecondTab.route(examDetailRequest,stallExamDetail);
   const secureResponsePromise = teacher.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/assessments/${result.ids.examId}/secure`);
   await teacher.getByRole('button', { name: '启用安全考试' }).click();
   const secureResponse = await secureResponsePromise;
   check('teacher enables a time-limited secure roster for the student', secureResponse.status() === 200, { status: secureResponse.status(), participant: config.users.student.username });
+  const reloadExam=studentSecondTab.getByRole('button',{name:'重新加载考试',exact:true});
+  await reloadExam.waitFor({state:'visible',timeout:35000});
+  check('stalled secure entry can recover without entering or leaking questions',
+    await studentSecondTab.getByRole('button',{name:'进入考试',exact:true}).count()===0&&
+    await studentSecondTab.getByText('Which value is an integer?').count()===0);
+  await studentSecondTab.unroute(examDetailRequest,stallExamDetail);
+  await reloadExam.click();
   await Promise.all([
     student.waitForFunction(title => document.body.innerText.includes(title) && document.body.innerText.includes('请参加指定考试'), examName, { timeout: 10000 }),
     studentSecondTab.waitForFunction(title => document.body.innerText.includes(title) && document.body.innerText.includes('请参加指定考试'), examName, { timeout: 10000 })
@@ -1705,10 +1765,7 @@ async (sourcePage, capture = async () => {}) => {
     await student.locator('.ai-window[aria-label="问 AI"]').count() === 0,
     { abortCalls: delayedAssistantAbortCalls });
 
-  const secureStartPromise = student.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/assessments/${result.ids.examId}/start`);
-  await student.getByRole('button', { name: '进入考试' }).click();
-  const secureStartResponse = await secureStartPromise;
-  result.ids.secureAttemptId = (await secureStartResponse.json()).attempt_id;
+  result.ids.secureAttemptId=await startAfterLostResponse(result.ids.examId,'进入考试');
   await student.getByRole('button', { name: '进入全屏' }).waitFor({ state: 'visible' });
   if (await student.evaluate(() => Boolean(navigator.locks))) {
     await studentSecondTab.getByRole('button', { name: '进入考试' }).click();

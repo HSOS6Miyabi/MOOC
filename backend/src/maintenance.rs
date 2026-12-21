@@ -9,7 +9,7 @@ use axum::{
     response::sse::{Event, KeepAlive, Sse},
     routing::{get, patch, post},
 };
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use futures_util::{Stream, stream};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -130,6 +130,71 @@ struct Pages {
     job_page: Option<u32>,
     backup_page_size: Option<u32>,
     job_page_size: Option<u32>,
+    backup_date_from: Option<NaiveDate>,
+    backup_date_to: Option<NaiveDate>,
+    backup_status: Option<String>,
+    job_date_from: Option<NaiveDate>,
+    job_date_to: Option<NaiveDate>,
+    job_kind: Option<String>,
+    job_status: Option<String>,
+}
+
+impl Pages {
+    fn history_query(&self) -> Result<(String, Value)> {
+        let mut query = String::new();
+        let mut applied = serde_json::Map::new();
+        for (from, to, prefix) in [
+            (self.backup_date_from, self.backup_date_to, "backup"),
+            (self.job_date_from, self.job_date_to, "job"),
+        ] {
+            if from.zip(to).is_some_and(|(from, to)| from > to) {
+                return Err(bad("开始日期不能晚于结束日期"));
+            }
+            for (date, suffix) in [(from, "date_from"), (to, "date_to")] {
+                if let Some(date) = date {
+                    if !(1..=9999).contains(&date.year()) {
+                        return Err(bad("日期格式无效"));
+                    }
+                    query.push_str(&format!("&{prefix}_{suffix}={date}"));
+                    applied.insert(format!("{prefix}_{suffix}"), json!(date.to_string()));
+                }
+            }
+        }
+        for (name, value, allowed) in [
+            (
+                "backup_status",
+                self.backup_status.as_deref(),
+                &["available", "invalid"][..],
+            ),
+            (
+                "job_kind",
+                self.job_kind.as_deref(),
+                &["backup", "restore"][..],
+            ),
+            (
+                "job_status",
+                self.job_status.as_deref(),
+                &["planned", "running", "completed", "failed", "cancelled"][..],
+            ),
+        ] {
+            if let Some(value) = value.filter(|value| !value.is_empty()) {
+                if !allowed.contains(&value) {
+                    return Err(bad("历史筛选参数无效"));
+                }
+                query.push_str(&format!("&{name}={value}"));
+                applied.insert(name.to_owned(), json!(value));
+            }
+        }
+        Ok((query, Value::Object(applied)))
+    }
+}
+
+fn matches_history_filters(response: &Value, applied: &Value) -> bool {
+    response
+        .get("history_filter_version")
+        .and_then(Value::as_u64)
+        == Some(1)
+        && response.get("history_filters") == Some(applied)
 }
 
 async fn state(
@@ -138,6 +203,7 @@ async fn state(
     Query(pages): Query<Pages>,
 ) -> Result<Json<Value>> {
     administrator(&app, &headers).await?;
+    let (history_query, applied_filters) = pages.history_query()?;
     let url = public_url();
     let Some(connection) = connection() else {
         return Ok(Json(
@@ -145,13 +211,22 @@ async fn state(
         ));
     };
     let path = format!(
-        "/internal/state?backup_page={}&job_page={}&backup_page_size={}&job_page_size={}",
+        "/internal/state?backup_page={}&job_page={}&backup_page_size={}&job_page_size={}{}",
         pages.backup_page.unwrap_or(1).clamp(1, 100000),
         pages.job_page.unwrap_or(1).clamp(1, 100000),
         pages.backup_page_size.unwrap_or(20).clamp(1, 100),
-        pages.job_page_size.unwrap_or(20).clamp(1, 100)
+        pages.job_page_size.unwrap_or(20).clamp(1, 100),
+        history_query
     );
     match service(connection, &path, None).await {
+        Ok(value)
+            if !history_query.is_empty() && !matches_history_filters(&value, &applied_filters) =>
+        {
+            Err(Error(
+                StatusCode::CONFLICT,
+                "独立维护服务不支持或未确认当前历史筛选，请更新维护服务或重置筛选".into(),
+            ))
+        }
         Ok(value) => Ok(Json(
             json!({"url":url,"configured":true,"connected":true,"state":value}),
         )),
@@ -358,6 +433,43 @@ async fn events(
 #[cfg(test)]
 mod maintenance_signal_tests {
     use super::*;
+
+    #[test]
+    fn maintenance_history_query_preserves_independent_valid_filters() {
+        let filters: Pages = serde_json::from_value(json!({"backup_date_from":"2040-06-15","backup_date_to":"2040-06-15","backup_status":"available","job_kind":"restore","job_status":"failed"})).unwrap();
+        assert_eq!(
+            filters.history_query().unwrap().0,
+            "&backup_date_from=2040-06-15&backup_date_to=2040-06-15&backup_status=available&job_kind=restore&job_status=failed"
+        );
+        let applied = filters.history_query().unwrap().1;
+        assert_eq!(
+            applied,
+            json!({"backup_date_from":"2040-06-15","backup_date_to":"2040-06-15","backup_status":"available","job_kind":"restore","job_status":"failed"})
+        );
+        assert!(matches_history_filters(
+            &json!({"history_filter_version":1,"history_filters":applied}),
+            &applied
+        ));
+        assert!(!matches_history_filters(&json!({}), &applied));
+        assert!(!matches_history_filters(
+            &json!({"history_filter_version":1,"history_filters":{}}),
+            &applied
+        ));
+        let defaults: Pages = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(
+            defaults.history_query().unwrap(),
+            (String::new(), json!({}))
+        );
+        for invalid in [
+            json!({"job_date_from":"2040-06-16","job_date_to":"2040-06-15"}),
+            json!({"backup_status":"unknown"}),
+            json!({"job_kind":"unknown"}),
+            json!({"job_status":"unknown"}),
+        ] {
+            let filters: Pages = serde_json::from_value(invalid).unwrap();
+            assert!(filters.history_query().is_err());
+        }
+    }
 
     #[test]
     fn maintenance_sse_only_forwards_known_empty_signals_and_coalesces_bursts() {

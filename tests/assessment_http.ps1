@@ -1096,6 +1096,30 @@ COMMIT;
         }
         finally { $expiryCancel.Dispose(); $expiryRequest.Dispose() }
         Assert-True ((Invoke-DbSql -Sql "SELECT status FROM jobs WHERE id='$expiryJobId';") -eq 'failed') 'the SSE expiry persisted the guarded state transition'
+
+        # A synthetic operator category on the existing terminal fixture must not
+        # alter the existing API/SSE contract or replace its explanatory text.
+        Invoke-DbSql -Sql "UPDATE jobs SET judge_failure_reason=1 WHERE id='$expiryJobId';" | Out-Null
+        Assert-True ((Invoke-DbSql -Sql "SELECT failure_reason FROM judge_infrastructure_failures WHERE id='$expiryJobId';") -eq 'infrastructure_timeout') 'the typed database value has a readable operator label'
+        $typedRequest = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, "$($script:ApiRoot)/jobs/$expiryJobId/events")
+        $null = $typedRequest.Headers.TryAddWithoutValidation('Cookie', $teacherCookie)
+        $typedCancel = [System.Threading.CancellationTokenSource]::new([TimeSpan]::FromSeconds(10))
+        try {
+            $typedResponse = $sseClient.SendAsync($typedRequest, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead, $typedCancel.Token).GetAwaiter().GetResult()
+            try {
+                Assert-True ([int]$typedResponse.StatusCode -eq 200) 'typed failure retains normal authorized SSE'
+                $typedReader = [System.IO.StreamReader]::new($typedResponse.Content.ReadAsStream())
+                try {
+                    $typedEvent = Read-SseEvent -Reader $typedReader
+                    $typedValue = $typedEvent.Data | ConvertFrom-Json
+                    Assert-True ($typedEvent.Event -eq 'job' -and $typedValue.id -eq $expiryJobId -and $typedValue.status -eq 'failed' -and $typedValue.error -match '5') 'typed failure preserves the terminal job and its original error'
+                    Assert-True ($typedEvent.Data -notmatch 'judge_failure_reason|infrastructure_timeout') 'authorized SSE does not gain operator-only data'
+                }
+                finally { $typedReader.Dispose() }
+            }
+            finally { $typedResponse.Dispose() }
+        }
+        finally { $typedCancel.Dispose(); $typedRequest.Dispose() }
     }
     finally { Invoke-DbSql -Sql "DELETE FROM jobs WHERE id='$expiryJobId';" | Out-Null }
 

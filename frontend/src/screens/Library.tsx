@@ -214,6 +214,9 @@ export default function Library({initialCollection,onReturn,routeCollectionId,on
   const content=compileCourseBlocks(draft.blocks??[]);
   if(!content.ok){setError(content.message);setInvalidBlock(content.id);return;}
   mutationLock.current=true;setBusy(true);setSavingCourse(true);setError('');
+  // Persist the exact submitted snapshot, not an older debounced draft. A local failure must not block online save.
+  const key=localDraftKey(draft);
+  if(key){pendingDraft.current={key,value:draft};flushDraft();}
   try{
    await request(`/collections/${selected.id}/items${draft.id?'/'+draft.id:''}`,draft.id?'PATCH':'POST',{
     title:draft.title.trim(),description:draft.description??'',chapter:draft.chapter??'',position,
@@ -223,6 +226,7 @@ export default function Library({initialCollection,onReturn,routeCollectionId,on
    clearPendingDraft();removeLocalDraft(localDraftKey(draft));
    if(selectedId.current===selected.id){await loadItems(selected);setNotice(selected.kind==='resource'?'资料已保存。':'课程已保存。');}
   }catch(e){
+   if(pendingDraft.current)flushDraft();
    setError(e instanceof ApiError&&e.status===409?'这个内容有较新的版本，当前编辑仍留在草稿中。请备份草稿或刷新后对照。':(e as Error).message);
   }finally{mutationLock.current=false;setSavingCourse(false);setBusy(false);}
  }
