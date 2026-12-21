@@ -1,0 +1,5 @@
+.insight-alert-date-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(160px,100%),1fr));gap:10px;align-items:end;margin:12px 0}
+.insight-alert-date-filters label{margin:0;min-width:0}
+.insight-alert-date-filters input,.insight-alert-date-filters select{width:100%;min-width:0;min-height:44px;margin-bottom:0}
+.insight-alert-date-filters button{min-height:44px}
+@media(max-width:480px){.learning-insights .insight-alert-date-filters{grid-template-columns:minmax(0,1fr)}}

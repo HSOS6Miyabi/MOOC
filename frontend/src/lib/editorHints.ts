@@ -19,14 +19,14 @@ export function parameterSpan(signature:EditorSignature,index:number):[number,nu
 }
 
 // A highlighted completion may move through many overloads in one key repeat.
-export function completionSelectionSettled(signal:AbortSignal):Promise<boolean>{
+export function completionSelectionSettled(signal:AbortSignal,delayMs=55):Promise<boolean>{
  if(signal.aborted)return Promise.resolve(false);
  return new Promise(resolve=>{
   const finish=(settled:boolean)=>{
    clearTimeout(timer);signal.removeEventListener('abort',abort);resolve(settled);
   };
   const abort=()=>finish(false);
-  const timer=setTimeout(()=>finish(true),120);
+  const timer=setTimeout(()=>finish(true),delayMs);
   signal.addEventListener('abort',abort,{once:true});
  });
 }

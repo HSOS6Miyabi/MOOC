@@ -3,7 +3,6 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const os=require('node:os');
 const http=require('node:http');
-const {spawn}=require('node:child_process');
 const path=require('node:path');
 const {fixtureHttpOrigin}=require('./fixture-loopback.cjs');
 const origin=fixtureHttpOrigin(process.env.SMARTCOURSE_UI_ORIGIN||'http://127.0.0.1:5193','SMARTCOURSE_UI_ORIGIN');
@@ -38,17 +37,14 @@ async function main(){
  await new Promise(resolve=>api.listen(0,'127.0.0.1',resolve));
  // Run the real Vite proxy → disposable HTTP receiver, not route.fulfill for XHR.
  // This is needed for genuine XMLHttpRequestUpload progress events before response.
- const vite=spawn(process.execPath,[path.join(__dirname,'../node_modules/vite/bin/vite.js'),'--host',bindHost,'--port',fixtureUrl.port||'80','--strictPort'],{
-  cwd:path.join(__dirname,'..'),stdio:['ignore','pipe','inherit'],
-  env:{...process.env,SMARTCOURSE_API_TARGET:'http://127.0.0.1:'+api.address().port},
- });
- let browser;
+ const previousApiTarget=process.env.SMARTCOURSE_API_TARGET;
+ process.env.SMARTCOURSE_API_TARGET='http://127.0.0.1:'+api.address().port;
+ let vite,browser;
  try {
-  await new Promise((resolve,reject)=>{
-   const timer=setTimeout(()=>reject(new Error('Vite did not start')),12000);
-   vite.stdout.on('data',data=>{if(data.toString().includes('Local:')){clearTimeout(timer);resolve();}});
-   vite.once('exit',code=>{clearTimeout(timer);reject(new Error('Vite exited: '+code));});
-  });
+  const {createServer}=await import('vite');
+  vite=await createServer({root:path.join(__dirname,'..'),server:{host:bindHost,port:Number(fixtureUrl.port||'80'),strictPort:true}});
+  await vite.listen();
+  assert.equal(vite.httpServer.address().port,Number(fixtureUrl.port||'80'),'Vite bound the exact fixture port');
   browser=await chromium.launch({headless:true,executablePath,args:['--no-sandbox']});
   for(const width of [320,390,1440]){
    const context=await browser.newContext({viewport:{width,height:width===320?600:850},serviceWorkers:'block'});
@@ -133,6 +129,11 @@ async function main(){
    await dialog.getByText('正在上传',{exact:false}).waitFor().catch(async e=>{console.log('upload attempts=',storage.count,'dialog=',await dialog.textContent().catch(()=>''));throw e;});
    await dialog.locator('progress[value]').waitFor();
    await page.waitForFunction(()=>document.querySelector('dialog progress')?.value>0);
+   const cancelling=dialog.getByRole('button',{name:'取消上传',exact:true});
+   assert(await cancelling.evaluate(button=>{const b=button.getBoundingClientRect(),x=b.x+b.width/2,y=b.y+b.height/2;return b.height>=44&&b.top>=0&&b.bottom<=innerHeight&&b.left>=0&&b.right<=innerWidth&&button.contains(document.elementFromPoint(x,y));}),'cancel remains visible and reachable during upload');
+   for(const element of [dialog.locator('.markdown-image-progress [role=status]'),dialog.locator('progress')]){
+    assert(await element.evaluate(el=>{const b=el.getBoundingClientRect(),x=b.x+b.width/2,y=b.y+b.height/2;return b.height>0&&b.top>=0&&b.bottom<=innerHeight&&el.contains(document.elementFromPoint(x,y));}),'upload status and progress remain visible with cancel');
+   }
    await page.screenshot({path:path.join(output,'upload-'+width+'.png')});
    release();storage.gate=null;
    await dialog.waitFor({state:'hidden'});
@@ -212,6 +213,6 @@ async function main(){
    await context.close();
    console.log(width+': dialog, keyboard, upload/AVIF, real clipboard, browser file drag, text/attachment, cancel/retry, URL/preview');
   }
- }finally{await browser?.close();vite.kill();api.closeAllConnections();await new Promise(done=>api.close(done));fs.rmSync(fixtures,{recursive:true,force:true});}
+ }finally{await browser?.close();await vite?.close();if(previousApiTarget===undefined)delete process.env.SMARTCOURSE_API_TARGET;else process.env.SMARTCOURSE_API_TARGET=previousApiTarget;api.closeAllConnections();await new Promise(done=>api.close(done));fs.rmSync(fixtures,{recursive:true,force:true});}
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

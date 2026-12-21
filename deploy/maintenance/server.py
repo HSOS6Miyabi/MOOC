@@ -154,7 +154,7 @@ def save_job(job, **changes):
 def jobs():
     with LOCK:
         return sorted((read_json(p) for p in (ROOT / "jobs").glob("*.json")),
-                      key=lambda j: j["created_at"], reverse=True)
+                      key=lambda j: (j["created_at"], j["id"]), reverse=True)
 
 
 def backup_path(identifier):
@@ -214,12 +214,12 @@ def backups():
                 summary = {**{k: data[k] for k in ("id", "created_at", "components", "bytes", "file_count")}, "valid": True}
             except Problem as error:
                 summary = {"id": path.name, "created_at": datetime.datetime.fromtimestamp(path.stat().st_mtime, datetime.timezone.utc).isoformat(),
-                           "components": [], "bytes": 0, "file_count": 0, "valid": False, "error": str(error)}
+                           "components": [], "bytes": 0, "file_count": 0, "valid": False, "error": str(error), "history_time_source": "directory_mtime"}
             MANIFEST_SUMMARIES[path] = (fingerprint, summary)
             output.append(summary)
         for path in set(MANIFEST_SUMMARIES) - seen:
             del MANIFEST_SUMMARIES[path]
-        return sorted(output, key=lambda b: b["created_at"], reverse=True)
+        return sorted(output, key=lambda b: (b["created_at"], b["id"]), reverse=True)
 
 
 def object_client(provider):
@@ -689,24 +689,108 @@ def scheduler(stop):
                 retry_used = False
 
 
-def maintenance_state(backup_page=None, job_page=None, backup_page_size=PAGE_SIZE, job_page_size=PAGE_SIZE):
+def history_date(value):
+    if not value:
+        return None
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+        raise Problem("日期格式无效。")
+    return datetime.date.fromisoformat(value)
+
+
+def history_filters(query):
+    def single(name):
+        values = query.get(name, [""])
+        if len(values) != 1:
+            raise Problem("筛选参数重复。")
+        return values[0]
+
+    def dates(prefix):
+        start, end = (history_date(single(prefix + suffix)) for suffix in ("_date_from", "_date_to"))
+        if start and end and start > end:
+            raise Problem("开始日期不能晚于结束日期。")
+        return start, end
+
+    backup_status, job_kind, job_status = (single(name) for name in ("backup_status", "job_kind", "job_status"))
+    if (backup_status not in ("", "available", "invalid") or job_kind not in ("", "backup", "restore") or
+            job_status not in ("", "planned", "running", "completed", "failed", "cancelled")):
+        raise Problem("历史筛选参数无效。")
+    return dates("backup"), dates("job"), backup_status, job_kind, job_status
+
+
+def history_utc_time(record):
+    if record.get("history_time_source") == "directory_mtime":
+        return None  # A broken manifest's fallback directory mtime is not its creation time.
+    try:
+        value = datetime.datetime.fromisoformat(record["created_at"])
+        return value.astimezone(datetime.timezone.utc) if value.utcoffset() is not None else None
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+
+
+def history_matches(record, bounds):
+    start, end = bounds
+    if start is None and end is None:
+        return True
+    value = history_utc_time(record)
+    if value is None:
+        return False  # Keep unknown-zone records in the unfiltered history; never guess their UTC date.
+    day = value.date()
+    return (start is None or day >= start) and (end is None or day <= end)
+
+
+def filtered_history(records, bounds, predicate, filtered=False):
+    if not filtered and bounds == (None, None):
+        return records
+    rows = [record for record in records if history_matches(record, bounds) and predicate(record)]
+    if bounds != (None, None):
+        rows.sort(key=lambda record: (history_utc_time(record), record["id"]), reverse=True)
+    return rows
+
+
+def maintenance_state(backup_page=None, job_page=None, backup_page_size=PAGE_SIZE, job_page_size=PAGE_SIZE,
+                      filters=((None, None), (None, None), "", "", "")):
     with LOCK:
         records, history = backups(), jobs()
         active = [j for j in history if j["status"] == "running"]
         plan = next((j for j in history if j["status"] == "planned"), None)
-        result = {"schedule": schedule_config(), "active": active, "plan": plan,
+        result = {"history_filter_version": 1, "schedule": schedule_config(), "active": active, "plan": plan,
                   "metrics": {"backup_count": sum(b["valid"] for b in records),
                               "backup_bytes": sum(b["bytes"] for b in records if b["valid"]),
                               "invalid_count": sum(not b["valid"] for b in records),
                               "running": len(active)},
-                  "backup_total": len(records), "job_total": len(history),
                   "backup_page_size": backup_page_size, "job_page_size": job_page_size}
+        backup_dates, job_dates, backup_status, job_kind, job_status = filters
+        applied = {}
+        for prefix, bounds in (("backup", backup_dates), ("job", job_dates)):
+            for suffix, value in zip(("date_from", "date_to"), bounds):
+                if value is not None:
+                    applied[prefix + "_" + suffix] = value.isoformat()
+        for name, value in (("backup_status", backup_status), ("job_kind", job_kind), ("job_status", job_status)):
+            if value:
+                applied[name] = value
+        result["history_filters"] = applied
+        records = filtered_history(records, backup_dates, lambda record: not backup_status or record["valid"] == (backup_status == "available"), bool(backup_status))
+        history = filtered_history(history, job_dates, lambda record: (not job_kind or record.get("kind") == job_kind) and (not job_status or record["status"] == job_status), bool(job_kind or job_status))
+        result.update(backup_total=len(records), job_total=len(history))
         if backup_page is not None:
             records = records[(backup_page - 1) * backup_page_size:backup_page * backup_page_size]
         if job_page is not None:
             history = history[(job_page - 1) * job_page_size:job_page * job_page_size]
         result.update(backups=records, jobs=history)
         return result
+
+
+def standalone_history_state():
+    state = maintenance_state()
+    # Only the standalone console receives a derived canonical UTC timestamp; its full
+    # history stays local and the independently paginated main API keeps the old row shape.
+    for key in ("backups", "jobs"):
+        rows = []
+        for record in state[key]:
+            value = history_utc_time(record)
+            rows.append({**record, "history_utc_timestamp": value.isoformat(timespec="microseconds") if value is not None else None})
+        state[key] = rows
+    return state
 
 
 def start(body, source="independent", actor=None):
@@ -826,7 +910,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 sizes = [int(query.get(k, [str(PAGE_SIZE)])[0]) for k in ("backup_page_size", "job_page_size")]
                 if any(not 1 <= size <= 100 for size in sizes):
                     raise Problem("每页条数无效。")
-                self.send(200, maintenance_state(*pages, *sizes))
+                self.send(200, maintenance_state(*pages, *sizes, filters=history_filters(query)))
             except (Problem, ValueError):
                 self.send(400, {"error": "查询参数无效。"})
             return
@@ -839,7 +923,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             name, mime = static[self.path]
             self.send(200, (HERE / name).read_bytes(), mime)
         elif self.path == "/api/state":
-            self.send(200, maintenance_state())
+            self.send(200, standalone_history_state())
         elif self.path == "/api/events":
             self.events()
         else:

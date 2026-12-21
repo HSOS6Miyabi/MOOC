@@ -125,11 +125,38 @@ async function addCatalog(page,category,kind,name,parentId,dates){
 }
 async function importFile(page,filename,buffer,expected){
  await button(page,'导入用户').click();const d=dialog(page,'批量导入用户');
- await d.getByLabel('选择导入文件').setInputFiles({name:filename,mimeType:filename.endsWith('.xlsx')?'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':'text/csv',buffer});
+ const picker=d.locator('.upload-picker'),input=d.getByLabel('选择导入文件');
+ assert.equal(await input.getAttribute('accept'),'.xlsx,.csv');
+ assert.ok(await input.isHidden(),'native import input is hidden');
+ async function choose(payload){
+  const opened=page.waitForEvent('filechooser');await picker.getByRole('button',{name:'选择文件',exact:true}).click();await (await opened).setFiles(payload);
+  assert.equal(await input.inputValue(),'','native import selection clears for retry');
+ }
+ if(filename.endsWith('.xlsx')){
+  await choose({name:'invalid.txt',mimeType:'text/plain',buffer:Buffer.from('synthetic fixture')});
+  await d.getByText('请选择 Excel（.xlsx）或 CSV 文件。',{exact:true}).waitFor();
+  assert.ok(await button(d,'确认导入').isDisabled(),'invalid file cannot be imported');
+  await choose({name:'oversized.csv',mimeType:'text/csv',buffer:Buffer.alloc(8*1024*1024+1)});
+  await d.getByText('导入文件不得超过 8 MiB。',{exact:true}).waitFor();
+  assert.ok(await button(d,'确认导入').isDisabled(),'oversized file cannot be imported');
+ }
+ const payload={name:filename,mimeType:filename.endsWith('.xlsx')?'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':'text/csv',buffer};
+ await choose(payload);
+ await picker.getByText(filename,{exact:true}).waitFor();
  await d.getByText(new RegExp('共 '+expected+' 条记录')).waitFor();
+ if(filename.endsWith('.csv')){
+  await choose(payload);
+  await d.getByText(new RegExp('共 '+expected+' 条记录')).waitFor();
+ }
  await d.getByLabel('统一所属组织机构').locator('option[value="'+organization+'"]').waitFor({state:'attached'});
  await d.getByLabel('统一所属组织机构').selectOption(organization);
- await both(page,filename.endsWith('.xlsx')?'03-excel-import':'04-csv-import');
+ const captureName=filename.endsWith('.xlsx')?'03-excel-import':'04-csv-import';
+ await both(page,captureName);
+ await page.setViewportSize({width:320,height:720});await picker.scrollIntoViewIfNeeded();
+ const rect=await picker.getByRole('button',{name:'选择文件',exact:true}).boundingBox();
+ assert.ok(rect&&rect.width>=44&&rect.height>=44,'import picker touch target');
+ await capture(page,captureName+'-narrow');
+ await page.setViewportSize({width:1440,height:900});
  await button(d,'确认导入').click();await d.waitFor({state:'hidden'});
 }
 async function adminFlow(page){

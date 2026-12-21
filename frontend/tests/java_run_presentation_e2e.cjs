@@ -163,6 +163,72 @@ async function teacher(browser,base,width,mode,artifactDir){
   assert.deepEqual(errors,[]);
  }finally{await page.close();}
 }
+// Native normal import UI, cancellation, same-file retry, and protected-mode absence.
+async function studentImport(browser,base,width,artifactDir,restricted=false){
+ const mobile=width<500,page=await browser.newPage({viewport:{width,height:mobile?820:850},hasTouch:mobile,isMobile:mobile});
+ const starter={name:'Main.java',content:'class Main {}'},imported={name:'Main.java',content:'class Main { /* IMPORTED_FIXTURE */ }'};
+ let answers={q1:{files:[starter]}},version=1,imports=0,confirm=false,release;
+ const gate=new Promise(resolve=>{release=resolve;}),errors=[];
+ page.on('pageerror',e=>errors.push(e.message));
+ page.on('dialog',d=>confirm?d.accept():d.dismiss());
+ const info=()=>({id:'mock-attempt',title:'Student import layout',mode:restricted?'exam':'lab',status:'working',can_manage:false,
+  deadline:new Date(Date.now()+3600000).toISOString(),version,config:{single_session:false,require_fullscreen:false},
+  questions:[{id:'q1',type:'java',points:10,prompt:'Import code',judge_mode:'stdin',entrypoint:'Main',starter_files:[starter],samples:[]}],answers});
+ try{
+  await page.route('**/api/v1/**',async route=>{
+   const request=route.request(),url=new URL(request.url()).pathname;
+   if(request.method()==='PATCH'&&url.endsWith('/answers')){answers={...answers,...request.postDataJSON().answers};return route.fulfill({json:{version:++version}});}
+   if(request.method()==='POST'&&url.endsWith('/import-code')){
+    imports++;
+    assert(request.postDataBuffer()?.includes(Buffer.from('Main.java')),'multipart file name is preserved');
+    if(imports===1)await gate;
+    return route.fulfill({json:{files:[imported]}}).catch(()=>{});
+   }
+   return route.fulfill({json:info()});
+  });
+  await page.goto(base+'/tests/code_editor_mock.html?attempt=1');
+  const editor=page.locator(mobile?'.cm-content':'.monaco-editor .view-lines').first();
+  await editor.waitFor({state:'attached'});
+  const picker=page.getByLabel('导入 .java / ZIP',{exact:true});
+  if(restricted){
+   assert.equal(await picker.count(),0,'restricted exam keeps file import unavailable');
+   assert.equal(imports,0);
+   await page.screenshot({path:path.join(artifactDir,'restricted-import-'+width+'.png'),animations:'disabled'});
+   assert.deepEqual(errors,[]);return;
+  }
+  await picker.waitFor({state:'attached'});
+  const fixture={name:'Main.java',mimeType:'text/plain',buffer:Buffer.from(imported.content)};
+  await picker.setInputFiles(fixture);
+  assert.equal(imports,0,'declining source replacement sends no request');
+  confirm=true;
+  const pending=page.waitForRequest(r=>r.method()==='POST'&&new URL(r.url()).pathname.endsWith('/import-code'));
+  await picker.setInputFiles(fixture);await pending;
+  await page.getByRole('status').filter({hasText:'正在导入 1 个文件'}).waitFor();
+  assert(await picker.isDisabled());
+  assert(await page.getByRole('button',{name:'运行代码',exact:true}).first().isDisabled());
+  assert(await page.getByRole('button',{name:'全屏编辑',exact:true}).isDisabled(),'cancel remains reachable during import');
+  assert(!(await editor.innerText()).includes('IMPORTED_FIXTURE'));
+  const cancel=page.getByRole('button',{name:'取消导入',exact:true});
+  await cancel.scrollIntoViewIfNeeded();
+  const bounds=await cancel.boundingBox();
+  assert(bounds&&bounds.height>=43&&bounds.x>=0&&bounds.x+bounds.width<=width+1);
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+  await page.screenshot({path:path.join(artifactDir,'student-import-'+width+'-pending.png'),animations:'disabled'});
+  await cancel.click();
+  await page.getByText('已取消导入，原源码保留。',{exact:true}).waitFor();
+  release();
+  assert(!(await editor.innerText()).includes('IMPORTED_FIXTURE'));
+  await page.waitForFunction(()=>{const input=document.querySelector('input[aria-label="导入 .java / ZIP"]');return input&&!input.disabled;});
+  await picker.setInputFiles(fixture);
+  await page.getByText('源码已导入。',{exact:true}).waitFor();
+  await page.waitForFunction(()=>[...document.querySelectorAll('.cm-content,.monaco-editor .view-lines')].some(el=>el.textContent?.includes('IMPORTED_FIXTURE')));
+  assert.equal(imports,2,'same file can be reselected after cancellation');
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+  await page.screenshot({path:path.join(artifactDir,'student-import-'+width+'-completed.png'),animations:'disabled'});
+  assert.deepEqual(errors,[]);
+ }finally{release();await page.close();}
+}
+
 async function main(){
  const {createServer}=await import('vite');
  const {default:react}=await import('@vitejs/plugin-react');
@@ -179,6 +245,8 @@ async function main(){
                                                {executablePath:process.env.SMARTCOURSE_CHROMIUM_EXECUTABLE}:{})});
   await student(browser,base,1440,artifactDir);console.log('PASS student desktop ordering and sample');
   await student(browser,base,390,artifactDir);console.log('PASS student mobile ordering and sample');
+  for(const width of [1440,320,390]){await studentImport(browser,base,width,artifactDir);await studentImport(browser,base,width,artifactDir,true);}
+  console.log('PASS normal/secure import controls on desktop and both mobile widths');
   await teacher(browser,base,1440,'junit',artifactDir);console.log('PASS teacher desktop JUnit history and fresh run');
   await teacher(browser,base,390,'stdio',artifactDir);
   console.log('PASS 4 real browser scenarios: ordered student mains and sample actions, teacher JUnit/stdio history, edits, fresh run, and visible error. Artifacts: '+artifactDir);

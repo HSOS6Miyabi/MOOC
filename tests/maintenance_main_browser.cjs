@@ -183,6 +183,15 @@ async function settledMaintenanceReads(page,stateReads,pending){
   const recoveredReads=stateReads();
   await page.clock.fastForward(15000);
   assert.equal(stateReads(),recoveredReads,'reconnected idle SSE must not poll');
+  // Use the real isolated completed backup already produced above; these are ordinary read-only requests.
+  const historyState=async(params='')=>page.evaluate(async params=>{const response=await fetch('/api/v1/admin/maintenance/state'+params);return {status:response.status,body:await response.json()};},params);
+  const full=await historyState();assert.equal(full.status,200);assert.equal(full.body.state.history_filter_version,1);assert.deepEqual(full.body.state.history_filters,{});
+  const completed=full.body.state.jobs.find(item=>item.id===job.id);assert(completed&&completed.status==='completed');const utcDay=new Date(completed.created_at).toISOString().slice(0,10);
+  const filter={job_date_from:utcDay,job_date_to:utcDay,job_kind:'backup',job_status:'completed',backup_status:'available'};
+  const filtered=await historyState('?'+new URLSearchParams(filter));assert.equal(filtered.status,200);assert.deepEqual(filtered.body.state.history_filters,filter);assert(filtered.body.state.jobs.some(item=>item.id===job.id));assert(filtered.body.state.jobs.every(item=>item.kind==='backup'&&item.status==='completed'&&new Date(item.created_at).toISOString().slice(0,10)===utcDay));assert(filtered.body.state.backups.every(item=>item.valid));
+  for(const key of ['metrics','active','plan','schedule'])assert.deepEqual(filtered.body.state[key],full.body.state[key],key+' unaffected by history filters');
+  assert.equal((await historyState('?job_date_from=2040-06-16&job_date_to=2040-06-15')).status,400);
+  console.log('PASS actual main/maintenance relay independently applied history filters and unchanged global state');
   assert(mainCalls.every(r=>r.url().startsWith(origin+'/api/v1/')));
   assert(mainCalls.every(r=>!r.headers()['x-maintenance-token']));
   assert.deepEqual(errors,[]);

@@ -7,6 +7,7 @@ import {LatestRequest} from '../lib/latestRequest';
 import {useNavigationProtection} from '../lib/navigationGuard';
 import {readUserImport,importHeaders,type ImportRow} from '../lib/userImport';
 import Modal from './Modal';
+import UploadPicker from './UploadPicker';
 import {Panel,Empty,ErrorMessage} from './ui';
 
 type Entry={id:string;kind:string;name:string;parent_id:string|null;starts_on?:string;ends_on?:string};
@@ -44,15 +45,15 @@ function Buttons({busy,disabled,onClose,submitLabel='保存'}:{busy:boolean;disa
 }
 
 export function UserImportDialog({onClose,onDone}:{onClose:()=>void;onDone:()=>void}){
- const [rows,setRows]=useState<ImportRow[]>([]),[reading,setReading]=useState(false),[parseError,setParseError]=useState('');
+ const [rows,setRows]=useState<ImportRow[]>([]),[reading,setReading]=useState(false),[parseError,setParseError]=useState(''),[selectedFileName,setSelectedFileName]=useState('');
  const mutation=useMutation(onDone);
  const catalog=useCatalog();
  const [organization,setOrganization]=useState('');
- async function read(file:File){setReading(true);setRows([]);setParseError('');mutation.clearError();try{setRows(await readUserImport(file));}catch(e){setParseError((e as Error).message);}finally{setReading(false);}}
+ async function read(file:File){setSelectedFileName(file.name);setReading(true);setRows([]);setParseError('');mutation.clearError();try{setRows(await readUserImport(file));}catch(e){setParseError((e as Error).message);}finally{setReading(false);}}
  return <Modal title="批量导入用户" className="academic-import-modal" onDismiss={()=>{if(!mutation.busy&&!reading)onClose();}}><form className="dialog academic-dialog" onSubmit={e=>{e.preventDefault();if(rows.length)void mutation.submit('/admin/users/import',{rows:rows.map(row=>({...row,...(organization?{organization_id:organization}:{})}))});}}>
   <h2>批量导入用户</h2><p className="muted">支持 .xlsx 文件的第一张工作表及 CSV 文件。账号和学号请使用文本格式，以保留前导零。导入后使用机构账号登录。</p><details className="workspace-details"><summary>字段与身份来源说明</summary><p>账号、姓名为必填项。默认角色为学生，默认身份来源为 legacy（LDAP 或默认 CAS）。其他 CAS 来源填写已配置的编号。</p></details>
   <button type="button" className="secondary" onClick={()=>csv('用户导入模板',importHeaders,[['student001','示例学生','学生','legacy','','20260001','计算机学院']])}>下载 CSV 模板</button>
-  <label>选择导入文件<input type="file" accept=".xlsx,.csv" disabled={reading||mutation.busy} onChange={e=>{const file=e.target.files?.[0];if(file)void read(file);}}/></label>
+  <UploadPicker label="选择导入文件" accept=".xlsx,.csv" disabled={reading||mutation.busy} drop={false} selectedSummary={selectedFileName||undefined} onFiles={files=>{const file=files[0];if(file)void read(file);}}/>
   <SelectEntry items={catalog.data.organizations} value={organization} onChange={setOrganization} title="统一所属组织机构" empty="沿用文件中的院系"/>
   <ErrorMessage message={parseError||mutation.error||catalog.error}/>
   {reading&&<p role="status">正在读取文件…</p>}{rows.length>0&&<><p role="status">共 {rows.length} 条记录，预览前 {Math.min(20,rows.length)} 条。已有账号或无效记录将使本次导入取消。</p><div className="table-scroll" role="region" aria-label="导入记录预览" tabIndex={0}><table><thead><tr><th>账号</th><th>姓名</th><th>角色</th><th>学号</th><th>院系</th><th>身份来源</th></tr></thead><tbody>{rows.slice(0,20).map((row,i)=><tr key={i}><td>{row.username}</td><td>{row.display_name}</td><td>{row.role==='teacher'?'教师':'学生'}</td><td>{row.student_no}</td><td>{row.department}</td><td>{row.identity_source}</td></tr>)}</tbody></table></div></>}
