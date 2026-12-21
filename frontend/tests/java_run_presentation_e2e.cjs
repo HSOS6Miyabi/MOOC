@@ -163,6 +163,22 @@ async function teacher(browser,base,width,mode,artifactDir){
   assert.deepEqual(errors,[]);
  }finally{await page.close();}
 }
+// The floating lab question navigator must never cover save/submit, including pending imports.
+async function assertImportFooter(page,width,artifactDir,tag){
+ const submit=page.getByRole('button',{name:'提交作答',exact:true});await submit.scrollIntoViewIfNeeded();
+ await page.evaluate(()=>window.scrollTo(0,document.documentElement.scrollHeight));
+ const layout=await page.evaluate(()=>{
+  const nav=document.querySelector('.lab-mobile-nav'),buttons=[...document.querySelectorAll('.attempt-submit-row .actions button')];
+  const box=e=>{const r=e.getBoundingClientRect();return {left:r.left,top:r.top,right:r.right,bottom:r.bottom,width:r.width,height:r.height};};
+  const visible=e=>{const s=getComputedStyle(e),r=box(e);return s.display!=='none'&&s.visibility!=='hidden'&&r.width>0&&r.height>0&&r.top<innerHeight&&r.bottom>0;};
+  const n=nav&&visible(nav)?box(nav):null;
+  const intersects=(a,b)=>a.left<b.right&&a.right>b.left&&a.top<b.bottom&&a.bottom>b.top;
+  return {viewport:[innerWidth,innerHeight],nav:n,buttons:buttons.map(b=>{const r=box(b),hit=document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2);return {label:b.textContent,rect:r,hit:!!hit&&b.contains(hit),overlap:!!n&&intersects(n,r)};})};
+ });
+ assert.equal(layout.buttons.length,2,`both save/submit actions present: ${JSON.stringify(layout)}`);
+ assert(layout.buttons.every(({rect,hit,overlap})=>rect.left>=0&&rect.right<=layout.viewport[0]+1&&rect.top>=0&&rect.bottom<=layout.viewport[1]+1&&hit&&!overlap),`footer actions are visible and unobstructed at ${width}px: ${JSON.stringify(layout)}`);
+ await page.screenshot({path:path.join(artifactDir,'student-import-'+width+'-footer-'+tag+'.png'),animations:'disabled'});
+}
 // Native normal import UI, cancellation, same-file retry, and protected-mode absence.
 async function studentImport(browser,base,width,artifactDir,restricted=false){
  const mobile=width<500,page=await browser.newPage({viewport:{width,height:mobile?820:850},hasTouch:mobile,isMobile:mobile});
@@ -197,6 +213,12 @@ async function studentImport(browser,base,width,artifactDir,restricted=false){
    assert.deepEqual(errors,[]);return;
   }
   await picker.waitFor({state:'attached'});
+  if(mobile){
+   await page.evaluate(()=>{const e=document.querySelector('.lab-layout');window.scrollTo(0,Math.max(0,e.getBoundingClientRect().top+scrollY+40));});
+   const navigator=page.getByRole('button',{name:/切换题目/});await navigator.waitFor({state:'visible'});
+   const n=await navigator.boundingBox();assert(n&&n.y>=0&&n.y+n.height<=820&&n.width<=width,'mobile floating navigator stays reachable while reading');
+   await navigator.click();await page.getByRole('dialog',{name:'选择实验题目'}).waitFor();await page.getByRole('dialog',{name:'选择实验题目'}).getByRole('button',{name:'关闭',exact:true}).click();
+  }
   const fixture={name:'Main.java',mimeType:'text/plain',buffer:Buffer.from(imported.content)};
   await picker.setInputFiles(fixture);
   assert.equal(imports,0,'declining source replacement sends no request');
@@ -214,7 +236,8 @@ async function studentImport(browser,base,width,artifactDir,restricted=false){
   assert(bounds&&bounds.height>=43&&bounds.x>=0&&bounds.x+bounds.width<=width+1);
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
   await page.screenshot({path:path.join(artifactDir,'student-import-'+width+'-pending.png'),animations:'disabled'});
-  await cancel.click();
+  await assertImportFooter(page,width,artifactDir,'pending');
+  await cancel.scrollIntoViewIfNeeded();await cancel.click();
   await page.getByText('已取消导入，原源码保留。',{exact:true}).waitFor();
   release();
   assert(!(await editor.innerText()).includes('IMPORTED_FIXTURE'));
@@ -225,6 +248,7 @@ async function studentImport(browser,base,width,artifactDir,restricted=false){
   assert.equal(imports,2,'same file can be reselected after cancellation');
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
   await page.screenshot({path:path.join(artifactDir,'student-import-'+width+'-completed.png'),animations:'disabled'});
+  await assertImportFooter(page,width,artifactDir,'completed');
   assert.deepEqual(errors,[]);
  }finally{release();await page.close();}
 }
