@@ -729,7 +729,7 @@ jobs:
           nohup env CAS_URL=http://127.0.0.1:18316 LDAP_URL=ldap://127.0.0.1:18317 LDAP_BASE_DN=dc=example,dc=test LDAP_ALLOW_INSECURE=true LDAP_CAS_ATTRIBUTE=mail DATABASE_URL="$DATABASE_URL" ADMIN_TOKEN="$ADMIN_TOKEN" BIND_ADDRESS=127.0.0.1:18314 PUBLIC_URL=http://localhost:5174 AI_BASE_URL=http://127.0.0.1:18315/v1 DIFY_ALLOWED_BASE_URLS=http://127.0.0.1:18315/v1 AI_MODEL=smartcourse-test-model QUALITY_MAX_CALLS_PER_JOB=3 STORAGE_PATH="$GITHUB_WORKSPACE/.local/storage-browser" RUST_LOG=warn target/debug/smartcourse >.local/browser-api.log 2>&1 &
           (
             cd frontend
-            nohup env SMARTCOURSE_API_TARGET=http://127.0.0.1:18314 pnpm exec vite --host 127.0.0.1 --port 5174 --strictPort >../.local/browser-vite.log 2>&1 &
+            nohup env SMARTCOURSE_API_TARGET=http://127.0.0.1:18314 pnpm exec vite --config tests/vite.browser.config.ts --host 127.0.0.1 --port 5174 --strictPort >../.local/browser-vite.log 2>&1 &
           )
           for i in {1..120}; do
             if curl -fsS http://127.0.0.1:18314/api/v1/health >/dev/null &&
@@ -940,7 +940,7 @@ jobs:
           nohup env CAS_URL=http://127.0.0.1:18316 LDAP_URL=ldap://127.0.0.1:18317 LDAP_BASE_DN=dc=example,dc=test LDAP_ALLOW_INSECURE=true LDAP_CAS_ATTRIBUTE=mail DATABASE_URL="$DATABASE_URL" ADMIN_TOKEN="$ADMIN_TOKEN" BIND_ADDRESS=127.0.0.1:18314 PUBLIC_URL=http://localhost:5174 AI_BASE_URL=http://127.0.0.1:18315/v1 DIFY_ALLOWED_BASE_URLS=http://127.0.0.1:18315/v1 AI_MODEL=smartcourse-test-model QUALITY_MAX_CALLS_PER_JOB=3 STORAGE_PATH="$GITHUB_WORKSPACE/.local/storage-browser" RUST_LOG=warn target/debug/smartcourse >.local/browser-api.log 2>&1 &
           (
             cd frontend
-            nohup env SMARTCOURSE_API_TARGET=http://127.0.0.1:18314 pnpm exec vite --host 127.0.0.1 --port 5174 --strictPort >../.local/browser-vite.log 2>&1 &
+            nohup env SMARTCOURSE_API_TARGET=http://127.0.0.1:18314 pnpm exec vite --config tests/vite.browser.config.ts --host 127.0.0.1 --port 5174 --strictPort >../.local/browser-vite.log 2>&1 &
           )
           for i in {1..120}; do
             if curl -fsS http://127.0.0.1:18314/api/v1/health >/dev/null &&
@@ -989,6 +989,18 @@ jobs:
           for theme in light dark; do
             for width in 1440 390 320; do
               test -s "$SMARTCOURSE_EDITOR_ARTIFACT_DIR/upload-picker-$theme-$width.png"
+            done
+          done
+      - name: Verify class member form layout and keyboard
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_EDITOR_ARTIFACT_DIR: ${{ github.workspace }}/.local/ui-visual/classroom-member-form
+        working-directory: frontend
+        run: |
+          node tests/classroom_member_form_e2e.cjs
+          for theme in light dark; do
+            for width in 320 390 1440; do
+              test -s "$SMARTCOURSE_EDITOR_ARTIFACT_DIR/$theme-$width.png"
             done
           done
       - name: Verify existing course author document upload and save
