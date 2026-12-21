@@ -53,6 +53,14 @@ async function main(){
  const initial=await api('admin',endpoint);
  check(initial.fields.length===schema.length&&new Set(initial.fields.map(f=>f.key)).size===schema.length,'all runtime fields exposed once');
  check(schema.every(f=>initial.fields.some(item=>item.key===f.key)),'schema and HTTP configuration match');
+ for(const mode of ['off','recommend','required']){
+  const savedPolicy=await api('admin',endpoint,'PATCH',{values:{SITE_AVATAR_POLICY:mode}});
+  check(field(savedPolicy,'SITE_AVATAR_POLICY').value===mode,'avatar policy choice saved: '+mode);
+  check((await api(null,'/auth/branding')).avatar_policy===mode,'web avatar policy supplied: '+mode);
+ }
+ await api('admin',endpoint,'PATCH',{values:{SITE_AVATAR_POLICY:'invalid'}},400);
+ await api('admin',endpoint,'PATCH',{reset:['SITE_AVATAR_POLICY']});
+ check((await api(null,'/auth/branding')).avatar_policy==='off','avatar policy reset is off');
  check(!initial.fields.some(f=>['DATABASE_URL','ADMIN_TOKEN','STORAGE_PATH','FFMPEG_PATH'].includes(f.key)),'deployment credentials and executable paths excluded');
  await api(null,endpoint,'GET',undefined,401);
  for(const role of ['teacher','student']){

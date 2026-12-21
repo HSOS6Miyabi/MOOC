@@ -96,7 +96,7 @@ async function main(){
  sql('BEGIN; INSERT INTO users(id,username,display_name,platform_role) VALUES '+roles.map(r=>"('"+users[r]+"','branding-"+users[r]+"','品牌测试"+r+"','"+r+"')").join(',')+'; INSERT INTO sessions(token,user_id,expires_at) VALUES '+roles.map(r=>"('"+sessions[r]+"','"+users[r]+"',now()+interval '1 day')").join(',')+'; COMMIT;');
  try{
   const initial=await api(null,'/auth/branding');
-  check(Object.keys(initial).length===27&&Object.keys(initial.landing).length===40&&!JSON.stringify(initial).includes('PASSWORD'),'public branding contains only presentation fields');
+  check(Object.keys(initial).length===28&&Object.keys(initial).filter(key=>key!=='avatar_policy').length===27&&initial.avatar_policy==='off'&&Object.keys(initial.landing).length===40&&!JSON.stringify(initial).includes('PASSWORD'),'public branding contains only presentation fields');
   await api(null,'/admin/runtime-settings','PATCH',{values:{SITE_NAME:'No'}},401);
   for(const role of ['teacher','student'])await api(role,'/admin/runtime-settings','PATCH',{values:{SITE_NAME:'No'}},403);
   for(const values of [{SITE_NAME:' '},{SITE_NAME:'a'.repeat(81)},{SITE_NAME:'bad\u0000value'},{SITE_LOGO:'https://example.invalid/logo.png'},{SITE_LOGO:'data:image/svg+xml;base64,PHN2Zz4='},{SITE_FAVICON:'data:image/png;base64,AAAA'}]){
@@ -123,6 +123,19 @@ async function main(){
   await page.goto(origin);await page.getByRole('button',{name:'系统管理',exact:true}).click();await tab(page,'运行配置');await tab(page,'站点与品牌');
   await page.locator('#runtime-SITE_NAME').waitFor();
   await snap(page,'settings-default-desktop',1440,900);
+  await brandingSection(page,'教学工作区','SITE_AVATAR_POLICY');
+  const avatarPolicy=page.getByLabel('头像策略',{exact:true});
+  check(await avatarPolicy.inputValue()==='off','default avatar policy makes no request');
+  await avatarPolicy.selectOption('recommend');
+  await page.getByRole('button',{name:'保存运行配置',exact:true}).click();
+  await page.getByText('运行配置已保存。',{exact:true}).waitFor();
+  check((await api(null,'/auth/branding')).avatar_policy==='recommend','recommended avatar policy is persisted and publicly provided');
+  await page.getByRole('dialog',{name:'裁剪头像',exact:true}).getByRole('button',{name:'稍后设置'}).click();
+  await api('admin','/admin/runtime-settings','PATCH',{reset:['SITE_AVATAR_POLICY']});
+  check((await api(null,'/auth/branding')).avatar_policy==='off','restoring avatar policy returns default');
+  await page.reload();
+  await tab(page,'站点与品牌');
+  await page.locator('#runtime-SITE_NAME').waitFor();
   const sections=[
    ['站点标识',['SITE_NAME','SITE_SHORT_NAME','SITE_BROWSER_TITLE','SITE_DESCRIPTION']],
    ['登录页面',['SITE_LOGIN_TITLE','SITE_LOGIN_DESCRIPTION','SITE_LOGIN_BADGE','SITE_LOGIN_FORM_TITLE','SITE_LOGIN_FORM_DESCRIPTION','SITE_LOGIN_BUTTON','SITE_LOGIN_ACCENT_COLOR','SITE_LOGIN_BACKGROUND_COLOR']],
