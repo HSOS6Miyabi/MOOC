@@ -48,3 +48,18 @@
 @media(max-width:440px){
  .question-editor .sc-question-tabs>button {font-size:.8rem;}
 }
+
+/* Question attachment and runtime file actions keep an accessible touch target. */
+.question-editor .question-attachment-editor button,
+.question-editor [aria-label="程序运行资料"] button,
+.question-editor [aria-label="程序运行资料"] [role="status"],
+.question-editor [aria-label="程序运行资料"] [role="alert"] {
+ scroll-margin-block:18px calc(100px + env(safe-area-inset-bottom));
+}
+
+.question-editor .question-attachment-editor button,
+.question-editor [aria-label="程序运行资料"] button {
+ box-sizing:border-box;
+ min-width:44px;
+ min-height:44px;
+}

@@ -14,7 +14,7 @@ use std::{
 use tokio::sync::watch;
 use uuid::Uuid;
 
-const CHANNEL: &str = "smartcourse_job_event_v1";
+pub(crate) const CHANNEL: &str = "smartcourse_job_event_v1";
 type Signal = watch::Sender<()>;
 type Topics = Arc<Mutex<HashMap<Uuid, Weak<Signal>>>>;
 

@@ -46,6 +46,17 @@ function Wait-Task { param([string]$Job,[int]$TimeoutSeconds=120)
     throw "judge job timeout $Job"
 }
 
+function Require-JudgePhaseEvidence {
+    param([Guid]$Job,[int]$Phase)
+    if (-not ([Uri]$ApiRoot).IsLoopback -or -not ([Uri]$env:DATABASE_URL).IsLoopback) {
+        throw 'Judge producer regression requires loopback API and DB'
+    }
+    $seen = & psql $env:DATABASE_URL -X -q -t -A -v ON_ERROR_STOP=1 -c "SELECT judge_phase FROM jobs WHERE id='$Job' AND status='completed';"
+    if ($LASTEXITCODE -ne 0 -or ([string]$seen).Trim() -ne [string]$Phase) {
+        throw 'Real judge worker did not persist the expected coarse phase'
+    }
+}
+
 Require-Status (Invoke-Api GET '/health' '') 200 'health'
 $me = Invoke-Api GET '/me' $studentCookie
 Require-Status $me 200 'student_session'
@@ -77,6 +88,8 @@ $debug = Invoke-Api POST "/attempts/$attempt/run" $studentCookie @{ question_id=
 Require-Status $debug 200 'debug_enqueue'
 $debugJob = [string]$debug.Json.job_id
 $debugResult = Wait-ApiJob $attempt $debugJob $studentCookie
+if ($debugResult.Contains("judge_phase")) { throw "terminal student job must not expose its former phase" }
+Require-JudgePhaseEvidence $debugJob 1
 if ($debugResult.status -ne 'completed' -or -not ([string]$debugResult.result.stdout).Contains('debug-output')) { throw "debug result unexpected: $($debugResult | ConvertTo-Json -Depth 20)" }
 $report.checks['debug_stdout_stderr'] = 'ok'
 
@@ -194,6 +207,8 @@ foreach ($entry in @(@{k='q-pass';v=$pass},@{k='q-partial';v=$partial},@{k='q-co
     if ($jobId) {
         $task = Wait-Task $jobId
         if ($task.status -ne 'completed') { throw "judge task $($entry.k) did not complete" }
+        if ($null -ne $task.judge_phase) { throw "terminal job must not expose its former phase" }
+        Require-JudgePhaseEvidence $jobId 2
         $judgeJobs[$entry.k]=$task
     }
 }

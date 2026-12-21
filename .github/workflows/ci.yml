@@ -1115,6 +1115,11 @@ jobs:
       - name: Start media and review worker for visual audit
         run: |
           nohup env DATABASE_URL="$DATABASE_URL" ADMIN_TOKEN="$ADMIN_TOKEN" STORAGE_PATH="$GITHUB_WORKSPACE/.local/storage-browser" AI_BASE_URL=http://127.0.0.1:18315/v1 AI_MODEL=smartcourse-test-model WORKER_ROLE=all RUST_LOG=warn target/debug/smartcourse worker >.local/browser-worker.log 2>&1 &
+      - name: Verify slow interactive judge request reconciliation in Chromium
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+        working-directory: frontend
+        run: node tests/run_request_recovery_e2e.cjs
       - name: Verify staff integration management and student visibility
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
@@ -1796,9 +1801,12 @@ jobs:
           set -euo pipefail
           prior="$(mktemp -d)"
           current="$(mktemp -d)"
-          trap 'rm -f -- "$prior"/*.sql "$current"/*.sql; rmdir -- "$prior" "$current"' EXIT
+          deployed="$(mktemp -d)"
+          trap 'rm -f -- "$prior"/*.sql "$current"/*.sql "$deployed"/*.sql; rmdir -- "$prior" "$current" "$deployed"' EXIT
           for migration in backend/migrations/*.sql; do
             version="$(basename -- "$migration" | cut -d_ -f1)"
+            if [[ "$version" == 20261221032300 || "$version" == 20261221043301 ]]; then continue; fi
+            cp -- "$migration" "$deployed/"
             if [[ "$version" != 20261221040010 && "$version" != 20261221040011 ]]; then
               cp -- "$migration" "$current/"
               if [[ "$version" != 20261221032100 ]]; then cp -- "$migration" "$prior/"; fi
@@ -1806,7 +1814,8 @@ jobs:
           done
           [[ $(find "$prior" -maxdepth 1 -name '*.sql' | wc -l) = 84 ]]
           [[ $(find "$current" -maxdepth 1 -name '*.sql' | wc -l) = 85 ]]
-          SMARTCOURSE_EMAIL_CI_PG_URL="$DATABASE_URL" SMARTCOURSE_EMAIL_CI_PRIOR_DIR="$prior" SMARTCOURSE_EMAIL_CI_CURRENT_DIR="$current" \
+          [[ $(find "$deployed" -maxdepth 1 -name '*.sql' | wc -l) = 87 ]]
+          SMARTCOURSE_EMAIL_CI_PG_URL="$DATABASE_URL" SMARTCOURSE_EMAIL_CI_PRIOR_DIR="$prior" SMARTCOURSE_EMAIL_CI_CURRENT_DIR="$current" SMARTCOURSE_EMAIL_CI_DEPLOYED_DIR="$deployed" \
             cargo test --locked -p smartcourse --test profile_email_upgrade -- --ignored --nocapture
 
   full-validation:

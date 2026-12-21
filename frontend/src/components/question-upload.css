@@ -8,3 +8,5 @@
 .java-import-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0}
 .java-import-actions .muted{margin:0;overflow-wrap:anywhere;min-width:0}
 .java-import-actions button{min-height:44px}
+.question-attachment-editor [data-question-attachment-status]:focus,.question-attachment-editor [data-question-attachment-recovery]:focus,.question-attachment-editor [data-question-attachment-error] [role=alert]:focus{outline:2px solid var(--workspace-theme-accent,#2563eb);outline-offset:3px;border-radius:4px;scroll-margin-block:12px}
+.question-attachment-editor>button.text-button,.question-attachment-editor .attachment-recovery button{min-height:44px;min-width:44px;white-space:normal}

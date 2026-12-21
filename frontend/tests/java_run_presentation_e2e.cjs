@@ -163,11 +163,27 @@ async function teacher(browser,base,width,mode,artifactDir){
   assert.deepEqual(errors,[]);
  }finally{await page.close();}
 }
+// The floating lab question navigator must never cover save/submit, including pending imports.
+async function assertImportFooter(page,width,artifactDir,tag){
+ const submit=page.getByRole('button',{name:'提交作答',exact:true});await submit.scrollIntoViewIfNeeded();
+ await page.evaluate(()=>window.scrollTo(0,document.documentElement.scrollHeight));
+ const layout=await page.evaluate(()=>{
+  const nav=document.querySelector('.lab-mobile-nav'),buttons=[...document.querySelectorAll('.attempt-submit-row .actions button')];
+  const box=e=>{const r=e.getBoundingClientRect();return {left:r.left,top:r.top,right:r.right,bottom:r.bottom,width:r.width,height:r.height};};
+  const visible=e=>{const s=getComputedStyle(e),r=box(e);return s.display!=='none'&&s.visibility!=='hidden'&&r.width>0&&r.height>0&&r.top<innerHeight&&r.bottom>0;};
+  const n=nav&&visible(nav)?box(nav):null;
+  const intersects=(a,b)=>a.left<b.right&&a.right>b.left&&a.top<b.bottom&&a.bottom>b.top;
+  return {viewport:[innerWidth,innerHeight],nav:n,buttons:buttons.map(b=>{const r=box(b),hit=document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2);return {label:b.textContent,rect:r,hit:!!hit&&b.contains(hit),overlap:!!n&&intersects(n,r)};})};
+ });
+ assert.equal(layout.buttons.length,2,`both save/submit actions present: ${JSON.stringify(layout)}`);
+ assert(layout.buttons.every(({rect,hit,overlap})=>rect.left>=0&&rect.right<=layout.viewport[0]+1&&rect.top>=0&&rect.bottom<=layout.viewport[1]+1&&hit&&!overlap),`footer actions are visible and unobstructed at ${width}px: ${JSON.stringify(layout)}`);
+ await page.screenshot({path:path.join(artifactDir,'student-import-'+width+'-footer-'+tag+'.png'),animations:'disabled'});
+}
 // Native normal import UI, cancellation, same-file retry, and protected-mode absence.
 async function studentImport(browser,base,width,artifactDir,restricted=false){
  const mobile=width<500,page=await browser.newPage({viewport:{width,height:mobile?820:850},hasTouch:mobile,isMobile:mobile});
  const starter={name:'Main.java',content:'class Main {}'},imported={name:'Main.java',content:'class Main { /* IMPORTED_FIXTURE */ }'};
- let answers={q1:{files:[starter]}},version=1,imports=0,confirm=false,release;
+ let answers={q1:{files:[starter]}},version=1,imports=0,confirm=false,release,holdNext=false,releaseNext,failNext=false;
  const gate=new Promise(resolve=>{release=resolve;}),errors=[];
  page.on('pageerror',e=>errors.push(e.message));
  page.on('dialog',d=>confirm?d.accept():d.dismiss());
@@ -182,9 +198,31 @@ async function studentImport(browser,base,width,artifactDir,restricted=false){
     imports++;
     assert(request.postDataBuffer()?.includes(Buffer.from('Main.java')),'multipart file name is preserved');
     if(imports===1)await gate;
+    if(holdNext){holdNext=false;await new Promise(resolve=>{releaseNext=resolve;});}
+    if(failNext){failNext=false;return route.fulfill({status:503,json:{error:'合成导入失败'}});}
     return route.fulfill({json:{files:[imported]}}).catch(()=>{});
    }
    return route.fulfill({json:info()});
+  });
+  if(!restricted)await page.addInitScript(()=>{
+   const Native=ResizeObserver,active=new Set();let created=0;
+   window.ResizeObserver=class extends Native{
+    targets=new Set();
+    observe(target,options){super.observe(target,options);this.targets.add(target);if(!active.has(this)&&[...this.targets].some(e=>e.classList.contains('java-file-workspace'))&&[...this.targets].some(e=>e.classList.contains('java-workspace-editor-stage'))){active.add(this);created++;}}
+    unobserve(target){super.unobserve(target);this.targets.delete(target);if(this.targets.size<2)active.delete(this);}
+    disconnect(){super.disconnect();this.targets.clear();active.delete(this);}
+   };
+   window.__ordinaryImportObserverState=()=>({active:active.size,created});
+   // Bounded diagnostics for this ordinary synthetic fixture only; never record DOM text or input values.
+   const focusEvents=[],ids=new WeakMap();let nextId=0;
+   const describeFocus=el=>{if(!(el instanceof Element))return null;if(!ids.has(el))ids.set(el,++nextId);return {
+    id:ids.get(el),tag:el.tagName,classes:typeof el.className==='string'?el.className.slice(0,96):'',connected:el.isConnected,disabled:!!el.disabled
+   };};
+   const captureFocus=(kind,target)=>{focusEvents.push({at:Math.round(performance.now()),kind,target:describeFocus(target),active:describeFocus(document.activeElement),documentFocused:document.hasFocus(),visibility:document.visibilityState});if(focusEvents.length>48)focusEvents.shift();};
+   document.addEventListener('focusin',event=>captureFocus('focusin',event.target));
+   document.addEventListener('focusout',event=>captureFocus('focusout',event.target));
+   window.addEventListener('focus',()=>captureFocus('window-focus',null));window.addEventListener('blur',()=>captureFocus('window-blur',null));
+   window.__ordinaryImportFocusEvidence=expected=>({documentFocused:document.hasFocus(),visibility:document.visibilityState,expected:describeFocus(expected),active:describeFocus(document.activeElement),exact:!!expected&&document.activeElement===expected,currentPickers:[...document.querySelectorAll('.java-import-actions .upload-picker-button')].slice(0,4).map(describeFocus),events:focusEvents.slice()});
   });
   await page.goto(base+'/tests/code_editor_mock.html?attempt=1');
   const editor=page.locator(mobile?'.cm-content':'.monaco-editor .view-lines').first();
@@ -197,12 +235,63 @@ async function studentImport(browser,base,width,artifactDir,restricted=false){
    assert.deepEqual(errors,[]);return;
   }
   await picker.waitFor({state:'attached'});
+  if(mobile){
+   await page.evaluate(()=>{const e=document.querySelector('.lab-layout');window.scrollTo(0,Math.max(0,e.getBoundingClientRect().top+scrollY+40));});
+   const navigator=page.getByRole('button',{name:/切换题目/});await navigator.waitFor({state:'visible'});
+   const n=await navigator.boundingBox();assert(n&&n.y>=0&&n.y+n.height<=820&&n.width<=width,'mobile floating navigator stays reachable while reading');
+   const sheet=page.getByRole('dialog',{name:'选择实验题目'});
+   await navigator.click();await sheet.waitFor();
+   await sheet.evaluate(d=>{window.__ordinaryNavClosed=false;d.addEventListener('close',()=>{window.__ordinaryNavClosed=true;},{once:true});});
+   await sheet.getByRole('button',{name:'关闭',exact:true}).click();await page.waitForFunction(()=>window.__ordinaryNavClosed===true);
+   assert(await navigator.evaluate(el=>document.activeElement===el),'ordinary navigation close restores the original trigger');
+   await navigator.press('Enter');await sheet.waitFor();
+   await sheet.evaluate(d=>{window.__ordinaryNavClosed=false;d.addEventListener('close',()=>{window.__ordinaryNavClosed=true;},{once:true});});
+   await page.keyboard.press('Escape');await page.waitForFunction(()=>window.__ordinaryNavClosed===true);
+   assert(await navigator.evaluate(el=>document.activeElement===el),'ordinary navigation Escape restores the original trigger');
+   await navigator.press('Enter');await sheet.waitFor();
+   await page.evaluate(()=>{const d=document.querySelector('.lab-question-nav dialog'),trigger=document.querySelector('.lab-mobile-nav');
+    window.__ordinaryNavClosed=false;d.addEventListener('close',()=>{window.__ordinaryNavClosed=true;},{once:true});d.close();trigger.blur();
+   });
+   await page.waitForFunction(()=>window.__ordinaryNavClosed===true);
+   assert(await navigator.evaluate(el=>document.activeElement===el),'ordinary navigation restores the trigger if no other control owns focus');
+   await navigator.press('Enter');await sheet.waitFor();
+   // Native close restores focus synchronously, but its close event is delivered later.
+   // Keep the new ordinary picker focus when the user moves there during that gap.
+   await page.evaluate(()=>{const d=document.querySelector('.lab-question-nav dialog'),target=document.querySelector('.java-import-actions .upload-picker-button');
+    window.__ordinaryNavFocusRace=null;let immediate=false;
+    d.addEventListener('close',()=>requestAnimationFrame(()=>{window.__ordinaryNavFocusRace={immediate,final:document.activeElement===target,activeClass:typeof document.activeElement?.className==='string'?document.activeElement.className:''};}),{once:true});
+    d.close();target.focus();immediate=document.activeElement===target;
+   });
+   await page.waitForFunction(()=>window.__ordinaryNavFocusRace!==null);
+   const navRace=await page.evaluate(()=>window.__ordinaryNavFocusRace);
+   await page.screenshot({path:path.join(artifactDir,'student-import-'+width+'-nav-close-focus.png'),animations:'disabled'});
+   assert(navRace.immediate&&navRace.final,'late ordinary navigation close must not steal the picker focus: '+JSON.stringify(navRace));
+  }
   const fixture={name:'Main.java',mimeType:'text/plain',buffer:Buffer.from(imported.content)};
-  await picker.setInputFiles(fixture);
+  const chooseButton=page.getByRole('button',{name:'导入 .java / ZIP',exact:true});
+  async function chooseNative(file){
+   await page.bringToFront();await chooseButton.waitFor({state:'visible'});
+   await page.waitForFunction(el=>el.isConnected&&!el.disabled,await chooseButton.elementHandle());
+   await chooseButton.focus();const expected=await chooseButton.elementHandle();
+   try{await page.waitForFunction(el=>document.hasFocus()&&el.isConnected&&document.activeElement===el&&!el.disabled,expected);}
+   catch(error){
+    try{console.error('ORDINARY_IMPORT_FOCUS_EVIDENCE '+JSON.stringify({width,evidence:await page.evaluate(el=>window.__ordinaryImportFocusEvidence(el),expected)}));}
+    catch{try{console.error('ORDINARY_IMPORT_FOCUS_EVIDENCE '+JSON.stringify({width,expectedUnavailable:true,evidence:await page.evaluate(()=>window.__ordinaryImportFocusEvidence(null))}));}catch{console.error('ORDINARY_IMPORT_FOCUS_EVIDENCE unavailable');}}
+    try{await page.screenshot({path:path.join(artifactDir,'ordinary-import-focus-failed-'+width+'.png'),animations:'disabled',timeout:5000});}catch{console.error('ordinary import focus screenshot unavailable');}
+    throw error;
+   }
+   const [native]=await Promise.all([page.waitForEvent('filechooser'),chooseButton.press('Enter')]);
+   assert.equal(await native.element().evaluate((el,expected)=>el===expected,await picker.elementHandle()),true,'native chooser belongs to ordinary source import input');
+   await native.setFiles(file);
+   await page.waitForFunction(el=>el.value==='',await picker.elementHandle());
+  }
+  async function requireFocus(target){await page.waitForFunction(el=>document.activeElement===el,await target.elementHandle());}
+  async function requireChooserVisible(){await page.waitForFunction(el=>{const r=el.getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight&&el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));},await chooseButton.elementHandle());}
+  await chooseNative(fixture);
   assert.equal(imports,0,'declining source replacement sends no request');
   confirm=true;
   const pending=page.waitForRequest(r=>r.method()==='POST'&&new URL(r.url()).pathname.endsWith('/import-code'));
-  await picker.setInputFiles(fixture);await pending;
+  await chooseNative(fixture);await pending;
   await page.getByRole('status').filter({hasText:'正在导入 1 个文件'}).waitFor();
   assert(await picker.isDisabled());
   assert(await page.getByRole('button',{name:'运行代码',exact:true}).first().isDisabled());
@@ -214,19 +303,41 @@ async function studentImport(browser,base,width,artifactDir,restricted=false){
   assert(bounds&&bounds.height>=43&&bounds.x>=0&&bounds.x+bounds.width<=width+1);
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
   await page.screenshot({path:path.join(artifactDir,'student-import-'+width+'-pending.png'),animations:'disabled'});
-  await cancel.click();
+  await assertImportFooter(page,width,artifactDir,'pending');
+  // Preserve pointer actionability, then use the keyboard for the single cancellation and focus recovery.
+  await cancel.scrollIntoViewIfNeeded();await cancel.click({trial:true});
+  await cancel.focus();await page.keyboard.press('Space');
   await page.getByText('已取消导入，原源码保留。',{exact:true}).waitFor();
   release();
   assert(!(await editor.innerText()).includes('IMPORTED_FIXTURE'));
+  await requireFocus(chooseButton);await requireChooserVisible();
+  await page.waitForFunction(()=>{const s=window.__ordinaryImportObserverState();return s.created>=1&&s.active===0;},null,{timeout:3000});
   await page.waitForFunction(()=>{const input=document.querySelector('input[aria-label="导入 .java / ZIP"]');return input&&!input.disabled;});
-  await picker.setInputFiles(fixture);
+  await chooseNative(fixture);
   await page.getByText('源码已导入。',{exact:true}).waitFor();
   await page.waitForFunction(()=>[...document.querySelectorAll('.cm-content,.monaco-editor .view-lines')].some(el=>el.textContent?.includes('IMPORTED_FIXTURE')));
   assert.equal(imports,2,'same file can be reselected after cancellation');
+  // Successful upload remounts the workspace; its replacement chooser is still the logical focus target.
+  await requireFocus(chooseButton);await requireChooserVisible();
+  await page.screenshot({path:path.join(artifactDir,'student-import-'+width+'-focus.png'),animations:'disabled'});
+  // A legitimate failed retry retains the imported source and restores only the initiating chooser.
+  failNext=true;await chooseNative(fixture);await page.getByText('合成导入失败',{exact:true}).waitFor();await requireFocus(chooseButton);await requireChooserVisible();
+  assert((await editor.innerText()).includes('IMPORTED_FIXTURE'));
+  await page.getByPlaceholder('输入公开样例或自己的调试数据').focus();
+  await page.waitForFunction(()=>window.__ordinaryImportObserverState().active===0);
+  // Deliberately moving to a separate ordinary input must survive completion and workspace remount.
+  holdNext=true;releaseNext=undefined;await chooseNative(fixture);
+  await page.getByRole('status').filter({hasText:'正在导入 1 个文件'}).waitFor();
+  for(let i=0;i<100&&!releaseNext;i++)await new Promise(resolve=>setTimeout(resolve,50));assert.equal(typeof releaseNext,'function');
+  const outside=page.getByPlaceholder('输入公开样例或自己的调试数据');await outside.focus();await requireFocus(outside);releaseNext();
+  await page.getByText('源码已导入。',{exact:true}).waitFor();await page.waitForFunction(el=>!el.disabled,await chooseButton.elementHandle());
+  await requireFocus(outside);assert.equal(imports,4);
+  assert.equal(await page.evaluate(()=>window.__ordinaryImportObserverState().active),0);
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
   await page.screenshot({path:path.join(artifactDir,'student-import-'+width+'-completed.png'),animations:'disabled'});
+  await assertImportFooter(page,width,artifactDir,'completed');
   assert.deepEqual(errors,[]);
- }finally{release();await page.close();}
+ }finally{release();releaseNext?.();await page.close();}
 }
 
 async function main(){
