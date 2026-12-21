@@ -147,11 +147,11 @@ def call_clean(fn: Callable[[int], int]) -> int:
 ]
 
 
-def validate_rows(rows, source):
+def validate_rows(rows, source, sources=("Pyright",)):
     lengths = [len(line.encode("utf-16-le")) // 2 for line in source.split("\n")]
     assert isinstance(rows, list), rows
     for row in rows:
-        assert row["source"] == "Pyright" and row["severity"] in (1, 2, 3, 4), row
+        assert row["source"] in sources and row["severity"] in (1, 2, 3, 4), row
         assert 0 < len(row["message"]) <= 600, row
         start, end = [(p["line"], p["character"])
                       for p in (row["range"]["start"], row["range"]["end"])]
@@ -192,7 +192,7 @@ async def run():
             revisions = {}
             request_id = 0
 
-            async def edit(source, context=None, name="main.py"):
+            async def edit(source, context=None, name="main.py", sources=("Pyright",)):
                 nonlocal request_id
                 base = revisions.get(name, 0)
                 await ws.send_json(dict(op="update", name=name, text=source, base=base))
@@ -208,7 +208,7 @@ async def run():
                     "result", request_id, revision
                 ), result
                 rows = result["data"]
-                validate_rows(rows, source)
+                validate_rows(rows, source, sources)
                 return rows
 
             for label, source, expected in FILES:
@@ -223,6 +223,53 @@ async def run():
                                and message in row["message"] for row in rows), (
                                    label, marker, message, rows)
                 print(f"PASS {label}: {len(expected)} required errors, {len(rows)} total", flush=True)
+
+
+            literal_sources = ("Pyright", "SmartCourse Python")
+            def ours(rows):
+                return [row for row in rows if row["source"] == literal_sources[1]]
+
+            for source, snippet in [
+                ("result = 'ab'[2]\n", "2"),
+                ("result = b'ab'[2]\n", "2"),
+                ("result = [1, 2][-3]\n", "-3"),
+                ("result = [][-1]\n", "-1"),
+                ("a = '🐑'; result = '🐑b'[2]\r\n", "2"),
+            ]:
+                rows = await edit(source, name="literal.py", sources=literal_sources)
+                extra = ours(rows)
+                assert len(extra) == 1 and len(rows) == 1, (source, rows)
+                begin = source.rindex(snippet)
+                start = len(source[:begin].encode("utf-16-le")) // 2
+                row = extra[0]
+                assert row["severity"] == 2 and "IndexError" in row["message"], row
+                assert row["range"] == dict(
+                    start=dict(line=0, character=start),
+                    end=dict(line=0, character=start + len(snippet))), row
+            await asyncio.sleep(1.05)  # fixture pacing under the real gateway's rate budget
+            for source in [
+                "answer = 'xy'[-2]\n",
+                "answer = '🐑b'[1]\n",
+                "answer = 'abc'[99:100:1]\n",
+                "answer = 'abc'[::0]\n", # a different concern deliberately out of scope
+                "if False:\n    x = 'ab'[9]\n",
+                "x = False and 'ab'[9]\n",
+                "x = 0 if True else 'ab'[9]\n",
+                "def unused() -> None:\n    x = 'ab'[9]\n",
+                "x = ['ab'][0]\nresult = x[9]\n",
+                "base = [1, 2]\nresult = [*base][9]\n",
+                "value = [x for x in [1, 2]][9]\n",
+                "def risky(): raise ValueError()\nanswer = [risky()][9]\n",
+                "raise RuntimeError()\nanswer = 'ab'[9]\n",
+                "try:\n    answer = 'ab'[9]\nexcept IndexError:\n    pass\n",
+                "answer = 'ab'[9]  # type: ignore\n",
+                "broken = 'ab'[\n",
+            ]:
+                assert not ours(await edit(source, name="literal.py", sources=literal_sources)), source
+            unchanged_tuple = await edit("answer = (1, 2)[3]\n", name="literal.py", sources=literal_sources)
+            assert len(unchanged_tuple) == 1 and unchanged_tuple[0]["source"] == "Pyright" and \
+                "out of range" in unchanged_tuple[0]["message"], unchanged_tuple
+            print("PASS supplemental literal bounds, precise UTF-16 emoji/CRLF, skips effect/alias/dead/tuple and type control", flush=True)
 
             # Same resident analyzer, actual revisions: errors disappear after a fix
             # and a later edit can correctly contain a warning instead of an error.
