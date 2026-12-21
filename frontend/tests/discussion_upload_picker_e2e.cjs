@@ -91,7 +91,13 @@ async function main(){
    // A keyboard-focused transient control must hand focus to a useful surviving target.
    const draft=page.getByRole('textbox',{name:'讨论内容'});
    await draft.fill('保留未发布的合成讨论草稿');
-   async function choose(name){await pickButton.focus();const chosen=page.waitForEvent('filechooser');await page.keyboard.press('Enter');await (await chosen).setFiles(fixture(name));}
+   async function choose(name){
+    await page.bringToFront();await pickButton.waitFor({state:'visible'});await pickButton.focus();
+    await page.waitForFunction(el=>document.hasFocus()&&document.activeElement===el&&!el.disabled,await pickButton.elementHandle());
+    const [native]=await Promise.all([page.waitForEvent('filechooser'),pickButton.press('Enter')]);
+    assert.equal(await native.element().evaluate((el,expected)=>el===expected,await input.elementHandle()),true,'native chooser belongs to discussion attachment input');
+    await native.setFiles(fixture(name));
+   }
    async function focused(target){await page.waitForFunction(el=>document.activeElement===el,await target.elementHandle());}
    async function touch(target){const box=await target.boundingBox();assert.ok(box&&box.width>=44&&box.height>=44,JSON.stringify(box));assert.equal(await target.evaluate(el=>{const r=el.getBoundingClientRect();return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));}),true);}
    mode='hold';releaseHold=null;
