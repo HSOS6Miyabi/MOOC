@@ -43,7 +43,7 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
  const programming=q.type==='java';
  const [panel,setPanel]=useState<QuestionPanel>('prompt');
  const tabsId=useId(),tabRefs=useRef<Partial<Record<QuestionPanel,HTMLButtonElement|null>>>({});
- const attachmentDisclosure=useRef<HTMLDetailsElement>(null),runtimeDataRegion=useRef<HTMLElement>(null);
+ const attachmentDisclosure=useRef<HTMLDetailsElement>(null),runtimeDataRegion=useRef<HTMLElement>(null),runtimeDataError=useRef<HTMLElement>(null),runtimeDataStatus=useRef<HTMLParagraphElement>(null);
  const attachmentInitiallyOpen=useRef(!!(q.attachments?.length||q.attachment_max_mib)).current;
  useEffect(()=>{setPanel('prompt');},[q.id,q.type]);
  const [sourceGroup,setSourceGroup]=useState<'starter_files'|'dependencies'|'junit'|null>(null);
@@ -285,7 +285,7 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
     {uploading&&<p role="status">{attachmentStatus||'正在上传题目附件…'}</p>}<ErrorMessage message={attachmentError}/><button type="button" className="text-button" onClick={()=>{setPanel('prompt');if(attachmentDisclosure.current)attachmentDisclosure.current.open=true;tabRefs.current.prompt?.focus();}}>查看附件</button>
    </div>}
    {panel!=='student'&&(dataError||dataBusy)&&<div className="sc-question-offstage-error">
-    {dataBusy&&<p role="status">{dataStatus||'正在保存运行资料…'}</p>}<ErrorMessage message={dataError}/><button type="button" className="text-button" onClick={()=>{setPanel('student');requestAnimationFrame(()=>{const region=runtimeDataRegion.current;if(!region)return;const target=region.querySelector<HTMLElement>('[role="status"],[role="alert"]')??region;target.scrollIntoView({block:'center',inline:'nearest'});target.focus({preventScroll:true});});}}>查看运行资料</button>
+    {dataBusy&&<p role="status">{dataStatus||'正在保存运行资料…'}</p>}<ErrorMessage message={dataError}/><button type="button" className="text-button" onClick={()=>{setPanel('student');requestAnimationFrame(()=>{const region=runtimeDataRegion.current;if(!region)return;const target=runtimeDataError.current??runtimeDataStatus.current??region;target.scrollIntoView({block:'center',inline:'nearest'});target.focus({preventScroll:true});});}}>查看运行资料</button>
    </div>}
    {renderPanel('prompt',<>{commonFields}
     {!draftMode&&<details className="form-stage" ref={attachmentDisclosure} open={attachmentInitiallyOpen}><summary>题目附件与大小限制（可选）<small>{attachments.length} / 8</small></summary>{attachmentsEditor}</details>}
@@ -297,7 +297,7 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
     <UploadPicker label="添加 TXT / 图片" buttonLabel="添加 TXT / 图片" multiple accept=".txt,.png,.jpg,.jpeg,.gif,.webp,.bmp" drop={false} disabled={dataBlocked||((q.runtime_files||[]).length>=8)} onFiles={files=>void addData(files)} description={dataFileLimit===null?'正在读取资料大小限制…':`单个资料最多 ${dataFileLimit} MiB，同题合计 4 MiB，最多 8 个。不压缩原始文件。`}/>
     {policy.error&&<div className="actions"><small className="error" role="alert">无法读取资料限制</small><button type="button" className="text-button" onClick={()=>void policy.refetch()}>重试</button></div>}
     {!!q.runtime_files?.length&&<ul className="question-runtime-files">{q.runtime_files.map((a:any)=><li key={a.id} className="question-runtime-file"><div><a download={a.name} href={`/api/v1/classes/${classId}/question-data/${a.id}`}>{a.name}</a><small>{a.size} B</small></div><button type="button" className="text-button" disabled={disabled||dataBusy||uploading||!!remaining.length} onClick={()=>change('runtime_files',q.runtime_files.filter((v:any)=>v.id!==a.id))}>移除 {a.name}</button></li>)}</ul>}
-    {dataError&&panel==='student'&&<small role="alert" tabIndex={-1}>{dataError}</small>}{dataStatus&&<p className="muted" role="status" tabIndex={-1}>{dataStatus}</p>}{dataBusy&&<button type="button" className="text-button" onClick={()=>dataController.current?.abort()}>取消运行资料上传</button>}</section>}
+    {dataError&&panel==='student'&&<small ref={runtimeDataError} role="alert" tabIndex={-1}>{dataError}</small>}{dataStatus&&<p ref={runtimeDataStatus} className="muted" role="status" tabIndex={-1}>{dataStatus}</p>}{dataBusy&&<button type="button" className="text-button" onClick={()=>dataController.current?.abort()}>取消运行资料上传</button>}</section>}
    </>)}
    {renderPanel('judge',<>
     <p className="muted">仅教师可见；这些设置用于正式判题。</p>
