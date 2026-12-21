@@ -71,6 +71,11 @@ async function main(){
   assert.ok(clone);assert.notEqual(clone.id,dedicated.id);assert.equal(clone.exclusive_class_id,cloned.id);
   assert.equal((await api('teacher','/collections/'+clone.id+'/items')).items[0].body_markdown,'保留原文');
   await api('admin','/course-templates/'+template.id,'PATCH',{shared:true},400);
+  // Positive control: the other class has only the original shared collection.
+  const sharedCopy=await api('teacher','/classes/'+id.second+'/copy','POST',{name:tag+' 普通共享副本'});
+  assert.equal(sharedCopy.count,1);assert.equal(sharedCopy.ids.length,1);
+  const sharedCopyRows=(await api('teacher','/classes/'+sharedCopy.ids[0]+'/collections')).items;
+  assert.deepEqual(sharedCopyRows.map(c=>[c.id,c.exclusive_class_id]),[[id.shared,null]]);
   await api('teacher','/classes/'+id.class+'/copy','POST',{name:tag+' 禁止共享原专属'},400);
   assert.equal(sql("SELECT count(*) FROM classes WHERE name='"+tag+" 禁止共享原专属'"),'0');
   await api('teacher','/classes/'+id.class+'/delete','POST');
@@ -84,8 +89,8 @@ async function main(){
   assert.equal(sql("SELECT body_markdown FROM items WHERE id='"+id.item+"'"),'保留原文');
   await api('teacher','/classes/'+id.class+'/delete','POST');
   // Expiry is exercised in a rollback-only transaction in the disposable CI DB.
-  const retention=sql("BEGIN; UPDATE classes SET deleted_at=now()-interval '91 days' WHERE id='"+id.class+"'; SELECT maintain_class_retention(90); SELECT maintain_asset_retention(1,90); SELECT (SELECT count(*) FROM classes WHERE id='"+id.class+"' AND purged_at IS NOT NULL)||','||(SELECT count(*) FROM collections WHERE id='"+dedicated.id+"' AND purged_at IS NOT NULL)||','||(SELECT count(*) FROM items WHERE id='"+id.item+"' AND purged_at IS NOT NULL)||','||(SELECT count(*) FROM collections WHERE id='"+other.id+"' AND purged_at IS NOT NULL)||','||(SELECT count(*) FROM items WHERE id='"+id.independentItem+"' AND purged_at IS NOT NULL)||','||(SELECT count(*) FROM collections WHERE id='"+id.shared+"' AND NOT deleted AND purged_at IS NULL)||','||(SELECT count(*) FROM class_collections WHERE class_id='"+id.second+"' AND collection_id='"+id.shared+"'); ROLLBACK;");
-  assert.ok(retention.split(/\r?\n/).includes('1,1,1,1,1,1,1'),retention);
+  const retention=sql("BEGIN; UPDATE classes SET deleted_at=now()-interval '91 days' WHERE id='"+id.class+"'; SELECT maintain_class_retention(90); SELECT maintain_asset_retention(1,90); SELECT (SELECT count(*) FROM classes WHERE id='"+id.class+"' AND purged_at IS NOT NULL)||','||(SELECT count(*) FROM collections WHERE id='"+dedicated.id+"' AND purged_at IS NOT NULL)||','||(SELECT count(*) FROM items WHERE id='"+id.item+"' AND purged_at IS NOT NULL)||','||(SELECT count(*) FROM collections WHERE id='"+other.id+"' AND purged_at IS NOT NULL)||','||(SELECT count(*) FROM items WHERE id='"+id.independentItem+"' AND purged_at IS NOT NULL)||','||(SELECT count(*) FROM collections WHERE id='"+id.shared+"' AND NOT deleted AND purged_at IS NULL)||','||(SELECT count(*) FROM class_collections WHERE class_id='"+id.second+"' AND collection_id='"+id.shared+"')||','||(SELECT count(*) FROM class_collections WHERE class_id='"+sharedCopy.ids[0]+"' AND collection_id='"+id.shared+"'); ROLLBACK;");
+  assert.ok(retention.split(/\r?\n/).includes('1,1,1,1,1,1,1,1'),retention);
   await api('teacher','/recycle-bin/class/'+id.class+'/restore','POST');
   await context.close();assert.deepEqual(errors,[]);
   console.log('COURSE_EXCLUSIVE_COLLECTION_PASS shared retained, private independent copy, class recycle/restore/expiry, 320/390/1440');

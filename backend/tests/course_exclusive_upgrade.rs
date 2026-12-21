@@ -5,6 +5,14 @@ use uuid::Uuid;
 
 static FINAL: Migrator = sqlx::migrate!("./migrations");
 const EXCLUSIVE: i64 = 20_261_221_220_400;
+type LedgerRow = (
+    i64,
+    bool,
+    Vec<u8>,
+    String,
+    i64,
+    chrono::DateTime<chrono::Utc>,
+);
 
 async fn snapshot(pool: &PgPool, new: bool) -> anyhow::Result<Value> {
     let collection = if new {
@@ -83,10 +91,11 @@ async fn course_exclusive_old_shared_records_preserved() -> anyhow::Result<()> {
         INSERT INTO items(id,collection_id,title,kind,body_markdown) VALUES
         ('00000000-0000-4000-8000-000000000031','00000000-0000-4000-8000-000000000021','旧讲义','content','保留原文');").execute(&pool).await?;
     let before = snapshot(&pool, false).await?;
-    let ledger_before: Vec<(i64, bool, Vec<u8>)> =
-        sqlx::query_as("SELECT version,success,checksum FROM _sqlx_migrations ORDER BY version")
+    let ledger_before: Vec<LedgerRow> =
+        sqlx::query_as("SELECT version,success,checksum,description,execution_time,installed_on FROM _sqlx_migrations ORDER BY version")
             .fetch_all(&pool)
             .await?;
+    assert_eq!(ledger_before.len(), 89);
     FINAL.run(&pool).await?;
     assert_eq!(snapshot(&pool, true).await?, before);
     let old: i64 = sqlx::query_scalar(
@@ -95,10 +104,11 @@ async fn course_exclusive_old_shared_records_preserved() -> anyhow::Result<()> {
     .fetch_one(&pool)
     .await?;
     assert_eq!(old, 2);
-    let ledger_after: Vec<(i64, bool, Vec<u8>)> =
-        sqlx::query_as("SELECT version,success,checksum FROM _sqlx_migrations ORDER BY version")
+    let ledger_after: Vec<LedgerRow> =
+        sqlx::query_as("SELECT version,success,checksum,description,execution_time,installed_on FROM _sqlx_migrations ORDER BY version")
             .fetch_all(&pool)
             .await?;
+    assert_eq!(ledger_after.len(), 90);
     assert_eq!(ledger_after.len(), ledger_before.len() + 1);
     let retained: Vec<_> = ledger_after
         .iter()
@@ -115,8 +125,8 @@ async fn course_exclusive_old_shared_records_preserved() -> anyhow::Result<()> {
     );
     FINAL.run(&pool).await?;
     assert_eq!(snapshot(&pool, true).await?, before);
-    let repeated: Vec<(i64, bool, Vec<u8>)> =
-        sqlx::query_as("SELECT version,success,checksum FROM _sqlx_migrations ORDER BY version")
+    let repeated: Vec<LedgerRow> =
+        sqlx::query_as("SELECT version,success,checksum,description,execution_time,installed_on FROM _sqlx_migrations ORDER BY version")
             .fetch_all(&pool)
             .await?;
     assert_eq!(repeated, ledger_after);
