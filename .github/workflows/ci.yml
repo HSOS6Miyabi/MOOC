@@ -977,6 +977,18 @@ jobs:
           SMARTCOURSE_EDITOR_ARTIFACT_DIR: ${{ github.workspace }}/.local/ui-visual/editor-hints
         working-directory: frontend
         run: node tests/editor_preferences_e2e.cjs
+      - name: Verify question attachment and runtime-data upload interactions
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SC_QUESTION_EVIDENCE: ${{ github.workspace }}/.local/ui-visual/question-uploads
+        working-directory: frontend
+        run: node tests/question_workflow_e2e.cjs
+      - name: Verify normal code imports and unchanged restricted exam UI
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_EDITOR_ARTIFACT_DIR: ${{ github.workspace }}/.local/ui-visual/code-imports
+        working-directory: frontend
+        run: node tests/java_run_presentation_e2e.cjs
       - name: Create isolated full-flow fixture
         shell: pwsh
         run: ./frontend/tests/setup_ui_final_e2e.ps1 -DatabaseUrl $env:DATABASE_URL -Origin 'http://localhost:5174'
