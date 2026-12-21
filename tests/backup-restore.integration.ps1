@@ -272,6 +272,30 @@ try {
     $SourceRows = Invoke-Psql -Database 'backup_source' -Sql "SELECT id || '|' || label || '|' || quantity FROM synthetic_records ORDER BY id"
     Assert-Equal -Expected "1|alpha|7`n2|beta|11`n3|gamma|13" -Actual $SourceRows -Message 'The source database fixture is incorrect.'
 
+    # Keep two time partitions and shared dates across providers, matching the
+    # production hypertable key shape. The normal script must preserve both.
+    $HistoryFixture = @'
+CREATE EXTENSION IF NOT EXISTS timescaledb;
+CREATE TABLE public.storage_usage_history (
+    day date NOT NULL, provider_key text NOT NULL,
+    asset_count bigint NOT NULL, logical_bytes bigint NOT NULL,
+    stored_bytes bigint NOT NULL, recycled_bytes bigint NOT NULL,
+    PRIMARY KEY (day, provider_key)
+);
+SELECT public.create_hypertable('public.storage_usage_history'::regclass,
+    public.by_range('day', INTERVAL '30 days'), create_default_indexes => false);
+INSERT INTO public.storage_usage_history VALUES
+    ('2025-01-01', 'local', 3, 4096, 1024, 128),
+    ('2025-01-01', 'remote', 5, 8192, 2048, 256),
+    ('2025-04-01', 'local', 7, 16384, 4096, 512);
+'@
+    Invoke-Psql -Database 'backup_source' -Sql $HistoryFixture | Out-Null
+    $HistoryQuery = "SELECT day || '|' || provider_key || '|' || asset_count || '|' || logical_bytes || '|' || stored_bytes || '|' || recycled_bytes FROM public.storage_usage_history ORDER BY day, provider_key"
+    $ChunksQuery = "SELECT count(*) FROM timescaledb_information.chunks WHERE hypertable_schema = 'public' AND hypertable_name = 'storage_usage_history'"
+    $SourceHistory = Invoke-Psql -Database 'backup_source' -Sql $HistoryQuery
+    Assert-Equal -Expected "2025-01-01|local|3|4096|1024|128`n2025-01-01|remote|5|8192|2048|256`n2025-04-01|local|7|16384|4096|512" -Actual $SourceHistory -Message 'The TimescaleDB source data fixture is incorrect.'
+    Assert-Equal -Expected '2' -Actual (Invoke-Psql -Database 'backup_source' -Sql $ChunksQuery) -Message 'The fixture must contain exactly two TimescaleDB chunks.'
+
     Invoke-BackupScript | Out-Null
     $BackupPath = Get-ChildItem -LiteralPath $BackupRoot -Directory | Sort-Object Name | Select-Object -Last 1 -ExpandProperty FullName
     if ([string]::IsNullOrWhiteSpace($BackupPath)) {
@@ -285,6 +309,11 @@ try {
     Invoke-RestoreScript -Database 'backup_target_empty' -StoragePath $TargetStorage -LogPath $RestoreLog | Out-Null
     $TargetRows = Invoke-Psql -Database 'backup_target_empty' -Sql "SELECT id || '|' || label || '|' || quantity FROM synthetic_records ORDER BY id"
     Assert-Equal -Expected $SourceRows -Actual $TargetRows -Message 'The restored database rows do not match the source rows.'
+    $TargetHistory = Invoke-Psql -Database 'backup_target_empty' -Sql $HistoryQuery
+    $TargetChunks = Invoke-Psql -Database 'backup_target_empty' -Sql $ChunksQuery
+    Assert-Equal -Expected $SourceHistory -Actual $TargetHistory -Message 'Restored TimescaleDB history differs from the source.'
+    Assert-Equal -Expected '2' -Actual $TargetChunks -Message 'The restored history is missing its two TimescaleDB chunks.'
+    Assert-Equal -Expected 'off' -Actual (Invoke-Psql -Database 'backup_target_empty' -Sql 'SHOW timescaledb.restoring') -Message 'The target was left in TimescaleDB restore mode.'
     $RestoredMarker = Get-Content -LiteralPath (Join-Path $TargetStorage 'source-marker.txt') -Raw
     Assert-Equal -Expected 'synthetic-storage-marker-v1' -Actual $RestoredMarker.TrimEnd("`r", "`n") -Message 'The restored storage marker does not match the source marker.'
 
@@ -305,6 +334,8 @@ try {
     $Report.results = [ordered]@{
         source_rows = $SourceRows -split "`n"
         target_rows = $TargetRows -split "`n"
+        restored_timescale_history = $TargetHistory -split "`n"
+        restored_timescale_chunks = [int]$TargetChunks
         restored_storage_marker = $RestoredMarker.TrimEnd("`r", "`n")
         rejected_nonempty_database = $DbRejectionMessage
         rejected_nonempty_storage = $StorageRejectionMessage

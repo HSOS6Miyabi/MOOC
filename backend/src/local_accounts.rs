@@ -472,7 +472,7 @@ async fn merge(
     .bind(target)
     .execute(&mut *tx)
     .await?;
-    sqlx::query("DELETE FROM profile_email_challenges WHERE user_id IN ($1,$2)")
+    sqlx::query("UPDATE users SET email_verification_revision=email_verification_revision+1 WHERE id IN ($1,$2)")
         .bind(source)
         .bind(target)
         .execute(&mut *tx)

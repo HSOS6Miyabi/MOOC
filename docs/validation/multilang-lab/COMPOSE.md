@@ -22,9 +22,9 @@
 
 使用的 PostgreSQL 17 镜像仓库摘要 `2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49`，Nginx Alpine `25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8`。站点 Dockerfile 原有 FROM 标签在本次解析为 Node `bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070`、Rust `e90e846de4124376164ddfbaab4b0774c7bdeef5e738866295e5a90a34a307a2`、Debian `e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e`；站点标签/apt 从源重建非位级可重复，原归档为精确复现途径。
 
-## 复验与未解门禁
+## 历史复验与未解门禁
 
-在专用非生产 Docker 实例加载上述三份归档并拉取两个匹配 digest 的配套镜像，给本地模板保留 `postgres:17`、`nginx:alpine` 对应 tag。运行：
+下列镜像、命令和验收数据仅对应历史提交 `e1820159`。仅在专用非生产 Docker 实例和历史 checkout 中复现原归档，数据库与代理镜像使用上面记录的摘要。当前分支须用当前三份应用镜像与当前 `compose.yaml` 固定的 TimescaleDB 镜像运行 `tests/editor-compose/run.sh`，不支持用原 PostgreSQL 17 镜像替换。历史复验命令：
 
 ```sh
 SC_COMPOSE_DISPOSABLE=yes DOCKER_HOST=unix:///path/to/isolated/docker.sock \
