@@ -422,7 +422,10 @@ def run():
     assert call(insight)["teachers"][0]["supported_students"] == 1
     own = call(insight, student)
     assert own["alerts"][0]["message"] == "请完成循环课程。"
-    assert "PRIVATE_TEACHER_NOTE" not in json.dumps(call(path, student))
+    own_history = call(path, student)
+    assert "PRIVATE_TEACHER_NOTE" not in json.dumps(own_history)
+    assert len(own_history["events"]) == 1 and own_history["events"][0]["student_message"] == "请完成循环课程。"
+    assert set(own_history["events"][0]) == {"id", "student_message", "created_at"}, "student history must remain message-only"
     call(path + "/ack", other, "POST", {}, 403)
     call(path + "/ack", student, "POST", {})
     call(path + "/ack", student, "POST", {})
