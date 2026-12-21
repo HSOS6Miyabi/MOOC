@@ -1011,8 +1011,8 @@ async (sourcePage, capture = async () => {}) => {
   check('joined student can post a resource discussion with two image attachments',
     resourceCommentResponse.status() === 200 && await resourceCommentImages.count() === 2,
     { status: resourceCommentResponse.status(), imageCount: await resourceCommentImages.count(), itemId: result.ids.resourceItemId });
-  check('discussion composer exposes lossless AVIF encoding for screenshot-style attachments',
-    await student.getByRole('checkbox', { name: '优先无损 AVIF' }).count() === 1);
+  check('discussion composer exposes an optional image quality preference',
+    await student.getByRole('checkbox', { name: '优先保留画质' }).count() === 1);
   const editedResourceComment = resourceComment + ' Edited by the author.';
   await resourceCommentArticle.getByRole('button', { name: '编辑' }).click();
   await resourceCommentArticle.getByLabel('编辑评论内容').fill(editedResourceComment);
