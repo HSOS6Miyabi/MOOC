@@ -36,6 +36,7 @@ type Props={
  editorFeedback?:ReactNode;
  editorFeedbackRequireVisible?:boolean;
  extraActions?:ReactNode;
+ focusDisabled?:boolean;
 };
 function validName(name:string,ext:string){
  return !!name&&name.endsWith(ext)&&new TextEncoder().encode(name).length<=240&&name.split('/').every(part=>part!=='.'&&part!=='..'&&/^[\p{L}\p{N}._$-]+$/u.test(part));
@@ -47,7 +48,7 @@ export function uniqueJavaFile(files:JavaFile[],preferred:string,makeContent:(na
  while(files.some(file=>file.name===name)){name=stem+suffix+'.java';suffix++;}
  return {name,content:makeContent(name)};
 }
-export default memo(function JavaFileWorkspace({navigationView,history,historyDisabled=false,courseFiles,scope,language="java",files,onChange,readOnly=false,allowRename=true,allowEmpty=false,limit=50,active=true,onActivate,onDeactivate,editorLabel=runtimes[language].name+' 源代码编辑器',filenameLabel='文件名',addLabel='新建',createFile,extraActions,toolbarActions,editorFeedback,editorFeedbackRequireVisible=false}:Props){
+export default memo(function JavaFileWorkspace({navigationView,history,historyDisabled=false,courseFiles,scope,language="java",files,onChange,readOnly=false,allowRename=true,allowEmpty=false,limit=50,active=true,onActivate,onDeactivate,editorLabel=runtimes[language].name+' 源代码编辑器',filenameLabel='文件名',addLabel='新建',createFile,extraActions,focusDisabled=false,toolbarActions,editorFeedback,editorFeedbackRequireVisible=false}:Props){
  const [selected,setSelected]=useState(()=>Math.max(0,files.findIndex(f=>f.name===navigationView?.selected))),[prompt,setPrompt]=useState<{kind:'new'|'rename';original:string;name:string}|null>(null),[error,setError]=useState(''),[removed,setRemoved]=useState<{file:JavaFile;index:number}[]>([]);
  const index=Math.min(selected,Math.max(0,files.length-1)),file=files[index];
  const workspace=useRef<HTMLDivElement>(null),stage=useRef<HTMLDivElement>(null);
@@ -69,6 +70,7 @@ export default memo(function JavaFileWorkspace({navigationView,history,historyDi
   return enterEditorFocus(root,content,focusScroll.current,setFocusHeight);
  },[focused]);
  function toggleFocus(){
+  if(!focused&&focusDisabled)return;
   if(!focused){
    focusScroll.current={x:window.scrollX,y:window.scrollY};
    focusEditorText(workspace.current);
@@ -248,7 +250,7 @@ export default memo(function JavaFileWorkspace({navigationView,history,historyDi
      apply={restoreFiles} validate={canRestore} disabled={groupReadOnly}/>}
     {diagnostics.button}
      {file&&<><EditorPreferencesButton codeLanguage={syntaxLanguage!=='plaintext'} canEdit={!localReadOnly} canRename={!localReadOnly&&allowRename}/>
-    <button type="button" className="secondary java-focus-toggle" onClick={toggleFocus}
+    <button type="button" className="secondary java-focus-toggle" disabled={focusDisabled&&!focused} onClick={toggleFocus}
      aria-label={focused?'退出全屏':'全屏编辑'} title={focused?'退出全屏':'全屏编辑'} aria-pressed={focused}>
      {focused?<Minimize2 size={18} aria-hidden="true"/>:<Maximize2 size={18} aria-hidden="true"/>}
      <span className="java-toolbar-button-text">{focused?'退出全屏':'全屏'}</span>

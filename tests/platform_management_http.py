@@ -190,6 +190,160 @@ def verify_scheduled_tasks_and_priorities(api, student, suffix):
         sql(f"DELETE FROM jobs WHERE id IN ('{first}','{second}','{completed}')")
 
 
+def verify_admin_date_filters(api, admin, student, suffix):
+    """Real isolated API/PG regression; fixtures occupy only a unique synthetic future day."""
+    prefix = suffix[:8]
+    ids = [f"{prefix}-0000-4000-8000-{i:012d}" for i in range(1, 7)]
+    audit_ids = [str(uuid.uuid4()) for _ in range(4)]
+    times = ["2040-06-14 23:59:59.999999+00", "2040-06-15 00:00:00+00",
+             "2040-06-15 23:59:59.999999+00", "2040-06-16 00:00:00+00"]
+    action = "fixture_admin_date_" + suffix
+    job_rows = [(ids[i], times[i], 0, "document") for i in range(4)] + [
+        (ids[4], times[1], 1, "document"), (ids[5], times[1], 0, "video")]
+    job_values = ",".join(
+        f"('{rid}','{kind}','{{}}','completed','{student}',0,'2040-06-01T00:00:00Z','{ts}', '{ts}',{priority})"
+        for rid, ts, priority, kind in job_rows)
+    audit_values = ",".join(
+        f"('{rid}','{admin}','{action}','{{}}','{ts}')"
+        for rid, ts in zip(audit_ids, times))
+    date = "date_from=2040-06-15&date_to=2040-06-15"
+    try:
+        sql(f"""INSERT INTO jobs(id,kind,payload,status,owner_id,progress,created_at,updated_at,available_at,priority) VALUES {job_values};
+                 INSERT INTO audit_log(id,actor_id,action,details,created_at) VALUES {audit_values};""")
+        jq = f"/admin/jobs?search={prefix}&filter=completed&secondary_filter=document&priority=0&sort=updated&direction=asc"
+        aq = f"/admin/audit?search={action}&secondary_filter={action}&sort=created&direction=asc"
+        for path, expected_ids in ((jq, ids[:4]), (aq, audit_ids)):
+            api("student", "GET", path + "&" + date, 403)
+            api("admin", "GET", path + "&date_from=2040-06-16&date_to=2040-06-15", 400)
+            one = api("admin", "GET", path + "&date_from=2040-06-15")
+            check(one["total"] == 3 and {r["id"] for r in one["items"]} == set(expected_ids[1:]), "one-sided UTC lower boundary")
+            other = api("admin", "GET", path + "&date_to=2040-06-15")
+            check(other["total"] == 3 and {r["id"] for r in other["items"]} == set(expected_ids[:3]), "one-sided UTC upper boundary")
+            for page in (1, 2):
+                result = api("admin", "GET", path + "&" + date + f"&page={page}&page_size=1")
+                check(result["total"] == 2 and [r["id"] for r in result["items"]] == [expected_ids[page]], "compound time range count and stable paginated row")
+            empty = api("admin", "GET", path + "&date_from=2040-06-17")
+            check(empty["total"] == 0 and empty["items"] == [], "empty interval")
+        filtered = api("admin", "GET", f"/admin/audit?secondary_filter={action}&" + date)
+        check(filtered["total"] == 2, "audit no-search fast count tracks date predicate")
+    finally:
+        sql("DELETE FROM jobs WHERE id IN (" + ",".join(f"'{rid}'" for rid in ids) + ");"
+            "DELETE FROM audit_log WHERE id IN (" + ",".join(f"'{rid}'" for rid in audit_ids) + ");")
+
+
+def verify_ai_call_dates(api, suffix):
+    """Isolated real API/PG regression covering retained history, not production data."""
+    label = "fixture-ai-date-" + suffix
+    ids = [str(uuid.uuid4()) for _ in range(7)]
+    synthetic_lease = str(uuid.uuid4())
+    rows = [
+        ("assistant", "success", "2000-06-14 23:59:59.999999+00"),
+        ("assistant", "success", "2000-06-15 00:00:00+00"),
+        ("assistant", "success", "2000-06-15 23:59:59.999999+00"),
+        ("assistant", "success", "2000-06-16 00:00:00+00"),
+        ("assistant", "failed", "2000-06-15 01:00:00+00"),
+        ("teaching", "success", "2000-06-15 01:00:00+00"),
+    ]
+    values = ",".join(
+        f"('{rid}','teacher','{feature}','{label}','fixture-model','{state}','{ts}','{ts}','{synthetic_lease}')"
+        for rid, (feature, state, ts) in zip(ids, rows))
+    values += f",('{ids[-1]}','teacher','assistant','{label}','fixture-model','success',now()-interval '2 days',now()-interval '2 days','{synthetic_lease}')"
+    endpoint = f"/admin/ai-calls?search={label}"
+    filtered = endpoint + "&feature=assistant&status=success"
+    day = "&date_from=2000-06-15&date_to=2000-06-15"
+    try:
+        sql(f"INSERT INTO ai_model_usage(id,platform_role,feature,provider_name,model,status,created_at,finished_at,job_lease) VALUES {values};")
+        current = api("admin", "GET", endpoint)
+        check(current["total"] == 1 and current["items"][0]["id"] == ids[-1], "AI call default remains rolling 30 days")
+        api("student", "GET", filtered + day, 403)
+        for invalid in ("&date_from=2000-06-15", "&date_from=2000-06-16&date_to=2000-06-15",
+                        "&date_from=2000-01-01&date_to=2000-12-31"):
+            api("admin", "GET", endpoint + invalid, 400)
+        maximum = api("admin", "GET", endpoint + "&date_from=2000-01-01&date_to=2000-12-30")
+        check(maximum["total"] == 6, "365 inclusive UTC days allow older retained records")
+        for page in (1, 2):
+            result = api("admin", "GET", filtered + day + f"&page_size=1&page={page}")
+            check(result["total"] == 2 and [r["id"] for r in result["items"]] == [ids[3-page]],
+                  "historical date, feature, status, search and pagination compose")
+            check("job_lease" not in result["items"][0], "list retains existing job lease masking")
+        detail = api("admin", "GET", "/admin/ai-calls/" + ids[1])
+        check(detail["item"]["id"] == ids[1] and "job_lease" not in detail["item"], "detail scope and masking unchanged")
+    finally:
+        sql("DELETE FROM ai_model_usage WHERE id IN (" + ",".join(f"'{rid}'" for rid in ids) + ");")
+
+
+def verify_ai_empty_search_count(api, student, classroom, suffix):
+    """Retained synthetic data: prove omitted/empty count and unchanged joined search semantics."""
+    from urllib.parse import urlencode
+    ids = [str(uuid.uuid4()) for _ in range(6)]
+    missing_class = str(uuid.uuid4())
+    label = "fixture-ai-count-" + suffix
+    lease = str(uuid.uuid4())
+    base = "/admin/ai-calls?" + urlencode({"date_from":"2001-07-02","date_to":"2001-07-02","feature":"assistant"})
+    try:
+        sql(f"""INSERT INTO ai_model_usage(id,user_id,class_id,platform_role,feature,provider_name,model,status,created_at,job_lease) VALUES
+            ('{ids[0]}','{student}','{classroom}','teacher','assistant','{label}','fixture-model','success','2001-07-02T00:00:00Z','{lease}'),
+            ('{ids[1]}',NULL,NULL,'teacher','assistant','{label} double  space','fixture-model','success','2001-07-02T01:00:00Z','{lease}'),
+            ('{ids[2]}',NULL,'{missing_class}','teacher','assistant','{label}','fixture-model','failed','2001-07-02T02:00:00Z','{lease}'),
+            ('{ids[3]}',NULL,NULL,'teacher','assistant','{label}','fixture-model','pending','2001-07-02T03:00:00Z','{lease}'),
+            ('{ids[4]}',NULL,'{classroom}','teacher','teaching','{label}','fixture-model','success','2001-07-02T04:00:00Z','{lease}'),
+            ('{ids[5]}',NULL,NULL,'teacher','assistant','{label}','fixture-model','success','2001-07-03T00:00:00Z','{lease}')""")
+        omitted=api("admin", "GET", base)
+        explicit=api("admin", "GET", base+"&search=")
+        expected=list(reversed(ids[:4]))
+        check(omitted["total"]==explicit["total"]==4 and [r["id"] for r in omitted["items"]]==[r["id"] for r in explicit["items"]]==expected, "empty/omitted AI search count matches date-feature page including missing identity relations")
+        page=api("admin", "GET", base+"&page_size=1&page=2")
+        check(page["total"]==4 and [r["id"] for r in page["items"]]==[ids[2]], "optimized empty search count matches paginated results")
+        whitespace=api("admin", "GET", base+"&search=%20%20")
+        check(whitespace["total"]==1 and [r["id"] for r in whitespace["items"]]==[ids[1]], "nonempty whitespace search retains original literal search semantics")
+        username=api("admin", "GET", base+"&"+urlencode({"search":"pm-student-"+suffix}))
+        joined=api("admin", "GET", base+"&"+urlencode({"search":"Management test class"}))
+        check(username["total"]==joined["total"]==1 and [r["id"] for r in username["items"]]==[r["id"] for r in joined["items"]]==[ids[0]], "nonempty AI search still matches joined user and class names")
+        for status,expected_ids in [("success",ids[:2]),("failed",[ids[2]]),("interrupted",[ids[3]]),("pending",[])]:
+            result=api("admin", "GET", base+"&status="+status)
+            check(result["total"]==len(expected_ids) and {r["id"] for r in result["items"]}==set(expected_ids), "empty AI count preserves effective status filter "+status)
+        check(all("job_lease" not in r for r in omitted["items"]), "optimized count leaves item masking unchanged")
+        api("student", "GET", base, 403)
+    finally:
+        sql("DELETE FROM ai_model_usage WHERE id IN ("+",".join(f"'{rid}'" for rid in ids)+")")
+
+
+def verify_scheduler_run_dates(api, suffix):
+    key = "fixture_scheduler_history_" + suffix
+    day = "2040-06-15"
+    # An inert, synthetic disabled task is never scheduled. The first three
+    # rows deliberately represent data older than the existing last-100 bound.
+    retained = [("2040-06-14T23:59:59.999999Z", True), ("2040-06-15T00:00:00Z", True),
+                ("2040-06-15T23:59:59.999999Z", False), ("2040-06-16T00:00:00Z", False)]
+    retained += [("2040-06-17T00:00:00Z", True)] * 96
+    entries = [("2040-06-15T12:00:00Z", False)] * 3 + retained
+    values = ",".join(f"('{key}','{ts}','{ts}',{'true' if result else 'false'})" for ts, result in entries)
+    path = f"/admin/scheduled-tasks/{key}/runs"
+    role = None
+    try:
+        sql(f"""INSERT INTO scheduled_tasks(task_key,lock_id,scope,manageable,default_interval_seconds,enabled)
+                 VALUES('{key}',2000000000,'api',true,3600,false);
+                 INSERT INTO scheduled_task_runs(task_key,started_at,finished_at,succeeded) VALUES {values};""")
+        check(len(api("admin", "GET", path)["items"]) == 100, "scheduler history default preserves last 100")
+        query = f"?date_from={day}&date_to={day}"
+        both = api("admin", "GET", path + query)["items"]
+        check(len(both) == 2 and [r["succeeded"] for r in both] == [False, True], "UTC bounds retain stable id order and exclude pre-window history")
+        for result, value in (("success", True), ("failed", False)):
+            items = api("admin", "GET", path + query + "&result=" + result)["items"]
+            check(len(items) == 1 and items[0]["succeeded"] is value, "scheduler history compound date and result")
+        api("admin", "GET", path + "?date_from=2040-06-16&date_to=2040-06-15", 400)
+        api("admin", "GET", path + "?result=unknown", 400)
+        api("student", "GET", path + query, 403)
+        role = api("admin", "POST", "/admin/roles", data={"name": "Scheduler date read " + suffix, "permissions": ["system.jobs.read"]})["id"]
+        api("admin", "POST", "/admin/role-assignments", data={"username": "pm-teacher-" + suffix, "role_id": role, "scope_kind": "global"})
+        check(len(api("teacher", "GET", path + query)["items"]) == 2, "delegated scheduler read scope unchanged")
+        api("teacher", "PATCH", f"/admin/scheduled-tasks/{key}", 403, data={"enabled": True})
+    finally:
+        if role:
+            api("admin", "DELETE", "/admin/roles/" + role)
+        sql(f"DELETE FROM scheduled_tasks WHERE task_key='{key}';")
+
+
 def main():
     suffix = uuid.uuid4().hex
     admin, teacher, student, outsider, classroom, course, item = [str(uuid.uuid4()) for _ in range(7)]
@@ -214,9 +368,13 @@ def main():
         INSERT INTO class_collections(class_id,collection_id) VALUES ('{classroom}','{course}');
         INSERT INTO items(id,collection_id,title,kind,body_markdown) VALUES ('{item}','{course}','Management course item','content','Course material');
     """)
-    def api(role, method, path, expected=200, data=None):
-        return request(method, path, expected, cookie=cookies[role], data=data, origin=ORIGIN)
+    def api(role, method, path, expected=200, data=None, *, decode_json=True):
+        return request(method, path, expected, cookie=cookies[role], data=data, origin=ORIGIN, decode_json=decode_json)
     verify_scheduled_tasks_and_priorities(api, student, suffix)
+    verify_admin_date_filters(api, admin, student, suffix)
+    verify_ai_call_dates(api, suffix)
+    verify_ai_empty_search_count(api, student, classroom, suffix)
+    verify_scheduler_run_dates(api, suffix)
     grade_path = f"/classes/{classroom}/grade-calculation"
     smtp_path = "/admin/smtp"
     ai_path = "/admin/ai-management"
@@ -467,6 +625,7 @@ def main():
         finally:
             for announcement_id in summary_ids:
                 sql(f"DELETE FROM site_announcements WHERE id='{announcement_id}'")
+        verify_announcement_dates(api, admin, student, outsider, suffix)
         deadline = time.monotonic() + 25
         while len(MailHandler.deliveries) < 2 and time.monotonic() < deadline:
             time.sleep(0.25)
@@ -633,6 +792,49 @@ def verify_delegated_templates(api, teacher, suffix, call_id):
             api("admin", "DELETE", "/admin/role-assignments/" + assignment)
         api("admin", "DELETE", "/admin/roles/" + ai_role)
         api("admin", "DELETE", "/admin/roles/" + mail_role)
+
+
+def verify_announcement_dates(api, admin, student, outsider, suffix):
+    ids = [str(uuid.uuid4()) for _ in range(6)]
+    prefix = "announce-dates-" + suffix
+    rows = [(ids[0], prefix+" before", "true", "1999-12-31T23:59:59.999999Z"),
+            (ids[1], prefix+" start", "true", "2000-01-01T00:00:00Z"),
+            (ids[2], prefix+" last", "true", "2000-01-01T23:59:59.999999Z"),
+            (ids[3], prefix+" next", "true", "2000-01-02T00:00:00Z"),
+            (ids[4], prefix+" inbox", "false", "2000-01-01T12:00:00Z"),
+            (ids[5], "Unrelated-"+suffix, "true", "2000-01-01T12:00:00Z")]
+    try:
+        sql("INSERT INTO site_announcements(id,author_id,title,body,audience,send_email,created_at) VALUES " + ",".join(
+            f"('{id}','{admin}','{title}','Synthetic historical notification',jsonb_build_object('roles',jsonb_build_array(),'departments',jsonb_build_array(),'classes',jsonb_build_array()),{email},'{date}')"
+            for id,title,email,date in rows))
+        # Only terminal synthetic statuses: never enqueue or send a new email.
+        sql(f"""INSERT INTO user_notifications(user_id,announcement_id,event_key,kind,title,body,read_at,email_status) VALUES
+            ('{student}','{ids[1]}','{prefix}-1','announcement','Fixture','Fixture',NULL,'failed'),
+            ('{student}','{ids[2]}','{prefix}-2','announcement','Fixture','Fixture','2000-01-02T00:00:00Z','sent'),
+            ('{outsider}','{ids[2]}','{prefix}-3','announcement','Fixture','Fixture','2000-01-02T00:00:00Z','failed'),
+            ('{student}','{ids[4]}','{prefix}-4','announcement','Fixture','Fixture',NULL,'disabled')""")
+        base = f"/admin/announcements?search={prefix}&email=true&page_size=1"
+        date = "&date_from=2000-01-01&date_to=2000-01-01"
+        first = api("admin", "GET", base+date+"&sort=created&direction=asc&page=1")
+        second = api("admin", "GET", base+date+"&sort=created&direction=asc&page=2")
+        empty = api("admin", "GET", base+date+"&sort=created&direction=asc&page=3")
+        check(first["total"]==2 and [r["id"] for r in first["items"]]==[ids[1]], "announcement UTC start included with search and email flag before metadata pagination")
+        check(second["total"]==2 and [r["id"] for r in second["items"]]==[ids[2]], "announcement last instant included; next midnight excluded")
+        check(empty["total"]==2 and empty["items"]==[], "announcement filtered empty page keeps total")
+        check(first["items"][0]["recipients"]==1 and first["items"][0]["emails_failed"]==1 and second["items"][0]["recipients"]==2 and second["items"][0]["read"]==2 and second["items"][0]["emails_sent"]==1, "announcement delivery aggregates unchanged after date pagination")
+        aggregate = api("admin", "GET", base+date+"&sort=read&direction=desc")
+        check(aggregate["total"]==2 and aggregate["items"][0]["id"]==ids[2], "announcement aggregate sorting ranks only matching dates")
+        check(api("admin", "GET", base+"&date_from=2000-01-01")["total"]==3, "announcement lower bound only")
+        check(api("admin", "GET", base+"&date_to=2000-01-01")["total"]==3, "announcement upper bound only")
+        check(api("admin", "GET", base.replace("email=true", "email=false")+date)["total"]==1, "announcement email filter false combines with dates")
+        api("admin", "GET", base+"&date_from=2000-01-02&date_to=2000-01-01", 400)
+        # Axum query extraction rejects malformed calendar dates before the endpoint JSON response.
+        malformed = api("admin", "GET", base+"&date_from=2000-02-30", 400, decode_json=False)
+        check(bool(malformed), "announcement malformed date rejected with HTTP 400 and a response body")
+        api("teacher", "GET", base+date, 403)
+    finally:
+        for id in ids:
+            sql(f"DELETE FROM site_announcements WHERE id='{id}'")
 
 
 def verify_features_and_batch(api, classroom, teacher, student, outsider, suffix):

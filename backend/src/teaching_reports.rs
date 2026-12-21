@@ -163,6 +163,8 @@ struct Filter {
     scope: Option<String>,
     sort: Option<String>,
     direction: Option<String>,
+    date_from: Option<NaiveDate>,
+    date_to: Option<NaiveDate>,
 }
 
 async fn list(
@@ -171,6 +173,13 @@ async fn list(
     Query(filter): Query<Filter>,
 ) -> Result<Json<Value>> {
     admin(&app, &headers).await?;
+    if filter
+        .date_from
+        .zip(filter.date_to)
+        .is_some_and(|(from, to)| from > to)
+    {
+        return Err(bad("生成开始日期不能晚于结束日期"));
+    }
     let page = filter.page.unwrap_or(1).clamp(1, 100000);
     let page_size = filter.page_size.unwrap_or(50).clamp(1, 100);
     let period = filter.period.unwrap_or_default();
@@ -199,7 +208,9 @@ async fn list(
             WHEN r.payload ? 'scope_class_id' THEN
                 CASE WHEN r.payload->>'scope_class_id' IS NULL THEN 'school' ELSE 'class' END
             WHEN r.class_id IS NOT NULL OR COALESCE(r.payload->>'scope_name','全校')<>'全校' THEN 'class'
-            ELSE 'school' END)";
+            ELSE 'school' END)
+        AND ($6::date IS NULL OR r.generated_at>=($6::date::timestamp AT TIME ZONE 'UTC'))
+        AND ($7::date IS NULL OR r.generated_at<(($7::date+1)::timestamp AT TIME ZONE 'UTC'))";
     let result: Value = sqlx::query_scalar(&format!(
         "WITH matching AS MATERIALIZED (
             SELECT r.id,{column} AS sort_value FROM teaching_reports r LEFT JOIN classes c ON c.id=r.class_id WHERE {predicate}
@@ -226,6 +237,8 @@ async fn list(
     .bind(scope)
     .bind((page - 1) * page_size)
     .bind(page_size)
+    .bind(filter.date_from)
+    .bind(filter.date_to)
     .fetch_one(&app.db)
     .await?;
     Ok(Json(result))

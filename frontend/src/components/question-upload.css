@@ -1,0 +1,10 @@
+/* Runtime-data rows keep filenames intact and a full touch target. */
+.question-runtime-files{list-style:none;padding:0;margin:12px 0;display:grid;gap:8px;min-width:0}
+.question-runtime-file{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;min-width:0;padding:8px;border:1px solid var(--workspace-theme-border,#dce4ef);border-radius:8px}
+.question-runtime-file>div{flex:1 1 160px;min-width:0;overflow-wrap:anywhere}
+.question-runtime-file small{display:block}
+.question-runtime-file button{min-height:44px;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+@media(max-width:480px){.question-runtime-file button{width:100%;justify-content:flex-start}}
+.java-import-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0}
+.java-import-actions .muted{margin:0;overflow-wrap:anywhere;min-width:0}
+.java-import-actions button{min-height:44px}
