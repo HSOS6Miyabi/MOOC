@@ -512,6 +512,24 @@ jobs:
           if ! command -v psql >/dev/null 2>&1; then
             bash scripts/ci-install-packages.sh postgresql-client
           fi
+      - name: Prepare query counters in the disposable core HTTP database
+        env:
+          FIXTURE_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          if ! psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atqc "SELECT EXISTS (SELECT 1 FROM unnest(string_to_array(current_setting('shared_preload_libraries'), ',')) s(lib) WHERE btrim(lib)='pg_stat_statements')" | grep -qx t; then
+            docker exec -i "$FIXTURE_CONTAINER" psql -Xw -v ON_ERROR_STOP=1 -U smartcourse -d smartcourse <<'SQL'
+          SELECT format('ALTER SYSTEM SET shared_preload_libraries = %L',
+            concat_ws(', ', NULLIF(current_setting('shared_preload_libraries'), ''), 'pg_stat_statements'))
+          \gexec
+          SQL
+            docker restart "$FIXTURE_CONTAINER" >/dev/null
+            for i in {1..60}; do
+              if pg_isready -h 127.0.0.1 -p 5432 -U smartcourse -d smartcourse >/dev/null; then break; fi
+              sleep 1
+            done
+          fi
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION IF NOT EXISTS pg_stat_statements'
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM pg_stat_statements'
       - name: Start identity providers and API
         run: |
           mkdir -p .local/storage-core
@@ -538,6 +556,10 @@ jobs:
         run: python3 tests/integrations_http.py http://127.0.0.1:18303 .local/storage-core
       - name: Verify security administration and policy enforcement
         run: python3 tests/security_administration_http.py http://127.0.0.1:18303
+      - name: Verify committed failed-job alerts and idle query counts in native TimescaleDB
+        env:
+          SMARTCOURSE_FAILED_ALERT_FIXTURE: "1"
+        run: python3 tests/failed_job_alert_events_http.py http://127.0.0.1:18303
       - name: Verify grade rules, AI management, notifications and SMTP delivery
         env:
           SMARTCOURSE_SMTP_CERT: ${{ github.workspace }}/.local/smtp-cert.pem
