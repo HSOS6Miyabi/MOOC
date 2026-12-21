@@ -835,6 +835,20 @@ jobs:
             test -s "$SMARTCOURSE_VISUAL_DIR/discussion-upload/discussion-pending-$width.png"
             test -s "$SMARTCOURSE_VISUAL_DIR/profile-avatar/avatar-crop-$width.png"
           done
+      - name: Verify optional web avatar policy and post-login prompt
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_UI_ORIGIN: http://localhost:5174
+          SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual/avatar-policy
+        run: |
+          node frontend/tests/avatar_policy_e2e.cjs
+          for width in 320 390 1440; do
+            for theme in light dark; do
+              for policy in recommend required; do
+                test -s "$SMARTCOURSE_VISUAL_DIR/avatar-$policy-$theme-$width.png"
+              done
+            done
+          done
       - name: Verify platform management desktop and mobile workflows
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright

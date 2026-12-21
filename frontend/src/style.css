@@ -925,6 +925,7 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 .avatar-editor-modal{width:min(520px,calc(100vw - 24px));max-width:calc(100vw - 24px)}
 .avatar-editor{display:grid;gap:14px;min-width:0}
 .avatar-editor h2,.avatar-editor p{margin:0}
+.avatar-policy-modal .avatar-editor>p.muted{color:inherit}
 .avatar-picker{position:relative;display:flex;align-items:center;gap:12px;border:1px dashed #94a3b8;border-radius:12px;background:#f8fafc;padding:12px;min-width:0;transition:border-color .15s,background .15s}
 .avatar-picker:not(.is-disabled):hover,.avatar-picker:focus-within{border-color:#2563eb;background:#eff6ff}
 .avatar-picker:focus-within{outline:2px solid #2563eb;outline-offset:2px}
