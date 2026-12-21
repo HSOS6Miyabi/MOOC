@@ -5,7 +5,7 @@ use crate::{
 };
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::HeaderMap,
     routing::{get, patch},
 };
@@ -107,16 +107,42 @@ async fn update(
     Ok(Json(json!({"ok":true})))
 }
 
+#[derive(Deserialize)]
+struct HistoryFilters {
+    date_from: Option<chrono::NaiveDate>,
+    date_to: Option<chrono::NaiveDate>,
+    result: Option<String>,
+}
+
 async fn history(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Path(key): Path<String>,
+    Query(filters): Query<HistoryFilters>,
 ) -> Result<Json<Value>> {
     admin(&app, &headers).await?;
+    let result = filters.result.unwrap_or_default();
+    if filters
+        .date_from
+        .zip(filters.date_to)
+        .is_some_and(|(from, to)| from > to)
+        || !["", "success", "failed"].contains(&result.as_str())
+    {
+        return Err(bad("执行历史的日期或结果筛选无效"));
+    }
+    // Apply filters only within the same latest 100 records exposed before this change.
     let items: Vec<Value> = sqlx::query_scalar(
-        "SELECT to_jsonb(r) FROM scheduled_task_runs r WHERE task_key=$1 ORDER BY id DESC LIMIT 100",
+        "SELECT to_jsonb(r) FROM
+         (SELECT * FROM scheduled_task_runs WHERE task_key=$1 ORDER BY id DESC LIMIT 100) r
+         WHERE ($2::date IS NULL OR r.started_at>=($2::date::timestamp AT TIME ZONE 'UTC'))
+           AND ($3::date IS NULL OR r.started_at<(($3::date+1)::timestamp AT TIME ZONE 'UTC'))
+           AND ($4='' OR r.succeeded=($4='success'))
+         ORDER BY id DESC",
     )
     .bind(key)
+    .bind(filters.date_from)
+    .bind(filters.date_to)
+    .bind(result)
     .fetch_all(&app.db)
     .await?;
     Ok(Json(json!({"items":items})))

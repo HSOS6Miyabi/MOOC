@@ -421,18 +421,34 @@ fn build() -> Value {
             if method == "get"
                 && matches!(
                     path,
-                    "/admin/jobs" | "/admin/audit" | "/admin/announcements"
+                    "/admin/jobs" | "/admin/audit" | "/admin/reports" | "/admin/announcements"
                 )
             {
-                let field = if path == "/admin/jobs" {
-                    "updated_at"
-                } else {
-                    "created_at"
+                let field = match path {
+                    "/admin/jobs" => "updated_at",
+                    "/admin/reports" => "generated_at",
+                    _ => "created_at",
                 };
                 operation["parameters"] = json!([
                     {"name":"date_from","in":"query","required":false,"schema":{"type":"string","format":"date"},"description":format!("UTC day inclusive, on {field}")},
                     {"name":"date_to","in":"query","required":false,"schema":{"type":"string","format":"date"},"description":format!("UTC day inclusive, on {field}; exclusive next UTC midnight")}
                 ]);
+            }
+            if method == "get" && path == "/admin/ai-calls" {
+                operation["parameters"] = json!([
+                    {"name":"days","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":365,"default":30},"description":"Rolling days when custom dates are absent"},
+                    {"name":"date_from","in":"query","required":false,"schema":{"type":"string","format":"date"},"description":"Custom UTC day inclusive, both bounds required, at most 365 UTC days"},
+                    {"name":"date_to","in":"query","required":false,"schema":{"type":"string","format":"date"},"description":"Custom UTC day inclusive; exclusive next UTC midnight"}
+                ]);
+            }
+            if method == "get" && path == "/admin/scheduled-tasks/{key}/runs" {
+                if let Some(parameters) = operation["parameters"].as_array_mut() {
+                    parameters.extend([
+                        json!({"name":"date_from","in":"query","required":false,"schema":{"type":"string","format":"date"},"description":"UTC day inclusive on started_at"}),
+                        json!({"name":"date_to","in":"query","required":false,"schema":{"type":"string","format":"date"},"description":"UTC day inclusive; exclusive next UTC midnight"}),
+                        json!({"name":"result","in":"query","required":false,"schema":{"type":"string","enum":["success","failed"]},"description":"Result within the latest 100 completed runs"})
+                    ]);
+                }
             }
             if path.starts_with("/auth/") || path == "/health" {
                 operation["security"] = json!([]);

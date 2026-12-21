@@ -231,6 +231,83 @@ def verify_admin_date_filters(api, admin, student, suffix):
             "DELETE FROM audit_log WHERE id IN (" + ",".join(f"'{rid}'" for rid in audit_ids) + ");")
 
 
+def verify_ai_call_dates(api, suffix):
+    """Isolated real API/PG regression covering retained history, not production data."""
+    label = "fixture-ai-date-" + suffix
+    ids = [str(uuid.uuid4()) for _ in range(7)]
+    synthetic_lease = str(uuid.uuid4())
+    rows = [
+        ("assistant", "success", "2000-06-14 23:59:59.999999+00"),
+        ("assistant", "success", "2000-06-15 00:00:00+00"),
+        ("assistant", "success", "2000-06-15 23:59:59.999999+00"),
+        ("assistant", "success", "2000-06-16 00:00:00+00"),
+        ("assistant", "failed", "2000-06-15 01:00:00+00"),
+        ("teaching", "success", "2000-06-15 01:00:00+00"),
+    ]
+    values = ",".join(
+        f"('{rid}','teacher','{feature}','{label}','fixture-model','{state}','{ts}','{ts}','{synthetic_lease}')"
+        for rid, (feature, state, ts) in zip(ids, rows))
+    values += f",('{ids[-1]}','teacher','assistant','{label}','fixture-model','success',now()-interval '2 days',now()-interval '2 days','{synthetic_lease}')"
+    endpoint = f"/admin/ai-calls?search={label}"
+    filtered = endpoint + "&feature=assistant&status=success"
+    day = "&date_from=2000-06-15&date_to=2000-06-15"
+    try:
+        sql(f"INSERT INTO ai_model_usage(id,platform_role,feature,provider_name,model,status,created_at,finished_at,job_lease) VALUES {values};")
+        current = api("admin", "GET", endpoint)
+        check(current["total"] == 1 and current["items"][0]["id"] == ids[-1], "AI call default remains rolling 30 days")
+        api("student", "GET", filtered + day, 403)
+        for invalid in ("&date_from=2000-06-15", "&date_from=2000-06-16&date_to=2000-06-15",
+                        "&date_from=2000-01-01&date_to=2000-12-31"):
+            api("admin", "GET", endpoint + invalid, 400)
+        maximum = api("admin", "GET", endpoint + "&date_from=2000-01-01&date_to=2000-12-30")
+        check(maximum["total"] == 6, "365 inclusive UTC days allow older retained records")
+        for page in (1, 2):
+            result = api("admin", "GET", filtered + day + f"&page_size=1&page={page}")
+            check(result["total"] == 2 and [r["id"] for r in result["items"]] == [ids[3-page]],
+                  "historical date, feature, status, search and pagination compose")
+            check("job_lease" not in result["items"][0], "list retains existing job lease masking")
+        detail = api("admin", "GET", "/admin/ai-calls/" + ids[1])
+        check(detail["item"]["id"] == ids[1] and "job_lease" not in detail["item"], "detail scope and masking unchanged")
+    finally:
+        sql("DELETE FROM ai_model_usage WHERE id IN (" + ",".join(f"'{rid}'" for rid in ids) + ");")
+
+
+def verify_scheduler_run_dates(api, suffix):
+    key = "fixture_scheduler_history_" + suffix
+    day = "2040-06-15"
+    # An inert, synthetic disabled task is never scheduled. The first three
+    # rows deliberately represent data older than the existing last-100 bound.
+    retained = [("2040-06-14T23:59:59.999999Z", True), ("2040-06-15T00:00:00Z", True),
+                ("2040-06-15T23:59:59.999999Z", False), ("2040-06-16T00:00:00Z", False)]
+    retained += [("2040-06-17T00:00:00Z", True)] * 96
+    entries = [("2040-06-15T12:00:00Z", False)] * 3 + retained
+    values = ",".join(f"('{key}','{ts}','{ts}',{'true' if result else 'false'})" for ts, result in entries)
+    path = f"/admin/scheduled-tasks/{key}/runs"
+    role = None
+    try:
+        sql(f"""INSERT INTO scheduled_tasks(task_key,lock_id,scope,manageable,default_interval_seconds,enabled)
+                 VALUES('{key}',2000000000,'api',true,3600,false);
+                 INSERT INTO scheduled_task_runs(task_key,started_at,finished_at,succeeded) VALUES {values};""")
+        check(len(api("admin", "GET", path)["items"]) == 100, "scheduler history default preserves last 100")
+        query = f"?date_from={day}&date_to={day}"
+        both = api("admin", "GET", path + query)["items"]
+        check(len(both) == 2 and [r["succeeded"] for r in both] == [False, True], "UTC bounds retain stable id order and exclude pre-window history")
+        for result, value in (("success", True), ("failed", False)):
+            items = api("admin", "GET", path + query + "&result=" + result)["items"]
+            check(len(items) == 1 and items[0]["succeeded"] is value, "scheduler history compound date and result")
+        api("admin", "GET", path + "?date_from=2040-06-16&date_to=2040-06-15", 400)
+        api("admin", "GET", path + "?result=unknown", 400)
+        api("student", "GET", path + query, 403)
+        role = api("admin", "POST", "/admin/roles", data={"name": "Scheduler date read " + suffix, "permissions": ["system.jobs.read"]})["id"]
+        api("admin", "POST", "/admin/role-assignments", data={"username": "pm-teacher-" + suffix, "role_id": role, "scope_kind": "global"})
+        check(len(api("teacher", "GET", path + query)["items"]) == 2, "delegated scheduler read scope unchanged")
+        api("teacher", "PATCH", f"/admin/scheduled-tasks/{key}", 403, data={"enabled": True})
+    finally:
+        if role:
+            api("admin", "DELETE", "/admin/roles/" + role)
+        sql(f"DELETE FROM scheduled_tasks WHERE task_key='{key}';")
+
+
 def main():
     suffix = uuid.uuid4().hex
     admin, teacher, student, outsider, classroom, course, item = [str(uuid.uuid4()) for _ in range(7)]
@@ -259,6 +336,8 @@ def main():
         return request(method, path, expected, cookie=cookies[role], data=data, origin=ORIGIN, decode_json=decode_json)
     verify_scheduled_tasks_and_priorities(api, student, suffix)
     verify_admin_date_filters(api, admin, student, suffix)
+    verify_ai_call_dates(api, suffix)
+    verify_scheduler_run_dates(api, suffix)
     grade_path = f"/classes/{classroom}/grade-calculation"
     smtp_path = "/admin/smtp"
     ai_path = "/admin/ai-management"
