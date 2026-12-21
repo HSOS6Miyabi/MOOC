@@ -1,0 +1,5 @@
+/* Native calendar controls must not overrun compact two-column filter grids. */
+.admin-filter-fields>.admin-date-field{min-width:0}
+.admin-date-note{grid-column:1/-1;margin:0}
+@container (max-width:480px){.admin-filter-fields>.admin-date-field{grid-column:1/-1}}
+@media(max-width:480px){.admin-filter-fields>.admin-date-field{grid-column:1/-1}}

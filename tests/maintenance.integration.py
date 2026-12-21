@@ -3,6 +3,7 @@ import base64
 import json
 import os
 import pathlib
+import re
 import subprocess
 import tempfile
 import time
@@ -33,9 +34,21 @@ def main():
         env = dict(os.environ, POSTGRES_PASSWORD="maintenance-db-test-only",
                    MAINTENANCE_PASSWORD=PASSWORD, MAINTENANCE_ROOT=str(root / "backup"),
                    MAINTENANCE_SOURCE_STORAGE=str(source), MAINTENANCE_PORT="18310")
+        # The production readiness probe itself uses a short-lived target-DB
+        # client. Keep its exact extension readiness gate until maintenance starts.
+        # Only this isolated fixture switches subsequent health probes to the
+        # maintenance database so the target's offline precondition is deterministic.
+        compose_source = (ROOT / "compose.yaml").read_text()
+        probe = re.search(r'pg_isready -U "\$\$POSTGRES_USER" -d "\$\$POSTGRES_DB" &&\s+test "\$\$\(psql -XwAt -U "\$\$POSTGRES_USER" -d "\$\$POSTGRES_DB" -c "SELECT 1 FROM pg_extension WHERE extname=\'timescaledb\'"\)" = 1', compose_source)
+        assert probe is not None, "fixture must retain the current production readiness command"
+        marker = "/tmp/smartcourse-maintenance-fixture-offline"
+        health = f'if test -f {marker}; then pg_isready -U "$$POSTGRES_USER" -d postgres; else {probe.group(0)}; fi'
+        override = root / "fixture-health.json"
+        override.write_text(json.dumps({"services":{"postgres":{"healthcheck":{"test":["CMD-SHELL",health]}}}}))
+        compose_args = ["docker", "compose", "-p", project, "-f", str(ROOT / "compose.yaml"),
+                        "-f", str(ROOT / "compose.maintenance.yaml"), "-f", str(override)]
         def compose(*args, **kwargs):
-            return run("docker", "compose", "-p", project, "-f", str(ROOT / "compose.yaml"),
-                       "-f", str(ROOT / "compose.maintenance.yaml"), *args, env=env, **kwargs)
+            return run(*compose_args, *args, env=env, **kwargs)
         def sql(statement, database="smartcourse"):
             return compose("exec", "-T", "postgres", "psql", "-U", "smartcourse", "-d", database,
                            "-v", "ON_ERROR_STOP=1", "-Atq", input=statement, capture_output=True).stdout.strip()
@@ -126,6 +139,37 @@ s.put_object(Bucket='course-files', Key='prefix/remote.avif', Body=b'object cont
             request("/api/state", expected=401, authenticated=False)
             request("/api/jobs", {"kind":"backup","components":COMPONENTS}, expected=403, guard=False)
             assert b"RESTORE" in request("/")
+            # The service was already started through the original health gate.
+            # The marker applies only to this disposable Compose project.
+            compose("exec", "-T", "postgres", "touch", marker)
+            def wait_target_idle():
+                for _ in range(30):
+                    # Observe from postgres so this check does not create a target client.
+                    if sql("SELECT count(*) FROM pg_stat_activity WHERE datname='smartcourse' AND backend_type='client backend'", "postgres") == "0":
+                        return
+                    time.sleep(0.05)
+                raise AssertionError("fixture target database did not become idle")
+            wait_target_idle()
+            # A legitimate application client must still be rejected by the real
+            # unchanged maintenance service, not merely by an imitation SQL query.
+            client = subprocess.Popen([*compose_args, "exec", "-T", "postgres", "psql", "-XwAtq",
+                                       "-U", "smartcourse", "-d", "smartcourse", "-v", "ON_ERROR_STOP=1"],
+                                      env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                      stderr=subprocess.PIPE, text=True, bufsize=1)
+            try:
+                client.stdin.write("SELECT 1;\n")
+                client.stdin.flush()
+                assert client.stdout.readline().strip() == "1"
+                blocked = start("backup", COMPONENTS)
+                assert blocked["status"] == "failed" and "检测到数据库仍有其他连接" in blocked["error"], blocked
+                assert not any(b["id"] == blocked["id"] for b in request("/api/state")["backups"])
+                print("PASS real full backup rejects a held normal target database client")
+            finally:
+                if client.poll() is None:
+                    client.stdin.write("\\q\n")
+                    client.stdin.flush()
+                    client.wait(timeout=10)
+            wait_target_idle()
             backup = start("backup", COMPONENTS)
             assert backup["status"] == "completed", backup
             bid = backup["id"]
@@ -209,11 +253,8 @@ invalid.mkdir()
             print("PASS maintenance authentication, backup history, local and S3 restore, source isolation, selective recovery, corruption detection, and interrupted task reconciliation")
         finally:
             subprocess.run(["docker", "rm", "-f", container], capture_output=True)
-            subprocess.run(
-                ["docker", "compose", "-p", project, "-f", str(ROOT / "compose.yaml"),
-                 "-f", str(ROOT / "compose.maintenance.yaml"), "logs", "--no-color", "maintenance"], env=env)
-            subprocess.run(["docker", "compose", "-p", project, "-f", str(ROOT / "compose.yaml"),
-                            "-f", str(ROOT / "compose.maintenance.yaml"), "down", "-v", "--remove-orphans"], env=env)
+            subprocess.run([*compose_args, "logs", "--no-color", "maintenance"], env=env)
+            subprocess.run([*compose_args, "down", "-v", "--remove-orphans"], env=env)
             # The console deliberately creates a private directory owned by UID 10001.
             if (root / "backup").exists():
                 run("sudo", "chown", "-R", str(os.getuid()) + ":" + str(os.getgid()), str(root / "backup"))
