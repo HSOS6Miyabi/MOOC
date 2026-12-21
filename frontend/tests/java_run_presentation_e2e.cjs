@@ -188,6 +188,16 @@ async function studentImport(browser,base,width,artifactDir,restricted=false){
    }
    return route.fulfill({json:info()});
   });
+  if(!restricted)await page.addInitScript(()=>{
+   const Native=ResizeObserver,active=new Set();let created=0;
+   window.ResizeObserver=class extends Native{
+    targets=new Set();
+    observe(target,options){super.observe(target,options);this.targets.add(target);if(!active.has(this)&&[...this.targets].some(e=>e.classList.contains('java-file-workspace'))&&[...this.targets].some(e=>e.classList.contains('java-workspace-editor-stage'))){active.add(this);created++;}}
+    unobserve(target){super.unobserve(target);this.targets.delete(target);if(this.targets.size<2)active.delete(this);}
+    disconnect(){super.disconnect();this.targets.clear();active.delete(this);}
+   };
+   window.__ordinaryImportObserverState=()=>({active:active.size,created});
+  });
   await page.goto(base+'/tests/code_editor_mock.html?attempt=1');
   const editor=page.locator(mobile?'.cm-content':'.monaco-editor .view-lines').first();
   await editor.waitFor({state:'attached'});
@@ -208,6 +218,7 @@ async function studentImport(browser,base,width,artifactDir,restricted=false){
    await page.waitForFunction(el=>el.value==='',await picker.elementHandle());
   }
   async function requireFocus(target){await page.waitForFunction(el=>document.activeElement===el,await target.elementHandle());}
+  async function requireChooserVisible(){await page.waitForFunction(el=>{const r=el.getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight&&el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));},await chooseButton.elementHandle());}
   await chooseNative(fixture);
   assert.equal(imports,0,'declining source replacement sends no request');
   confirm=true;
@@ -228,18 +239,21 @@ async function studentImport(browser,base,width,artifactDir,restricted=false){
   await page.getByText('已取消导入，原源码保留。',{exact:true}).waitFor();
   release();
   assert(!(await editor.innerText()).includes('IMPORTED_FIXTURE'));
-  await requireFocus(chooseButton);
+  await requireFocus(chooseButton);await requireChooserVisible();
+  await page.waitForFunction(()=>{const s=window.__ordinaryImportObserverState();return s.created>=1&&s.active===0;},null,{timeout:3000});
   await page.waitForFunction(()=>{const input=document.querySelector('input[aria-label="导入 .java / ZIP"]');return input&&!input.disabled;});
   await chooseNative(fixture);
   await page.getByText('源码已导入。',{exact:true}).waitFor();
   await page.waitForFunction(()=>[...document.querySelectorAll('.cm-content,.monaco-editor .view-lines')].some(el=>el.textContent?.includes('IMPORTED_FIXTURE')));
   assert.equal(imports,2,'same file can be reselected after cancellation');
   // Successful upload remounts the workspace; its replacement chooser is still the logical focus target.
-  await requireFocus(chooseButton);
+  await requireFocus(chooseButton);await requireChooserVisible();
   await page.screenshot({path:path.join(artifactDir,'student-import-'+width+'-focus.png'),animations:'disabled'});
   // A legitimate failed retry retains the imported source and restores only the initiating chooser.
-  failNext=true;await chooseNative(fixture);await page.getByText('合成导入失败',{exact:true}).waitFor();await requireFocus(chooseButton);
+  failNext=true;await chooseNative(fixture);await page.getByText('合成导入失败',{exact:true}).waitFor();await requireFocus(chooseButton);await requireChooserVisible();
   assert((await editor.innerText()).includes('IMPORTED_FIXTURE'));
+  await page.getByPlaceholder('输入公开样例或自己的调试数据').focus();
+  await page.waitForFunction(()=>window.__ordinaryImportObserverState().active===0);
   // Deliberately moving to a separate ordinary input must survive completion and workspace remount.
   holdNext=true;releaseNext=undefined;await chooseNative(fixture);
   await page.getByRole('status').filter({hasText:'正在导入 1 个文件'}).waitFor();
@@ -247,6 +261,7 @@ async function studentImport(browser,base,width,artifactDir,restricted=false){
   const outside=page.getByPlaceholder('输入公开样例或自己的调试数据');await outside.focus();await requireFocus(outside);releaseNext();
   await page.getByText('源码已导入。',{exact:true}).waitFor();await page.waitForFunction(el=>!el.disabled,await chooseButton.elementHandle());
   await requireFocus(outside);assert.equal(imports,4);
+  assert.equal(await page.evaluate(()=>window.__ordinaryImportObserverState().active),0);
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
   await page.screenshot({path:path.join(artifactDir,'student-import-'+width+'-completed.png'),animations:'disabled'});
   assert.deepEqual(errors,[]);

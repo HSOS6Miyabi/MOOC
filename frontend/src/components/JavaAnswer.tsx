@@ -55,8 +55,9 @@ export default memo(function JavaAnswer({navigationView,attemptId,semanticEnable
  const [expectedSample,setExpectedSample]=useState<string|null>(null),[importing,setImporting]=useState(false),[importStatus,setImportStatus]=useState(''),[importError,setImportError]=useState(''),[jobRetry,setJobRetry]=useState(0),[statusUnavailable,setStatusUnavailable]=useState(false);
  const importRequest=useRef<AbortController|null>(null),importPicker=useRef<HTMLButtonElement>(null);
  const importFocus=useRef<{origin:HTMLButtonElement;abandoned:boolean;cleanup:()=>void}|null>(null);
+ const importRevealCleanup=useRef<(()=>void)|null>(null);
  function rememberImportFocus(origin:HTMLButtonElement|null){
-  importFocus.current?.cleanup();importFocus.current=null;
+  importRevealCleanup.current?.();importFocus.current?.cleanup();importFocus.current=null;
   if(exam||!origin||document.activeElement!==origin)return;
   const pending={origin,abandoned:false,cleanup:()=>document.removeEventListener('focusin',onFocus)};
   function onFocus(event:FocusEvent){if(event.target!==origin&&event.target!==document.body)pending.abandoned=true;}
@@ -66,10 +67,32 @@ export default memo(function JavaAnswer({navigationView,attemptId,semanticEnable
   const pending=importFocus.current;if(!pending||importing)return;
   importFocus.current=null;pending.cleanup();
   const target=importPicker.current;
-  if(!exam&&!pending.abandoned&&target?.isConnected&&!target.disabled&&document.hasFocus()&&(document.activeElement===document.body||document.activeElement===pending.origin))target.focus();
+  if(!exam&&!pending.abandoned&&target?.isConnected&&!target.disabled&&document.hasFocus()&&(document.activeElement===document.body||document.activeElement===pending.origin)){
+   target.focus();
+   const workspace=target.closest<HTMLElement>('.java-file-workspace'),stage=workspace?.querySelector<HTMLElement>('.java-workspace-editor-stage');
+   if(workspace&&stage&&typeof ResizeObserver!=='undefined'){
+    const dimensions=()=>[workspace.offsetHeight,workspace.offsetWidth,stage.offsetHeight,stage.offsetWidth].join(':');
+    let previous=dimensions();
+    const cleanup=()=>{
+     observer.disconnect();window.clearTimeout(timer);target.removeEventListener('blur',cleanup);
+     window.removeEventListener('wheel',cleanup,true);window.removeEventListener('touchstart',cleanup,true);window.removeEventListener('pointerdown',cleanup,true);window.removeEventListener('keydown',cleanup,true);
+     if(importRevealCleanup.current===cleanup)importRevealCleanup.current=null;
+    };
+    const observer=new ResizeObserver(()=>{
+     if(!target.isConnected||document.activeElement!==target){cleanup();return;}
+     const next=dimensions();if(next===previous)return;previous=next;
+     const r=target.getBoundingClientRect();
+     if(r.top<0||r.bottom>innerHeight||!target.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2))){cleanup();target.scrollIntoView({block:'center',inline:'nearest'});}
+    });
+    const timer=window.setTimeout(cleanup,1500);
+    importRevealCleanup.current=cleanup;target.addEventListener('blur',cleanup,{once:true});
+    window.addEventListener('wheel',cleanup,{capture:true,passive:true});window.addEventListener('touchstart',cleanup,{capture:true,passive:true});window.addEventListener('pointerdown',cleanup,true);window.addEventListener('keydown',cleanup,true);
+    observer.observe(workspace);observer.observe(stage);
+   }
+  }
  },[exam,importing,importRevision]);
  const latest=useRef({value,readOnly,allowImport,files});latest.current={value,readOnly,allowImport,files};
- useEffect(()=>()=>{importFocus.current?.cleanup();importFocus.current=null;const pending=importRequest.current;importRequest.current=null;pending?.abort();},[]);
+ useEffect(()=>()=>{importRevealCleanup.current?.();importFocus.current?.cleanup();importFocus.current=null;const pending=importRequest.current;importRequest.current=null;pending?.abort();},[]);
  useEffect(()=>{if(readOnly||!allowImport){importRequest.current?.abort();setImportStatus('');setImportError('');}},[readOnly,allowImport]);
  const updateFiles=useCallback((files:JavaFile[])=>onChange(question.id,{files}),[onChange,question.id]);
  useEffect(()=>{
