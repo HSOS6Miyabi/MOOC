@@ -32,6 +32,13 @@ CONTEXTS = {
     "analysis_tree": "35d2da4870e7285bd0e4b0c16a0525ef39e76366",
     "runtime_tree": "1f18c8d8a0e644be636725f41ac7cef469d7bbb9",
 }
+# Exact Git object IDs from the fixed Dockerfile's two runtime-context COPY
+# inputs. The unchanged analysis tree includes the Dockerfile and its locks.
+# Other runtime files (for example guest.py) do not enter either editor image.
+RUNTIME_INPUTS = {
+    "deploy/windows-judge/requirements-cp315-win64.lock": "84f85e11029db5cb5c2e9ddf730a7675392d46de",
+    "deploy/windows-judge/runtime-lock.json": "e5df96d69b5767a532db90cc103fa59f3422f9fa",
+}
 HEX = re.compile(r"[0-9a-f]{64}\Z")
 
 
@@ -114,6 +121,25 @@ def gh_json(path):
     result = command(["gh", "api", path], "GitHub metadata lookup")
     require(result.returncode == 0, "GitHub metadata lookup failed")
     return json.loads(result.stdout)
+
+
+def git_value(args):
+    result = command(["git", *args], "Checked-out Git context lookup")
+    require(result.returncode == 0, "checked-out Git context lookup failed")
+    return result.stdout.decode("utf-8").strip()
+
+
+def require_source_context(commit):
+    require(git_value(["rev-parse", "HEAD"]) == commit, "checkout SHA differs from dispatch")
+    require(git_value(["rev-parse", "HEAD:deploy/editor-analysis"]) == CONTEXTS["analysis_tree"],
+            "analysis build context changed; verify new editor artifacts instead")
+    for path, digest in RUNTIME_INPUTS.items():
+        require(git_value(["rev-parse", "HEAD:" + path]) == digest,
+                "runtime build input changed; verify new editor artifacts instead")
+    require(not git_value(["status", "--porcelain", "--untracked-files=all", "--ignored", "--",
+                           "deploy/editor-analysis", *RUNTIME_INPUTS]),
+            "editor build inputs differ from the checked-out revision")
+    print("Verified dispatch checkout matches the reviewed editor build inputs")
 
 
 def require_main_validation(commit):
@@ -263,6 +289,7 @@ def workdir():
 
 def prepare():
     commit = context_guard()
+    require_source_context(commit)
     require_main_validation(commit)
     verify_official_metadata()
     path = workdir()
@@ -273,6 +300,14 @@ def prepare():
         with (path / f"{image.role}.oci.tar").open("xb") as sink:
             verify_archive(image, archive, sink)
     require_main_validation(commit)  # No login if master advanced during verification.
+
+
+def prelogin():
+    # The tool installation can take time; stop before exposing registry credentials
+    # if the exact tested master or its build inputs changed in the meantime.
+    commit = context_guard()
+    require_source_context(commit)
+    require_main_validation(commit)
 
 
 def hub_json(path):
@@ -342,8 +377,9 @@ def publish():
 
 if __name__ == "__main__":
     try:
-        require(sys.argv in ([sys.argv[0], "prepare"], [sys.argv[0], "publish"]), "expected fixed workflow phase")
-        (prepare if sys.argv[1] == "prepare" else publish)()
+        require(len(sys.argv) == 2 and sys.argv[1] in {"prepare", "prelogin", "publish"},
+                "expected fixed workflow phase")
+        {"prepare": prepare, "prelogin": prelogin, "publish": publish}[sys.argv[1]]()
     except (OSError, ValueError, KeyError, RuntimeError, tarfile.TarError, zipfile.BadZipFile) as exc:
         # Only our fixed messages are logged. Tool errors may contain download redirects.
         print(str(exc) if isinstance(exc, RuntimeError) else "Verified editor publication failed; no unchecked write", file=sys.stderr)
