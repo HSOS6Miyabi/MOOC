@@ -272,6 +272,42 @@ def verify_ai_call_dates(api, suffix):
         sql("DELETE FROM ai_model_usage WHERE id IN (" + ",".join(f"'{rid}'" for rid in ids) + ");")
 
 
+def verify_ai_empty_search_count(api, student, classroom, suffix):
+    """Retained synthetic data: prove omitted/empty count and unchanged joined search semantics."""
+    from urllib.parse import urlencode
+    ids = [str(uuid.uuid4()) for _ in range(6)]
+    missing_class = str(uuid.uuid4())
+    label = "fixture-ai-count-" + suffix
+    lease = str(uuid.uuid4())
+    base = "/admin/ai-calls?" + urlencode({"date_from":"2001-07-02","date_to":"2001-07-02","feature":"assistant"})
+    try:
+        sql(f"""INSERT INTO ai_model_usage(id,user_id,class_id,platform_role,feature,provider_name,model,status,created_at,job_lease) VALUES
+            ('{ids[0]}','{student}','{classroom}','teacher','assistant','{label}','fixture-model','success','2001-07-02T00:00:00Z','{lease}'),
+            ('{ids[1]}',NULL,NULL,'teacher','assistant','{label} double  space','fixture-model','success','2001-07-02T01:00:00Z','{lease}'),
+            ('{ids[2]}',NULL,'{missing_class}','teacher','assistant','{label}','fixture-model','failed','2001-07-02T02:00:00Z','{lease}'),
+            ('{ids[3]}',NULL,NULL,'teacher','assistant','{label}','fixture-model','pending','2001-07-02T03:00:00Z','{lease}'),
+            ('{ids[4]}',NULL,'{classroom}','teacher','teaching','{label}','fixture-model','success','2001-07-02T04:00:00Z','{lease}'),
+            ('{ids[5]}',NULL,NULL,'teacher','assistant','{label}','fixture-model','success','2001-07-03T00:00:00Z','{lease}')""")
+        omitted=api("admin", "GET", base)
+        explicit=api("admin", "GET", base+"&search=")
+        expected=list(reversed(ids[:4]))
+        check(omitted["total"]==explicit["total"]==4 and [r["id"] for r in omitted["items"]]==[r["id"] for r in explicit["items"]]==expected, "empty/omitted AI search count matches date-feature page including missing identity relations")
+        page=api("admin", "GET", base+"&page_size=1&page=2")
+        check(page["total"]==4 and [r["id"] for r in page["items"]]==[ids[2]], "optimized empty search count matches paginated results")
+        whitespace=api("admin", "GET", base+"&search=%20%20")
+        check(whitespace["total"]==1 and [r["id"] for r in whitespace["items"]]==[ids[1]], "nonempty whitespace search retains original literal search semantics")
+        username=api("admin", "GET", base+"&"+urlencode({"search":"pm-student-"+suffix}))
+        joined=api("admin", "GET", base+"&"+urlencode({"search":"Management test class"}))
+        check(username["total"]==joined["total"]==1 and [r["id"] for r in username["items"]]==[r["id"] for r in joined["items"]]==[ids[0]], "nonempty AI search still matches joined user and class names")
+        for status,expected_ids in [("success",ids[:2]),("failed",[ids[2]]),("interrupted",[ids[3]]),("pending",[])]:
+            result=api("admin", "GET", base+"&status="+status)
+            check(result["total"]==len(expected_ids) and {r["id"] for r in result["items"]}==set(expected_ids), "empty AI count preserves effective status filter "+status)
+        check(all("job_lease" not in r for r in omitted["items"]), "optimized count leaves item masking unchanged")
+        api("student", "GET", base, 403)
+    finally:
+        sql("DELETE FROM ai_model_usage WHERE id IN ("+",".join(f"'{rid}'" for rid in ids)+")")
+
+
 def verify_scheduler_run_dates(api, suffix):
     key = "fixture_scheduler_history_" + suffix
     day = "2040-06-15"
@@ -337,6 +373,7 @@ def main():
     verify_scheduled_tasks_and_priorities(api, student, suffix)
     verify_admin_date_filters(api, admin, student, suffix)
     verify_ai_call_dates(api, suffix)
+    verify_ai_empty_search_count(api, student, classroom, suffix)
     verify_scheduler_run_dates(api, suffix)
     grade_path = f"/classes/{classroom}/grade-calculation"
     smtp_path = "/admin/smtp"
