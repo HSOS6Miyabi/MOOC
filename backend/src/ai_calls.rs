@@ -73,25 +73,38 @@ async fn list(
     {
         return Err(bad("调用记录查询条件无效"));
     }
-    let from = "FROM ai_model_usage r LEFT JOIN users u ON u.id=r.user_id LEFT JOIN classes c ON c.id=r.class_id WHERE r.created_at>=CASE WHEN $5::date IS NULL THEN now()-make_interval(days=>$1) ELSE ($5::date::timestamp AT TIME ZONE 'UTC') END AND ($6::date IS NULL OR r.created_at<(($6::date+1)::timestamp AT TIME ZONE 'UTC')) AND ($2='' OR (CASE WHEN r.status='pending' AND r.created_at<now()-interval '15 minutes' THEN 'interrupted' ELSE r.status END)=$2) AND ($3='' OR r.feature=$3) AND strpos(lower(concat_ws(' ',r.id::text,r.request_group::text,r.job_id::text,r.provider_name,r.model,u.username,u.display_name,c.name,r.error_code)),lower($4))>0";
-    let total: i64 = sqlx::query_scalar(&format!("SELECT count(*) {from}"))
+    // The count needs identity joins only when the search predicate actually uses them.
+    // The same time/status/feature predicate is also used by the item query below.
+    let predicate = "r.created_at>=CASE WHEN $4::date IS NULL THEN now()-make_interval(days=>$1) ELSE ($4::date::timestamp AT TIME ZONE 'UTC') END AND ($5::date IS NULL OR r.created_at<(($5::date+1)::timestamp AT TIME ZONE 'UTC')) AND ($2='' OR (CASE WHEN r.status='pending' AND r.created_at<now()-interval '15 minutes' THEN 'interrupted' ELSE r.status END)=$2) AND ($3='' OR r.feature=$3)";
+    let from = format!(
+        "FROM ai_model_usage r LEFT JOIN users u ON u.id=r.user_id LEFT JOIN classes c ON c.id=r.class_id WHERE {predicate} AND strpos(lower(concat_ws(' ',r.id::text,r.request_group::text,r.job_id::text,r.provider_name,r.model,u.username,u.display_name,c.name,r.error_code)),lower($6))>0"
+    );
+    let count_sql = if search.is_empty() {
+        format!("SELECT count(*) FROM ai_model_usage r WHERE {predicate}")
+    } else {
+        format!("SELECT count(*) {from}")
+    };
+    let count = sqlx::query_scalar(&count_sql)
         .bind(days)
         .bind(&status)
         .bind(&feature)
-        .bind(&search)
         .bind(query.date_from)
-        .bind(query.date_to)
-        .fetch_one(&app.db)
-        .await?;
+        .bind(query.date_to);
+    let count = if search.is_empty() {
+        count
+    } else {
+        count.bind(&search)
+    };
+    let total: i64 = count.fetch_one(&app.db).await?;
     let items: Vec<Value> = sqlx::query_scalar(&format!(
         "SELECT {FIELDS} {from} ORDER BY r.created_at DESC,r.id DESC LIMIT $8 OFFSET $7"
     ))
     .bind(days)
     .bind(status)
     .bind(feature)
-    .bind(search)
     .bind(query.date_from)
     .bind(query.date_to)
+    .bind(search)
     .bind((page - 1) * page_size)
     .bind(page_size)
     .fetch_all(&app.db)
