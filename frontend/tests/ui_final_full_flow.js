@@ -1011,8 +1011,8 @@ async (sourcePage, capture = async () => {}) => {
   check('joined student can post a resource discussion with two image attachments',
     resourceCommentResponse.status() === 200 && await resourceCommentImages.count() === 2,
     { status: resourceCommentResponse.status(), imageCount: await resourceCommentImages.count(), itemId: result.ids.resourceItemId });
-  check('discussion composer exposes lossless AVIF encoding for screenshot-style attachments',
-    await student.getByRole('checkbox', { name: '优先无损 AVIF' }).count() === 1);
+  check('discussion composer exposes an optional image quality preference',
+    await student.getByRole('checkbox', { name: '优先保留画质' }).count() === 1);
   const editedResourceComment = resourceComment + ' Edited by the author.';
   await resourceCommentArticle.getByRole('button', { name: '编辑' }).click();
   await resourceCommentArticle.getByLabel('编辑评论内容').fill(editedResourceComment);
@@ -1882,8 +1882,12 @@ async (sourcePage, capture = async () => {}) => {
 
   await teacher.goto(origin);
   await teacher.getByRole('button', { name: new RegExp(className) }).click();
-  await teacher.getByRole('tab', { name: '学习与成绩统计' }).click();
-  await teacher.getByLabel('集合').selectOption(result.ids.collectionId);
+  const statisticsTab = teacher.getByRole('tab', { name: '学习与成绩统计', exact: true });
+  await statisticsTab.click();
+  await teacher.getByRole('tab', { name: '学习与成绩统计', exact: true, selected: true }).waitFor({ state: 'visible' });
+  const statisticsFilters = teacher.locator('#statistics-filter-fields');
+  await statisticsFilters.waitFor({ state: 'visible' });
+  await statisticsFilters.locator('label').filter({ hasText: /^集合/ }).locator('select').selectOption(result.ids.collectionId);
   await teacher.locator('label').filter({ hasText: /^课程/ }).locator('select').selectOption(result.ids.itemId);
   await teacher.locator('label').filter({ hasText: /^学生/ }).locator('select').selectOption({ label: `${config.users.student.displayName} ${config.users.student.studentNo}` });
   const learningDates = await teacher.evaluate(() => {

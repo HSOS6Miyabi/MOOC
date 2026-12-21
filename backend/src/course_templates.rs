@@ -99,6 +99,13 @@ async fn create(
         .bind(class)
         .fetch_one(&mut *tx)
         .await?;
+    if shared
+        && snapshot["collections"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|c| c["exclusive"] == true))
+    {
+        return Err(bad("包含课程专属集合的模板只能私有使用"));
+    }
     if snapshot.to_string().len() > 32 * 1024 * 1024 {
         return Err(bad("模板内容过大，请减少课程或题目数量"));
     }
@@ -157,6 +164,13 @@ async fn update(
     }
     if shared == Some(true) && user.platform_role != "admin" {
         return Err(forbidden());
+    }
+    if shared == Some(true) {
+        let exclusive: bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM course_templates WHERE id=$1 AND (owner_id=$2 OR $3) AND jsonb_path_exists(snapshot,'$.collections[*] ? (@.exclusive == true)'))")
+            .bind(template).bind(user.id).bind(user.platform_role=="admin").fetch_one(&mut *tx).await?;
+        if exclusive {
+            return Err(bad("包含课程专属集合的模板只能私有使用"));
+        }
     }
     let changed = sqlx::query("UPDATE course_templates SET name=COALESCE($3,name),description=COALESCE($4,description),shared=COALESCE($5,shared),archived=COALESCE($6,archived),updated_at=now() WHERE id=$1 AND (owner_id=$2 OR $7)")
         .bind(template).bind(user.id).bind(name.map(str::trim)).bind(description).bind(shared).bind(archived).bind(user.platform_role=="admin").execute(&mut *tx).await?;
@@ -258,8 +272,8 @@ async fn instantiate(
     if include_collections {
         for collection in entries(&snapshot, "collections")? {
             let collection_id = Uuid::new_v4();
-            sqlx::query("INSERT INTO collections(id,owner_id,kind,name,description,published) SELECT $1,$2,x.kind,x.name,x.description,x.published FROM jsonb_to_record($3) AS x(kind text,name text,description text,published boolean)")
-                .bind(collection_id).bind(user.id).bind(collection).execute(&mut *tx).await?;
+            sqlx::query("INSERT INTO collections(id,owner_id,kind,name,description,published,exclusive_class_id) SELECT $1,$2,x.kind,x.name,x.description,x.published,CASE WHEN x.exclusive THEN $4 ELSE NULL END FROM jsonb_to_record($3) AS x(kind text,name text,description text,published boolean,exclusive boolean)")
+                .bind(collection_id).bind(user.id).bind(collection).bind(class).execute(&mut *tx).await?;
             sqlx::query("INSERT INTO class_collections(class_id,collection_id,position,allow_download) SELECT $1,$2,x.position,x.allow_download FROM jsonb_to_record($3) AS x(position integer,allow_download boolean)")
                 .bind(class).bind(collection_id).bind(collection).execute(&mut *tx).await?;
             let items: Vec<Value> = entries(collection, "items")?

@@ -36,11 +36,20 @@ pub fn routes() -> Router<Arc<App>> {
 }
 
 pub async fn manage(app: &App, user: &auth::User, collection: Uuid) -> Result<()> {
+    manage_in_class(app, user, collection, None).await
+}
+
+async fn manage_in_class(
+    app: &App,
+    user: &auth::User,
+    collection: Uuid,
+    class: Option<Uuid>,
+) -> Result<()> {
     if auth::restricted_exam(app, user.id).await?.is_some() {
         return Err(forbidden());
     }
-    let yes:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM collections c WHERE c.id=$1 AND c.purged_at IS NULL AND ($3 OR c.owner_id=$2 OR EXISTS(SELECT 1 FROM collaborators x WHERE x.collection_id=c.id AND x.user_id=$2)))")
- .bind(collection).bind(user.id).bind(user.platform_role=="admin").fetch_one(&app.db).await?;
+    let yes:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM collections c WHERE c.id=$1 AND c.purged_at IS NULL AND ((c.exclusive_class_id IS NULL AND ($3 OR c.owner_id=$2 OR EXISTS(SELECT 1 FROM collaborators x WHERE x.collection_id=c.id AND x.user_id=$2))) OR (c.exclusive_class_id IS NOT NULL AND ($4::uuid IS NULL OR c.exclusive_class_id=$4) AND EXISTS(SELECT 1 FROM classes cl WHERE cl.id=c.exclusive_class_id AND cl.deleted_at IS NULL) AND authorization_legacy_manager($2,c.exclusive_class_id))))")
+ .bind(collection).bind(user.id).bind(user.platform_role=="admin").bind(class).fetch_one(&app.db).await?;
     if yes { Ok(()) } else { Err(forbidden()) }
 }
 
@@ -51,7 +60,7 @@ pub async fn read(
     class: Option<Uuid>,
 ) -> Result<()> {
     crate::features::require(app, "content", class).await?;
-    if manage(app, user, collection).await.is_ok() {
+    if manage_in_class(app, user, collection, class).await.is_ok() {
         return Ok(());
     }
     let class = class.ok_or(forbidden())?;
@@ -71,7 +80,7 @@ async fn list(
         return Err(forbidden());
     }
     let (limit, offset) = crate::domain::directory_page(options.page_size, options.offset)?;
-    let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(c)||jsonb_build_object('owner_name',u.display_name,'owner_username',u.username,'owner_avatar_asset_id',u.avatar_asset_id) FROM collections c JOIN users u ON u.id=c.owner_id WHERE c.purged_at IS NULL AND (NOT c.deleted OR $3) AND ($2 OR c.owner_id=$1 OR EXISTS(SELECT 1 FROM collaborators x WHERE x.collection_id=c.id AND x.user_id=$1)) ORDER BY c.created_at DESC,c.id DESC LIMIT $4 OFFSET $5")
+    let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(c)||jsonb_build_object('owner_name',u.display_name,'owner_username',u.username,'owner_avatar_asset_id',u.avatar_asset_id) FROM collections c JOIN users u ON u.id=c.owner_id WHERE c.purged_at IS NULL AND (NOT c.deleted OR $3) AND ((c.exclusive_class_id IS NULL AND ($2 OR c.owner_id=$1 OR EXISTS(SELECT 1 FROM collaborators x WHERE x.collection_id=c.id AND x.user_id=$1))) OR (c.exclusive_class_id IS NOT NULL AND EXISTS(SELECT 1 FROM classes cl WHERE cl.id=c.exclusive_class_id AND cl.deleted_at IS NULL) AND authorization_legacy_manager($1,c.exclusive_class_id))) ORDER BY c.created_at DESC,c.id DESC LIMIT $4 OFFSET $5")
  .bind(user.id).bind(user.platform_role=="admin").bind(options.include_deleted.unwrap_or(false)).bind(limit).bind(offset).fetch_all(&app.db).await?;
     Ok(Json(crate::domain::directory_result(rows, limit, offset)))
 }
@@ -173,10 +182,12 @@ async fn collaborator(
     Json(body): Json<Value>,
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
-    let owner: Option<Uuid> = sqlx::query_scalar("SELECT owner_id FROM collections WHERE id=$1")
-        .bind(id)
-        .fetch_optional(&app.db)
-        .await?;
+    let owner: Option<Uuid> = sqlx::query_scalar(
+        "SELECT owner_id FROM collections WHERE id=$1 AND exclusive_class_id IS NULL",
+    )
+    .bind(id)
+    .fetch_optional(&app.db)
+    .await?;
     if owner != Some(user.id) && user.platform_role != "admin" {
         return Err(forbidden());
     }
@@ -762,6 +773,9 @@ async fn link(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     auth::class_access(&app, &user, class, true).await?;
+    if optional_bool(&body, "create_exclusive")?.unwrap_or(false) {
+        return create_exclusive_collection(&app, &user, class, &body).await;
+    }
     let collection = crate::domain::id(&body, "collection_id")?;
     let linked:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM class_collections cc JOIN collections c ON c.id=cc.collection_id WHERE cc.class_id=$1 AND cc.collection_id=$2 AND NOT c.deleted)").bind(class).bind(collection).fetch_one(&app.db).await?;
     if !linked {
@@ -785,6 +799,41 @@ async fn link(
     Ok(Json(json!({"ok":true})))
 }
 
+// A dedicated collection is created and linked atomically under the existing class roster.
+async fn create_exclusive_collection(
+    app: &App,
+    user: &auth::User,
+    class: Uuid,
+    body: &Value,
+) -> Result<Json<Value>> {
+    if body.get("collection_id").is_some() {
+        return Err(bad("创建专属集合时不得指定已有共享集合"));
+    }
+    crate::features::require(app, "content", Some(class)).await?;
+    let kind = required(body, "kind")?;
+    if !["course", "resource"].contains(&kind) {
+        return Err(bad("集合类型无效"));
+    }
+    let name = required(body, "name")?;
+    let description = optional_text(body, "description")?.unwrap_or("");
+    if name.chars().count() > 200 || name.contains('\0') || description.chars().count() > 4000 {
+        return Err(bad("集合名称或说明过长"));
+    }
+    let mut tx = app.db.begin().await?;
+    let owner: Uuid = sqlx::query_scalar("SELECT owner_id FROM classes WHERE id=$1 AND deleted_at IS NULL AND authorization_legacy_manager($2,id) FOR UPDATE")
+        .bind(class).bind(user.id).fetch_optional(&mut *tx).await?.ok_or_else(forbidden)?;
+    let id = Uuid::new_v4();
+    sqlx::query("INSERT INTO collections(id,owner_id,kind,name,description,exclusive_class_id) VALUES($1,$2,$3,$4,$5,$6)")
+        .bind(id).bind(owner).bind(kind).bind(name).bind(description).bind(class).execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO class_collections(class_id,collection_id) VALUES($1,$2)")
+        .bind(class)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(Json(json!({"ok":true,"id":id})))
+}
+
 async fn unlink(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
@@ -792,6 +841,16 @@ async fn unlink(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     auth::class_access(&app, &user, class, true).await?;
+    let exclusive: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM collections WHERE id=$1 AND exclusive_class_id=$2)",
+    )
+    .bind(collection)
+    .bind(class)
+    .fetch_one(&app.db)
+    .await?;
+    if exclusive {
+        return Err(bad("课程专属集合不可解除关联；如需删除请使用内容库回收站"));
+    }
     sqlx::query("DELETE FROM class_collections WHERE class_id=$1 AND collection_id=$2")
         .bind(class)
         .bind(collection)

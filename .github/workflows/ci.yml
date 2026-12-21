@@ -729,7 +729,7 @@ jobs:
           nohup env CAS_URL=http://127.0.0.1:18316 LDAP_URL=ldap://127.0.0.1:18317 LDAP_BASE_DN=dc=example,dc=test LDAP_ALLOW_INSECURE=true LDAP_CAS_ATTRIBUTE=mail DATABASE_URL="$DATABASE_URL" ADMIN_TOKEN="$ADMIN_TOKEN" BIND_ADDRESS=127.0.0.1:18314 PUBLIC_URL=http://localhost:5174 AI_BASE_URL=http://127.0.0.1:18315/v1 DIFY_ALLOWED_BASE_URLS=http://127.0.0.1:18315/v1 AI_MODEL=smartcourse-test-model QUALITY_MAX_CALLS_PER_JOB=3 STORAGE_PATH="$GITHUB_WORKSPACE/.local/storage-browser" RUST_LOG=warn target/debug/smartcourse >.local/browser-api.log 2>&1 &
           (
             cd frontend
-            nohup env SMARTCOURSE_API_TARGET=http://127.0.0.1:18314 pnpm exec vite --host 127.0.0.1 --port 5174 --strictPort >../.local/browser-vite.log 2>&1 &
+            nohup env SMARTCOURSE_API_TARGET=http://127.0.0.1:18314 pnpm exec vite --config tests/vite.browser.config.ts --host 127.0.0.1 --port 5174 --strictPort >../.local/browser-vite.log 2>&1 &
           )
           for i in {1..120}; do
             if curl -fsS http://127.0.0.1:18314/api/v1/health >/dev/null &&
@@ -780,6 +780,7 @@ jobs:
         run: |
           node --experimental-strip-types --test frontend/tests/user_import.test.mjs
           node frontend/tests/academic_management_e2e.cjs
+          node frontend/tests/course_exclusive_collections_e2e.cjs
           for kind in 03-excel-import 04-csv-import; do
             for viewport in desktop mobile narrow; do
               test -s "$SMARTCOURSE_VISUAL_DIR/academic-management/$kind-$viewport.webp"
@@ -940,7 +941,7 @@ jobs:
           nohup env CAS_URL=http://127.0.0.1:18316 LDAP_URL=ldap://127.0.0.1:18317 LDAP_BASE_DN=dc=example,dc=test LDAP_ALLOW_INSECURE=true LDAP_CAS_ATTRIBUTE=mail DATABASE_URL="$DATABASE_URL" ADMIN_TOKEN="$ADMIN_TOKEN" BIND_ADDRESS=127.0.0.1:18314 PUBLIC_URL=http://localhost:5174 AI_BASE_URL=http://127.0.0.1:18315/v1 DIFY_ALLOWED_BASE_URLS=http://127.0.0.1:18315/v1 AI_MODEL=smartcourse-test-model QUALITY_MAX_CALLS_PER_JOB=3 STORAGE_PATH="$GITHUB_WORKSPACE/.local/storage-browser" RUST_LOG=warn target/debug/smartcourse >.local/browser-api.log 2>&1 &
           (
             cd frontend
-            nohup env SMARTCOURSE_API_TARGET=http://127.0.0.1:18314 pnpm exec vite --host 127.0.0.1 --port 5174 --strictPort >../.local/browser-vite.log 2>&1 &
+            nohup env SMARTCOURSE_API_TARGET=http://127.0.0.1:18314 pnpm exec vite --config tests/vite.browser.config.ts --host 127.0.0.1 --port 5174 --strictPort >../.local/browser-vite.log 2>&1 &
           )
           for i in {1..120}; do
             if curl -fsS http://127.0.0.1:18314/api/v1/health >/dev/null &&
@@ -989,6 +990,30 @@ jobs:
           for theme in light dark; do
             for width in 1440 390 320; do
               test -s "$SMARTCOURSE_EDITOR_ARTIFACT_DIR/upload-picker-$theme-$width.png"
+            done
+          done
+      - name: Verify class member form layout and keyboard
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_EDITOR_ARTIFACT_DIR: ${{ github.workspace }}/.local/ui-visual/classroom-member-form
+        working-directory: frontend
+        run: |
+          node tests/classroom_member_form_e2e.cjs
+          for theme in light dark; do
+            for width in 320 390 1440; do
+              test -s "$SMARTCOURSE_EDITOR_ARTIFACT_DIR/$theme-$width.png"
+            done
+          done
+      - name: Verify classroom theme text contrast
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_EDITOR_ARTIFACT_DIR: ${{ github.workspace }}/.local/ui-visual/classroom-theme
+        working-directory: frontend
+        run: |
+          node tests/classroom_theme_e2e.cjs
+          for theme in light dark; do
+            for width in 320 390 1440; do
+              test -s "$SMARTCOURSE_EDITOR_ARTIFACT_DIR/$theme-$width.png"
             done
           done
       - name: Verify existing course author document upload and save
@@ -1811,7 +1836,7 @@ jobs:
           trap 'rm -f -- "$prior"/*.sql "$current"/*.sql "$deployed"/*.sql; rmdir -- "$prior" "$current" "$deployed"' EXIT
           for migration in backend/migrations/*.sql; do
             version="$(basename -- "$migration" | cut -d_ -f1)"
-            if [[ "$version" == 20261221032300 || "$version" == 20261221043301 ]]; then continue; fi
+            if [[ "$version" == 20261221032300 || "$version" == 20261221043301 || "$version" == 20261221220400 ]]; then continue; fi
             cp -- "$migration" "$deployed/"
             if [[ "$version" != 20261221040010 && "$version" != 20261221040011 ]]; then
               cp -- "$migration" "$current/"
@@ -1823,6 +1848,18 @@ jobs:
           [[ $(find "$deployed" -maxdepth 1 -name '*.sql' | wc -l) = 87 ]]
           SMARTCOURSE_EMAIL_CI_PG_URL="$DATABASE_URL" SMARTCOURSE_EMAIL_CI_PRIOR_DIR="$prior" SMARTCOURSE_EMAIL_CI_CURRENT_DIR="$current" SMARTCOURSE_EMAIL_CI_DEPLOYED_DIR="$deployed" \
             cargo test --locked -p smartcourse --test profile_email_upgrade -- --ignored --nocapture
+
+      - name: Check course-exclusive collection native old migration
+        run: |
+          set -euo pipefail
+          prior="$(mktemp -d)"
+          trap 'rm -f -- "$prior"/*.sql; rmdir -- "$prior"' EXIT
+          for migration in backend/migrations/*.sql; do
+            [[ "$(basename -- "$migration")" == 20261221220400_course_exclusive_collections.sql ]] && continue
+            cp -- "$migration" "$prior/"
+          done
+          SMARTCOURSE_EMAIL_CI_PG_URL="$DATABASE_URL" SMARTCOURSE_EXCLUSIVE_PRIOR_DIR="$prior" \
+            cargo test --locked -p smartcourse --test course_exclusive_upgrade -- --ignored --nocapture
 
   full-validation:
     name: Full validation
