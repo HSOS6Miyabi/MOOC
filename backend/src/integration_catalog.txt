@@ -21,7 +21,7 @@ GET /admin/maintenance|Get independent maintenance console URL and whether main 
 POST /admin/maintenance/backup|Create an online database backup or request a full backup; full backup requires independent console confirmation|scope:database/full!|
 POST /admin/maintenance/plan/cancel|Cancel a pending full backup request; confirm before cancelling|id:string!|
 PATCH /admin/maintenance/schedule|Set a daily or weekly database backup schedule; time is local HH:MM in the IANA timezone; weekday is Monday 0 to Sunday 6; use the current revision|enabled:boolean!,frequency:daily/weekly!,time:string!,timezone:string!,weekday:integer!,revision:string!|
-GET /admin/maintenance/state|List backup history, maintenance tasks, service connection, current schedule and pending full backup request||backup_page:integer,job_page:integer,backup_page_size:integer,job_page_size:integer
+GET /admin/maintenance/state|List backup history, maintenance tasks, service connection, current schedule and pending full backup request||backup_page:integer,job_page:integer,backup_page_size:integer,job_page_size:integer,backup_date_from:string,backup_date_to:string,backup_status:string,job_date_from:string,job_date_to:string,job_kind:string,job_status:string
 GET /admin/files|Search all registered platform files by name, owner, type, state and storage provider||search:string,state:string,media:string,provider:string,page:integer,sort:string,page_size:integer
 GET /admin/files/{id}|Get file details and paginated current or historical references, including their total count||reference_page:integer,reference_page_size:integer
 PATCH /admin/files/{id}|Rename an active file after confirming its current name|name:string!,expected_name:string!|
@@ -218,7 +218,7 @@ POST /course-templates/{id}/instantiate|Create a new teaching class from a reusa
 GET /admin/report-schedules|List teaching report schedules and next period||
 POST /admin/report-schedules|Schedule recurring weekly or monthly reports or a report for a specified semester; end date is exclusive|name:string!,period:weekly/monthly/semester!,starts_on:string!,ends_on:string,time_zone:string,class_id:nullableuuid|
 PATCH /admin/report-schedules/{id}|Enable or pause the specified report schedule|enabled:boolean!|
-GET /admin/reports|List immutable generated teaching report snapshots||period:string,page:integer,page_size:integer,search:string,scope:school/class,sort:name/period/scope/starts/generated,direction:asc/desc
+GET /admin/reports|List immutable generated teaching report snapshots||period:string,page:integer,page_size:integer,search:string,scope:school/class,sort:name/period/scope/starts/generated,direction:asc/desc,date_from:string,date_to:string
 POST /admin/reports|Generate a multidimensional teaching report for a completed custom date range; end date is exclusive|name:string!,starts_on:string!,ends_on:string!,time_zone:string,class_id:nullableuuid|
 GET /admin/reports/{id}|Read the full teaching report snapshot and all aggregate dimensions||
 GET /features|Read available site feature modules and their effective states||

@@ -416,6 +416,7 @@ def main():
             worker.terminate()
             worker.wait(timeout=15)
     verify_report_history_scope(admin, teacher, start, end, when)
+    verify_report_history_dates(admin, tc, start, end)
     scoped_authorization(admin)
     print(f"PASS {checks} institution management checks", flush=True)
 
@@ -456,6 +457,39 @@ def verify_report_history_scope(admin, teacher, start, end, when):
               "class deletion does not alter a report snapshot")
     finally:
         sql(f"DELETE FROM teaching_reports WHERE name IN ('{label} A','{label} B','{label} C'); DELETE FROM classes WHERE id='{classroom}'")
+
+
+def verify_report_history_dates(admin, ordinary, start, end):
+    ids = [str(uuid.uuid4()) for _ in range(6)]
+    label = "Report generation dates " + SUFFIX
+    rows = [(ids[0], "A-before", "custom", "Historical classroom", "1999-12-31T23:59:59.999999Z"),
+            (ids[1], "B-start", "custom", "Historical classroom", "2000-01-01T00:00:00Z"),
+            (ids[2], "C-last", "custom", "Historical classroom", "2000-01-01T23:59:59.999999Z"),
+            (ids[3], "D-next", "custom", "Historical classroom", "2000-01-02T00:00:00Z"),
+            (ids[4], "E-school", "custom", "全校", "2000-01-01T12:00:00Z"),
+            (ids[5], "F-weekly", "weekly", "Historical classroom", "2000-01-01T12:00:00Z")]
+    try:
+        sql("INSERT INTO teaching_reports(id,name,period,time_zone,starts_on,ends_on,payload,generated_at) VALUES " + ",".join(
+            f"('{id}','{label} {name}','{period}','Asia/Shanghai','{start}','{end}',jsonb_build_object('scope_name','{scope}','fixture',true),'{generated}')"
+            for id,name,period,scope,generated in rows))
+        base = "/admin/reports?" + urllib.parse.urlencode({"search": label, "period":"custom", "scope":"class", "sort":"generated", "direction":"asc", "page_size":1})
+        date = "&date_from=2000-01-01&date_to=2000-01-01"
+        first = call("GET", base+date+"&page=1", admin)
+        second = call("GET", base+date+"&page=2", admin)
+        empty = call("GET", base+date+"&page=3", admin)
+        check(first["total"]==2 and first["has_more"] and [row["id"] for row in first["items"]]==[ids[1]], "report UTC generation date includes start and combines period/scope/search")
+        check(second["total"]==2 and not second["has_more"] and [row["id"] for row in second["items"]]==[ids[2]], "report UTC date includes last instant, excludes next midnight")
+        check(empty["total"]==2 and empty["items"]==[] and not empty["has_more"], "filtered report empty page retains total")
+        check(first["items"][0]["starts_on"]==start.isoformat() and first["items"][0]["time_zone"]=="Asia/Shanghai", "generation date filter preserves separate statistical period and timezone")
+        check(call("GET", base+"&date_from=2000-01-01", admin)["total"]==3, "report lower UTC date bound only")
+        check(call("GET", base+"&date_to=2000-01-01", admin)["total"]==3, "report upper UTC date bound only")
+        call("GET", base+"&date_from=2000-01-02&date_to=2000-01-01", admin, expected=400)
+        call("GET", base+"&date_from=2000-02-30", admin, expected=400)
+        call("GET", base+date, ordinary, expected=403)
+        detail = call("GET", f"/admin/reports/{ids[1]}", admin)
+        check(detail["payload"]["fixture"] is True and detail["starts_on"]==start.isoformat(), "report snapshot and detail unaffected by filtering")
+    finally:
+        sql("DELETE FROM teaching_reports WHERE id IN (" + ",".join(f"'{id}'" for id in ids) + ")")
 
 
 if __name__ == "__main__":

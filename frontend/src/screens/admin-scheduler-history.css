@@ -1,0 +1,6 @@
+.scheduler-history-modal.modal{width:min(780px,calc(100vw - 28px));padding:0;overflow:hidden}
+.scheduler-history-modal.modal .dialog{display:flex;flex-direction:column;max-height:calc(100dvh - 30px);padding:0;min-height:0}
+.scheduler-history-body{min-height:0;overflow:auto;padding:24px 24px 12px;overscroll-behavior:contain}
+.scheduler-history-footer{flex:none;display:flex;justify-content:flex-end;padding:12px 24px 16px}
+.scheduler-history-footer button{min-height:44px}
+@media(max-width:640px){.scheduler-history-body{padding:16px 16px 8px}.scheduler-history-footer{padding:8px 16px 12px}.scheduler-history-footer button{width:100%}}
