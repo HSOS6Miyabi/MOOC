@@ -71,7 +71,19 @@ async function main() {
     await page.evaluate(value => { window.name = value; }, JSON.stringify(config));
     const source = fs.readFileSync(path.join(__dirname, 'ui_final_full_flow.js'), 'utf8');
     const runFlow = new Function('return (' + source + ')')();
-    result = await runFlow(page, createCapture('workflow'));
+    const captureDiagnostic = async (failedPage, name) => {
+      const root=process.env.SMARTCOURSE_VISUAL_DIR;
+      if(!root)return;
+      const directory=path.join(root,'workflow-diagnostics');
+      fs.mkdirSync(directory,{recursive:true});
+      // Only the CI fixture viewport; redact editable source/input contents.
+      await failedPage.screenshot({
+        path:path.join(directory,name+'.png'),timeout:5000,animations:'disabled',
+        mask:[failedPage.locator('input,textarea,[contenteditable="true"],.monaco-editor .view-lines,.cm-editor .cm-content,.mdxeditor-rich-text-editor')]
+      });
+      console.log('DEPENDENCY_EDITOR_DIAGNOSTIC_SCREENSHOT '+name+'.png');
+    };
+    result = await runFlow(page, createCapture('workflow'), captureDiagnostic);
     if (result && result.passed) {
       execFileSync('pwsh', [
         '-NoProfile', '-NonInteractive', '-File', path.join(__dirname, 'setup_ui_final_e2e.ps1'),

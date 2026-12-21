@@ -1,4 +1,4 @@
-async (sourcePage, capture = async () => {}) => {
+async (sourcePage, capture = async () => {}, captureDiagnostic = async () => {}) => {
   const result = { origin: '', ids: {}, assertions: [], requests: [], viewports: {}, runtimeErrors: [] };
   const check = (name, passed, details = null) => {
     result.assertions.push({ name, passed: Boolean(passed), details });
@@ -223,6 +223,34 @@ async (sourcePage, capture = async () => {}) => {
   check('Markdown editor returns to rich-text mode with source changes preserved',
     richTextAfterSource.includes('Markdown source mode marker') && richTextAfterSource.includes('Synthetic lesson'),
     { richTextAfterSource });
+  // Structural diagnostics for this synthetic fixture: do not log rendered text, URLs or asset identifiers.
+  async function markdownDropStructure(stage){
+    let timer;
+    try{
+      const info=await Promise.race([teacher.evaluate(marker=>{
+        const editors=[...document.querySelectorAll('[aria-label="editable markdown"]')];
+        return {editorCount:editors.length,editors:editors.slice(0,4).map(editor=>{
+          const textNodes=[],walker=document.createTreeWalker(editor,NodeFilter.SHOW_TEXT);
+          for(let node;node=walker.nextNode();)if(node.textContent.includes(marker))textNodes.push(node);
+          const items=[...editor.querySelectorAll('li')].filter(item=>item.textContent.includes(marker));
+          const images=[...editor.querySelectorAll('img')];
+          return {
+            markerContained:editor.textContent.includes(marker),
+            matchingTextNodes:textNodes.length,exactTextNodes:textNodes.filter(n=>n.textContent.trim()===marker).length,
+            textParents:textNodes.slice(0,8).map(node=>({parent:node.parentElement?.tagName??null,exact:node.textContent.trim()===marker})),
+            matchingListItems:items.length,matchingListShapes:items.slice(0,4).map(item=>({
+              exact:item.textContent.trim()===marker,children:[...item.children].slice(0,8).map(child=>({tag:child.tagName,containsMarker:child.textContent.includes(marker),exact:child.textContent.trim()===marker})),
+              imageOrder:images.slice(0,8).map(image=>item.contains(image)?'inside':item.compareDocumentPosition(image)&Node.DOCUMENT_POSITION_FOLLOWING?'after':'before')
+            })),
+            imageCount:images.length
+          };
+        })};
+      },'Markdown source mode marker'),new Promise(resolve=>{timer=setTimeout(()=>resolve({unavailable:true}),1500);})]);
+      console.log('[markdown-drop-structure] '+JSON.stringify({stage,...info}));
+    }catch{console.log('[markdown-drop-structure] '+JSON.stringify({stage,unavailable:true}));}
+    finally{clearTimeout(timer);}
+  }
+  await markdownDropStructure('rich-from-source');
   const richEditor = teacher.locator('[aria-label="editable markdown"]');
   const undoRedoMarker = `Undo redo marker ${suffix}`;
   await richEditor.click();
@@ -238,6 +266,7 @@ async (sourcePage, capture = async () => {}) => {
     (await richEditor.innerText()).includes(undoRedoMarker));
   await richEditor.press('Control+z');
   await teacher.waitForFunction(marker => !document.querySelector('[aria-label="editable markdown"]')?.textContent?.includes(marker), undoRedoMarker);
+  await markdownDropStructure('after-undo-redo');
   const markdownEditor = teacher.locator('.markdown-editor').last();
   check('Markdown editor exposes lossless AVIF encoding for screenshot-style illustrations',
     await markdownEditor.getByRole('checkbox', { name: '插图优先无损 AVIF' }).count() === 1);
@@ -322,7 +351,15 @@ async (sourcePage, capture = async () => {}) => {
   await teacher.waitForFunction(url => [...document.querySelectorAll('.mdxeditor-rich-text-editor img')]
     .some(image => new URL(image.src,location.href).pathname===url),pastedMarkdownImage.payload.url);
   await teacher.getByRole('dialog',{name:'插入图片'}).waitFor({state:'hidden'});
-  const droppedMarkdownImage = await dispatchMarkdownImage('drop', 'markdown-drop.png');
+  await markdownDropStructure('after-paste-before-drop');
+  let droppedMarkdownImage;
+  try {
+    droppedMarkdownImage = await dispatchMarkdownImage('drop', 'markdown-drop.png');
+  } catch (original) {
+    await markdownDropStructure('drop-failure');
+    try { await captureDiagnostic(teacher, 'markdown-drop-failure'); } catch { /* preserve the original failure */ }
+    throw original;
+  }
   await markdownEditor.locator('img').nth(1).waitFor({ state: 'visible', timeout: 10000 });
   const insertedImageOrder = await richEditor.locator('img').evaluateAll((images, urls) => {
     const paths = images.map(image => new URL(image.src, location.href).pathname);
@@ -1198,8 +1235,61 @@ async (sourcePage, capture = async () => {}) => {
   await renamedDependency.waitFor({state:'visible'});
   check('teacher actually renames the dependency file',await renamedDependency.getAttribute('aria-pressed')==='true');
   const teacherCode = dependencyEditor.locator('.shared-code-editor');
+  // Diagnostics only on the existing 30-second failure. Do not scroll,
+  // retry, click, change selection, or inspect code/content to collect them.
+  async function waitDependencyEditor(stage) {
+    try {
+      await teacherCode.locator('.monaco-editor .view-lines').waitFor({state:'visible',timeout:30000});
+    } catch (originalError) {
+      if (['127.0.0.1','localhost','::1'].includes(new URL(origin).hostname)) {
+        try {
+          const state=await javaQuestionEditor.evaluateAll(questions=>questions.map(question=>{
+            const dependency=question.querySelector('[data-source-kind="dependencies"]');
+            const describe=element=>{
+              if(!element)return null;
+              const rect=element.getBoundingClientRect(),css=getComputedStyle(element);
+              return {x:Math.round(rect.x),y:Math.round(rect.y),w:Math.round(rect.width),h:Math.round(rect.height),
+                clientW:element.clientWidth,clientH:element.clientHeight,display:css.display,visibility:css.visibility,
+                opacity:css.opacity,hidden:element.hidden,ariaHidden:element.getAttribute('aria-hidden')==='true',
+                inViewport:rect.bottom>0&&rect.right>0&&rect.top<innerHeight&&rect.left<innerWidth,
+                visible:rect.width>0&&rect.height>0&&css.visibility!=='hidden'&&css.display!=='none'&&element.getClientRects().length>0};
+            };
+            const buttons=dependency?[...dependency.querySelectorAll('button')]:[];
+            const selectedTabs=[...question.querySelectorAll('[role="tab"]')].filter(t=>t.getAttribute('aria-selected')==='true');
+            const knownButton=(text)=>buttons.filter(b=>(b.textContent||'').trim()===text);
+            const knownFile=knownButton('TeacherMultiplier.java');
+            const editButtons=buttons.filter(b=>(b.textContent||'').includes('编辑源码'));
+            const editors=dependency?[...dependency.querySelectorAll('.shared-code-editor')]:[];
+            return {viewport:{w:innerWidth,h:innerHeight},question:describe(question),
+              judgingTabSelected:selectedTabs.some(t=>(t.textContent||'').trim()==='判题与用例'),
+              starterTabSelected:selectedTabs.some(t=>(t.textContent||'').trim()==='学生代码与样例'),
+              dependency:describe(dependency),knownFilePresent:knownFile.length>0,
+              knownFileSelected:knownFile.some(b=>b.getAttribute('aria-pressed')==='true'),
+              editButtonPresent:editButtons.length>0,editButtonVisible:editButtons.some(b=>describe(b)?.visible),
+              editButtonExpanded:editButtons.some(b=>b.getAttribute('aria-expanded')==='true'),
+              rootCount:editors.length,editors:editors.map(root=>({
+                geometry:describe(root),active:root.getAttribute('data-code-editor-active')==='true',
+                engine:root.getAttribute('data-code-editor-engine')==='monaco'?'monaco':root.getAttribute('data-code-editor-engine')==='codemirror'?'codemirror':'unknown',
+                monaco:[...root.querySelectorAll('.monaco-editor')].map(describe),
+                viewLines:[...root.querySelectorAll('.monaco-editor .view-lines')].map(describe),
+                loadingFallback:[...root.querySelectorAll('.code-loading')].map(describe),
+                loadButtonPresent:[...root.querySelectorAll('button')].some(b=>(b.textContent||'').trim()==='加载代码编辑器'),
+                alertCount:root.querySelectorAll('[role="alert"]').length,
+                busy:root.getAttribute('aria-busy')==='true'
+              })),dependencyAlertCount:dependency?.querySelectorAll('[role="alert"]').length??0,
+              focusInDependency:!!dependency?.contains(document.activeElement)};
+          }));
+          console.log('DEPENDENCY_EDITOR_DIAGNOSTIC '+JSON.stringify({stage,errorType:originalError?.name==='TimeoutError'?'TimeoutError':'OtherError',state}));
+          await captureDiagnostic(teacher,'dependency-editor-'+stage);
+        } catch (diagnosticError) {
+          console.log('DEPENDENCY_EDITOR_DIAGNOSTIC_CAPTURE_UNAVAILABLE '+stage+' '+(diagnosticError?.name==='TimeoutError'?'TimeoutError':'OtherError'));
+        }
+      }
+      throw originalError;
+    }
+  }
   await teacherCode.scrollIntoViewIfNeeded();
-  await teacherCode.locator('.monaco-editor .view-lines').waitFor({state:'visible',timeout:30000});
+  await waitDependencyEditor('after-rename');
   await teacherCode.locator('.monaco-editor .view-lines').click();
   await teacherCode.locator('.monaco-editor textarea.inputarea').focus();
   await teacher.keyboard.press('Control+A');
@@ -1219,7 +1309,7 @@ async (sourcePage, capture = async () => {}) => {
   await javaQuestionEditor.getByRole('tab',{name:'判题与用例',exact:true}).click();
   await dependencyEditor.getByRole('button',{name:/编辑源码/}).click();
   await teacherCode.scrollIntoViewIfNeeded();
-  await teacherCode.locator('.monaco-editor .view-lines').waitFor({state:'visible',timeout:30000});
+  await waitDependencyEditor('after-switch-back');
   await teacher.waitForFunction(()=>document.querySelector('[data-source-kind="dependencies"] .view-lines')?.textContent?.includes('TeacherMultiplier'),null,{timeout:10000});
   check('teacher dependency source persists when switching source groups',true);
   await teacher.getByLabel('发布给学生').check();
