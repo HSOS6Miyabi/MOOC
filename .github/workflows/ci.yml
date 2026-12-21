@@ -1752,6 +1752,18 @@ jobs:
     name: Multifactor authentication and Passkey
     uses: ./.github/workflows/mfa-integration.yml
 
+  windows-result-notification:
+    name: Windows native result notification
+    runs-on: windows-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Verify synthetic atomic result publication
+        run: python tests/java-judge/guest_result_notification.py
+
   full-validation:
     name: Full validation
     if: always()
@@ -1769,6 +1781,7 @@ jobs:
       - browser-regression
       - course-assistant-evaluation
       - java-runtime-regression
+      - windows-result-notification
       - compose-deploy-regression
       - backup-restore-regression
       - exam-capacity-regression
