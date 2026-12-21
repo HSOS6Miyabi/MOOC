@@ -154,6 +154,34 @@ async (sourcePage, capture = async () => {}, captureDiagnostic = async () => {})
   check('Markdown editor returns to rich-text mode with source changes preserved',
     richTextAfterSource.includes('Markdown source mode marker') && richTextAfterSource.includes('Synthetic lesson'),
     { richTextAfterSource });
+  // Structural diagnostics for this synthetic fixture: do not log rendered text, URLs or asset identifiers.
+  async function markdownDropStructure(stage){
+    let timer;
+    try{
+      const info=await Promise.race([teacher.evaluate(marker=>{
+        const editors=[...document.querySelectorAll('[aria-label="editable markdown"]')];
+        return {editorCount:editors.length,editors:editors.slice(0,4).map(editor=>{
+          const textNodes=[],walker=document.createTreeWalker(editor,NodeFilter.SHOW_TEXT);
+          for(let node;node=walker.nextNode();)if(node.textContent.includes(marker))textNodes.push(node);
+          const items=[...editor.querySelectorAll('li')].filter(item=>item.textContent.includes(marker));
+          const images=[...editor.querySelectorAll('img')];
+          return {
+            markerContained:editor.textContent.includes(marker),
+            matchingTextNodes:textNodes.length,exactTextNodes:textNodes.filter(n=>n.textContent.trim()===marker).length,
+            textParents:textNodes.slice(0,8).map(node=>({parent:node.parentElement?.tagName??null,exact:node.textContent.trim()===marker})),
+            matchingListItems:items.length,matchingListShapes:items.slice(0,4).map(item=>({
+              exact:item.textContent.trim()===marker,children:[...item.children].slice(0,8).map(child=>({tag:child.tagName,containsMarker:child.textContent.includes(marker),exact:child.textContent.trim()===marker})),
+              imageOrder:images.slice(0,8).map(image=>item.contains(image)?'inside':item.compareDocumentPosition(image)&Node.DOCUMENT_POSITION_FOLLOWING?'after':'before')
+            })),
+            imageCount:images.length
+          };
+        })};
+      },'Markdown source mode marker'),new Promise(resolve=>{timer=setTimeout(()=>resolve({unavailable:true}),1500);})]);
+      console.log('[markdown-drop-structure] '+JSON.stringify({stage,...info}));
+    }catch{console.log('[markdown-drop-structure] '+JSON.stringify({stage,unavailable:true}));}
+    finally{clearTimeout(timer);}
+  }
+  await markdownDropStructure('rich-from-source');
   const richEditor = teacher.locator('[aria-label="editable markdown"]');
   const undoRedoMarker = `Undo redo marker ${suffix}`;
   await richEditor.click();
@@ -169,6 +197,7 @@ async (sourcePage, capture = async () => {}, captureDiagnostic = async () => {})
     (await richEditor.innerText()).includes(undoRedoMarker));
   await richEditor.press('Control+z');
   await teacher.waitForFunction(marker => !document.querySelector('[aria-label="editable markdown"]')?.textContent?.includes(marker), undoRedoMarker);
+  await markdownDropStructure('after-undo-redo');
   const markdownEditor = teacher.locator('.markdown-editor').last();
   check('Markdown editor exposes lossless AVIF encoding for screenshot-style illustrations',
     await markdownEditor.getByRole('checkbox', { name: '插图优先无损 AVIF' }).count() === 1);
@@ -253,7 +282,15 @@ async (sourcePage, capture = async () => {}, captureDiagnostic = async () => {})
   await teacher.waitForFunction(url => [...document.querySelectorAll('.mdxeditor-rich-text-editor img')]
     .some(image => new URL(image.src,location.href).pathname===url),pastedMarkdownImage.payload.url);
   await teacher.getByRole('dialog',{name:'插入图片'}).waitFor({state:'hidden'});
-  const droppedMarkdownImage = await dispatchMarkdownImage('drop', 'markdown-drop.png');
+  await markdownDropStructure('after-paste-before-drop');
+  let droppedMarkdownImage;
+  try {
+    droppedMarkdownImage = await dispatchMarkdownImage('drop', 'markdown-drop.png');
+  } catch (original) {
+    await markdownDropStructure('drop-failure');
+    try { await captureDiagnostic(teacher, 'markdown-drop-failure'); } catch { /* preserve the original failure */ }
+    throw original;
+  }
   await markdownEditor.locator('img').nth(1).waitFor({ state: 'visible', timeout: 10000 });
   const insertedImageOrder = await richEditor.locator('img').evaluateAll((images, urls) => {
     const paths = images.map(image => new URL(image.src, location.href).pathname);
