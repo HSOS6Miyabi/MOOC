@@ -95,7 +95,7 @@ async fn course_exclusive_old_shared_records_preserved() -> anyhow::Result<()> {
         sqlx::query_as("SELECT version,success,checksum,description,execution_time,installed_on FROM _sqlx_migrations ORDER BY version")
             .fetch_all(&pool)
             .await?;
-    assert_eq!(ledger_before.len(), 89);
+    assert_eq!(ledger_before.len(), 90);
     FINAL.run(&pool).await?;
     assert_eq!(snapshot(&pool, true).await?, before);
     let old: i64 = sqlx::query_scalar(
@@ -108,7 +108,7 @@ async fn course_exclusive_old_shared_records_preserved() -> anyhow::Result<()> {
         sqlx::query_as("SELECT version,success,checksum,description,execution_time,installed_on FROM _sqlx_migrations ORDER BY version")
             .fetch_all(&pool)
             .await?;
-    assert_eq!(ledger_after.len(), 90);
+    assert_eq!(ledger_after.len(), 91);
     assert_eq!(ledger_after.len(), ledger_before.len() + 1);
     let retained: Vec<_> = ledger_after
         .iter()

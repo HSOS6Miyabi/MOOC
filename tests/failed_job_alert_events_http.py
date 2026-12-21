@@ -120,7 +120,12 @@ def main():
                     data={"previous": before, "policy": initial})
         for ident in ids.values():
             sql(f"DELETE FROM jobs WHERE id='{ident}'; DELETE FROM security_alerts WHERE kind='job_failed' AND dedup_key LIKE '{ident}:%';")
-        sql(f"DELETE FROM sessions WHERE user_id='{uid}'; DELETE FROM users WHERE id='{uid}';")
+        # Match the existing disposable security fixture cleanup. Restrict all rows
+        # to this test's newly generated actor; the actual audit constraints remain.
+        sql(f"DELETE FROM sessions WHERE user_id='{uid}';"
+            f"DELETE FROM audit_log WHERE actor_id='{uid}';"
+            f"UPDATE system_settings SET updated_by=NULL WHERE updated_by='{uid}';"
+            f"DELETE FROM users WHERE id='{uid}';")
 
 
 if __name__ == "__main__":
