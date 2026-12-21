@@ -81,9 +81,12 @@ async function scenario(browser,origin,width){
   {
    const disclosure=editor.locator('.form-stage').filter({hasText:'题目附件与大小限制'});
    await disclosure.locator('summary').click();
-   const choose=disclosure.getByRole('button',{name:'选择附件',exact:true});await choose.focus();
-   const chooser=page.waitForEvent('filechooser'),first=page.waitForRequest(r=>r.method()==='POST'&&new URL(r.url()).pathname.endsWith('/assets'));
-   await page.keyboard.press('Enter');await (await chooser).setFiles({name:'fixture-attachment.txt',mimeType:'text/plain',buffer:Buffer.from('plain fixture attachment')});await first;
+   const choose=disclosure.getByRole('button',{name:'选择附件',exact:true});
+   await page.bringToFront();await choose.waitFor({state:'visible'});await choose.focus();
+   await page.waitForFunction(el=>document.hasFocus()&&document.activeElement===el&&!el.disabled,await choose.elementHandle());
+   const [native]=await Promise.all([page.waitForEvent('filechooser'),choose.press('Enter')]);
+   assert.equal(await native.element().evaluate((el,expected)=>el===expected,await disclosure.getByLabel('选择附件',{exact:true}).elementHandle()),true,'native chooser belongs to ordinary attachment input');
+   await Promise.all([page.waitForRequest(r=>r.method()==='POST'&&new URL(r.url()).pathname.endsWith('/assets')),native.setFiles({name:'fixture-attachment.txt',mimeType:'text/plain',buffer:Buffer.from('plain fixture attachment')})]);
    const cancel=disclosure.getByRole('button',{name:'取消上传',exact:true});await cancel.waitFor();assert(await save.isDisabled());
    await tab('学生代码与样例').click();
    await editor.getByRole('button',{name:'查看附件',exact:true}).click();
