@@ -558,7 +558,7 @@ async fn run_worker(
         },
     );
     let claim_sql = format!(
-        "UPDATE jobs SET status='running',progress=0,error=NULL,judge_failure_reason=NULL,lease_id=$1,locked_at=now(),heartbeat_at=now(),tries=tries+1,updated_at=now() WHERE id=({eligible_claim} FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING id,kind,payload"
+        "UPDATE jobs SET status='running',progress=0,error=NULL,judge_failure_reason=NULL,judge_phase=NULL,lease_id=$1,locked_at=now(),heartbeat_at=now(),tries=tries+1,updated_at=now() WHERE id=({eligible_claim} FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING id,kind,payload"
     );
     let visible_sql = format!("{eligible_claim} LIMIT 1");
     tracing::info!(%role, "worker event listener started");
@@ -1019,7 +1019,7 @@ async fn execute(
                 crate::judging::judge(&app, &input).await
             }
             "teacher_trial" => crate::assessment::run_teacher_trial(&app, &payload).await,
-            "java_run" => crate::judging::run(&app, &payload).await,
+            "java_run" => crate::judging::run(&app, &payload, id, lease).await,
             "quality" => crate::quality::execute(&app, id, lease, &payload).await,
             "similarity" => crate::similarity::execute(&app, &payload).await,
             _ => anyhow::bail!("unsupported task"),

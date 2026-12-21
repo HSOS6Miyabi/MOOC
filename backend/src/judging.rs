@@ -6,6 +6,55 @@ use serde_json::{Value, json};
 use sqlx::Row;
 use uuid::Uuid;
 
+// Observability only: no operator details, case sequence or hidden data are emitted.
+pub(crate) struct JudgeLifecycle {
+    job: Uuid,
+    lease: Uuid,
+    dispatched: std::sync::atomic::AtomicBool,
+}
+
+impl JudgeLifecycle {
+    pub(crate) fn new(job: Uuid, lease: Uuid) -> Self {
+        Self {
+            job,
+            lease,
+            dispatched: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
+    async fn provider_requested(&self, app: &App) {
+        if !self
+            .dispatched
+            .swap(true, std::sync::atomic::Ordering::Relaxed)
+        {
+            self.publish(app, 1).await;
+        }
+    }
+
+    async fn publish(&self, app: &App, phase: i16) {
+        const SQL: &str = "WITH moved AS (
+            UPDATE jobs SET judge_phase=$3
+            WHERE id=$1 AND lease_id=$2 AND status='running'
+              AND kind IN ('judge','java_run') AND COALESCE(judge_phase,0)<$3
+            RETURNING id
+        ) SELECT pg_notify($4,'job:'||id::text) FROM moved";
+        let write = sqlx::query(SQL)
+            .bind(self.job)
+            .bind(self.lease)
+            .bind(phase)
+            .bind(crate::job_events::CHANNEL)
+            .execute(&app.db);
+        // A slow phase write must not prevent or materially delay judge work.
+        // The lease and mandatory final writes keep their existing semantics.
+        if !matches!(
+            tokio::time::timeout(std::time::Duration::from_millis(100), write).await,
+            Ok(Ok(_))
+        ) {
+            tracing::debug!(job_id=%self.job, phase, "judge phase update deferred");
+        }
+    }
+}
+
 const JAVA_25: &str = "25.0.5.1+2";
 const JAVA_21_JDK: &str = "21.0.13.1+2-LTS";
 const KOTLIN: &str = "2.5.0";
@@ -312,6 +361,7 @@ async fn execute(
     stdin: &str,
     time: i64,
     memory: i64,
+    lifecycle: Option<&JudgeLifecycle>,
 ) -> anyhow::Result<Value> {
     let config = crate::runtime_settings::load(app)
         .await
@@ -340,6 +390,10 @@ async fn execute(
         Language::Python => PYTHON,
     };
     let request = json!({"language":lang.id(),"jdk_target":jdk_target,"version":version,"files":source,"runtime_files":data,"args":args,"stdin":stdin,"compile_timeout":60000,"compile_cpu_time":30000,"compile_memory_limit":1024_i64*1024*1024,"run_timeout":time+2000,"run_cpu_time":time,"run_memory_limit":memory*1024*1024});
+    if let Some(lifecycle) = lifecycle {
+        lifecycle.provider_requested(app).await;
+    }
+    let dispatch_started = std::time::Instant::now();
     let response = app
         .http
         .post(format!("{}/api/v2/execute", base.trim_end_matches('/')))
@@ -348,7 +402,9 @@ async fn execute(
         .send()
         .await
         .map_err(|error| error.without_url())?;
+    let headers_elapsed = dispatch_started.elapsed();
     let bytes = response_bytes(response, MAX_CAPTURE_ENVELOPE).await?;
+    let response_elapsed = dispatch_started.elapsed();
     let mut result = decode_response(&bytes).map_err(response_protocol_error)?;
     if advanced {
         if !exact_runtime_receipt(&result["runtime"], lang, jdk_target, version) {
@@ -384,6 +440,14 @@ async fn execute(
         anyhow::ensure!(
             result["runtime_input_receipt"] == expected,
             "判题节点未确认题目运行资料，请更新节点"
+        );
+    }
+    if let Some(lifecycle) = lifecycle {
+        tracing::debug!(
+            job_id=%lifecycle.job,
+            provider_headers_ms=headers_elapsed.as_millis() as u64,
+            provider_response_ms=response_elapsed.as_millis() as u64,
+            "judge provider receipt verified"
         );
     }
     Ok(result)
@@ -507,15 +571,26 @@ pub(crate) fn archived_teacher_run_output(job: &mut Value) {
     }
 }
 
-pub async fn run(app: &App, payload: &Value) -> anyhow::Result<Value> {
-    run_for(app, payload, false).await
+pub(crate) async fn run(
+    app: &App,
+    payload: &Value,
+    job: Uuid,
+    lease: Uuid,
+) -> anyhow::Result<Value> {
+    let lifecycle = JudgeLifecycle::new(job, lease);
+    run_for(app, payload, false, Some(&lifecycle)).await
 }
 
 pub(crate) async fn run_teacher(app: &App, payload: &Value) -> anyhow::Result<Value> {
-    run_for(app, payload, true).await
+    run_for(app, payload, true, None).await
 }
 
-async fn run_for(app: &App, payload: &Value, teacher_preview: bool) -> anyhow::Result<Value> {
+async fn run_for(
+    app: &App,
+    payload: &Value,
+    teacher_preview: bool,
+    lifecycle: Option<&JudgeLifecycle>,
+) -> anyhow::Result<Value> {
     let lang = Language::of(payload).map_err(|e| anyhow::anyhow!(e.1))?;
     let target = assessment::jdk_target(payload).map_err(|e| anyhow::anyhow!(e.1))?;
     let mut source = files(&payload["files"], "student", lang)?;
@@ -553,6 +628,7 @@ async fn run_for(app: &App, payload: &Value, teacher_preview: bool) -> anyhow::R
         payload["stdin"].as_str().unwrap_or(""),
         time,
         memory,
+        lifecycle,
     )
     .await?;
     let status = failure(&value).unwrap_or("completed");
@@ -606,16 +682,12 @@ fn current_judge_entry(grading: &Value, key: &str, job: Uuid) -> bool {
         && matches!(grading[key]["status"].as_str(), Some("queued" | "error"))
 }
 
-pub async fn grade_java(app: &App, question: &Value, answer: &Value) -> anyhow::Result<Value> {
-    grade_for(app, question, answer, false).await
-}
-
 pub(crate) async fn grade_teacher(
     app: &App,
     question: &Value,
     answer: &Value,
 ) -> anyhow::Result<Value> {
-    grade_for(app, question, answer, true).await
+    grade_for(app, question, answer, true, None).await
 }
 
 async fn grade_for(
@@ -623,6 +695,7 @@ async fn grade_for(
     question: &Value,
     answer: &Value,
     teacher_preview: bool,
+    lifecycle: Option<&JudgeLifecycle>,
 ) -> anyhow::Result<Value> {
     let lang = Language::of(question).map_err(|e| anyhow::anyhow!(e.1))?;
     let target = assessment::jdk_target(question).map_err(|e| anyhow::anyhow!(e.1))?;
@@ -679,6 +752,7 @@ async fn grade_for(
                         "",
                         time,
                         memory,
+                        lifecycle,
                     )
                     .await?;
                     if let Some(stamp) = result.get("runtime") {
@@ -737,6 +811,7 @@ async fn grade_for(
                 "",
                 time,
                 memory,
+                lifecycle,
             )
             .await?;
             if let Some(stamp) = result.get("runtime") {
@@ -802,6 +877,7 @@ async fn grade_for(
                 test["input"].as_str().unwrap_or(""),
                 time,
                 memory,
+                lifecycle,
             )
             .await?;
             if let Some(stamp) = result.get("runtime") {
@@ -883,7 +959,9 @@ pub async fn judge(app: &App, payload: &Value) -> anyhow::Result<Value> {
         .as_array()
         .and_then(|values| values.iter().find(|q| q["id"] == key))
         .ok_or_else(|| anyhow::anyhow!("question not found"))?;
-    let mut grade = grade_java(app, question, &answers[key]).await?;
+    let lifecycle = JudgeLifecycle::new(job, lease);
+    let mut grade = grade_for(app, question, &answers[key], false, Some(&lifecycle)).await?;
+    lifecycle.publish(app, 2).await;
     let earned = grade["score"].clone();
     let status = grade["verdict"].clone();
     // A hidden input may have been drawn by the student program. Keep window
