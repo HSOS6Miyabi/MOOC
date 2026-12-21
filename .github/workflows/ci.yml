@@ -1070,6 +1070,7 @@ jobs:
           node tests/embedded_viewport_resize_e2e.cjs
           node tests/discussion_video_height_e2e.cjs
           node tests/question_attachment_video_height_e2e.cjs
+          node tests/mail_preview_height_e2e.cjs
       - name: Verify existing Markdown image upload encoding, retry and cancel
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright

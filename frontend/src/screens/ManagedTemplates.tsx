@@ -1,6 +1,7 @@
 import {usePersistentPageSize} from '../lib/usePersistentPageSize';
 import {PageSizeSelect} from '../components/AdminTableTools';
-import {useEffect,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
+import {EmbeddedHeightGrip,useEmbeddedViewportHeight} from '../components/EmbeddedViewportResize';
 import {request,type ApiRequestPath} from '../lib/api';
 import {Panel,Empty,ErrorMessage} from '../components/ui';
 import Modal from '../components/Modal';
@@ -14,6 +15,13 @@ type Catalog={categories:{key:string;label:string}[];category:string;active_vers
 type Preview={subject:string;plain:string;html:string};
 type Props={family:Family;onDirtyChange:(v:boolean)=>void;onBusyChange:(v:boolean)=>void;canWrite?:boolean;smtpEnabled?:boolean};
 
+function ResizableMailPreview({html}:{html:string}){
+ const target=useRef<HTMLIFrameElement>(null),height=useEmbeddedViewportHeight();
+ return <div className="ai-template-preview-frame">
+  <iframe ref={target} title="邮件预览" sandbox="" srcDoc={html} className="ai-template-preview" style={height.style}/>
+  <EmbeddedHeightGrip target={target} state={height} label="邮件预览高度"/>
+ </div>;
+}
 export default function ManagedTemplates({family,onDirtyChange,onBusyChange,canWrite=true,smtpEnabled}:Props){
  const mail=family==='mail';
  const [pageSize,setPageSize]=usePersistentPageSize('managed-templates-'+family,25,TEMPLATE_PAGE_SIZES);
@@ -105,7 +113,7 @@ export default function ManagedTemplates({family,onDirtyChange,onBusyChange,canW
   {(draft||view||preview)&&<Modal title={dialogTitle} className="ai-management-modal" onDismiss={dismiss}><div className="dialog">
    <div className="section-actions"><h2>{dialogTitle}</h2><button className="secondary" disabled={busy} onClick={dismiss}>{preview?'关闭预览':'关闭'}</button></div>
    <ErrorMessage message={error}/>
-   {preview?<><p className="ai-detail-id"><strong>主题：</strong>{preview.subject}</p><div className="actions"><button className="secondary" onClick={()=>setPlain(!plain)}>{plain?'查看 HTML 邮件':'查看纯文本'}</button></div>{plain?<pre className="ai-template-text">{preview.plain}</pre>:<iframe title="邮件预览" sandbox="" srcDoc={preview.html} className="ai-template-preview"/>}</>:
+   {preview?<><p className="ai-detail-id"><strong>主题：</strong>{preview.subject}</p><div className="actions"><button className="secondary" onClick={()=>setPlain(!plain)}>{plain?'查看 HTML 邮件':'查看纯文本'}</button></div>{plain?<pre className="ai-template-text">{preview.plain}</pre>:<ResizableMailPreview html={preview.html}/>}</>:
     draft?<form onSubmit={e=>{e.preventDefault();if(enable&&!window.confirm('保存并启用此模板？'))return;void act(async()=>{const v=await request<{version:number}>('/admin/templates','POST',{...params,...draft,activate:enable});setDraft(null);setPreview(null);setPage(1);setRefresh(n=>n+1);setNotice('已保存版本 '+v.version+'。');});}}>
      <fieldset className="settings-fields" disabled={busy}>
       <label>模板名称<input required maxLength={100} value={draft.name} onChange={e=>update({name:e.target.value})}/></label>
