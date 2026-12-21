@@ -795,6 +795,12 @@ jobs:
           SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual
         run: |
           node frontend/tests/branding_e2e.cjs
+          node frontend/tests/brand_picker_focus_e2e.cjs
+          for width in 320 390 1440; do
+            for kind in logo favicon; do
+              test -s "$SMARTCOURSE_VISUAL_DIR/brand-picker-focus/$width-$kind-selected.png"
+            done
+          done
           for kind in site-logo-picker favicon-picker sso-logo-picker; do
             for viewport in desktop mobile narrow; do
               test -s "$SMARTCOURSE_VISUAL_DIR/branding/$kind-$viewport.jpg"
