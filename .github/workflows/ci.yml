@@ -1079,6 +1079,12 @@ jobs:
           SC_QUESTION_EVIDENCE: ${{ github.workspace }}/.local/ui-visual/question-uploads
         working-directory: frontend
         run: node tests/question_workflow_e2e.cjs
+      - name: Verify compact teacher starter source toolbar
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual
+        working-directory: frontend
+        run: node tests/starter_source_toolbar_e2e.cjs
       - name: Verify normal code imports and unchanged restricted exam UI
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
