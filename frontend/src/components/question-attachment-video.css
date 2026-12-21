@@ -1,0 +1,7 @@
+/* Only video attachment cards receive a full-width media row. Other attachments keep the compact thumbnail grid. */
+.question-attachment-editor .image-list>div.question-video-attachment{width:min(100%,420px);grid-template-columns:minmax(0,1fr) 36px}
+.question-attachment.question-video-attachment{grid-template-columns:minmax(0,1fr) auto}
+.question-video-preview{grid-column:1/-1;min-width:0;width:100%;max-width:100%}
+.question-video-preview .embedded-video-frame{margin-block:0}
+.question-video-preview .embedded-video-viewport .course-video{width:100%;margin:0;max-height:300px;object-fit:contain}
+.question-video-preview .embedded-video-viewport.embedded-video-custom .course-video{max-height:none}

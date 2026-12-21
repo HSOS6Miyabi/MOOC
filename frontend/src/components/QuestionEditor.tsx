@@ -3,7 +3,7 @@ import {judgeQuestionOffered,languageOf,offeredJudgeTargets,runtimes,template,ty
 import PlainTextArea from "./PlainTextArea";
 import {ErrorMessage} from './VisibleErrors';
 import {DescriptionEditor} from './AssessmentMarkdown';
-import AdaptiveVideo from './AdaptiveVideo';
+import QuestionAttachmentVideo from './QuestionAttachmentVideo';
 import {randomUuid} from '../lib/uuid';
 import {retryAssetMedia} from '../lib/assetMedia';
 import {memo,useContext,useEffect,useId,useRef,useState,type FormEvent,type KeyboardEvent,type ReactNode} from 'react';
@@ -247,8 +247,8 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
    <p className="attachment-limit-hint muted">{effectiveLimit===null?'正在读取上级限制…':`当前每个附件最多 ${effectiveLimit} MiB。图片和视频将自动压缩。`}</p>
    {policy.error&&<div className="actions"><small className="error" role="alert">无法读取附件限制</small><button type="button" className="text-button" onClick={()=>void policy.refetch()}>重试</button></div>}
    {attachments.some(a=>effectiveLimit!==null&&a.size!==undefined&&a.size>effectiveLimit*1024*1024)&&<small className="error" role="alert">现有附件超过当前限制，请移除并重新上传。</small>}
-   {attachments.length>0&&<div className="image-list">{attachments.map(attachment=><div key={attachment.id}>
-    {attachment.media_type.startsWith('image/')?<img crossOrigin="anonymous" onError={event=>retryAssetMedia(event.currentTarget)} src={`/api/v1/assets/${attachment.id}`} alt={attachment.name}/>:attachment.media_type.startsWith('video/')?<AdaptiveVideo className="discussion-video" controls playsInline crossOrigin="anonymous" preload="metadata" src={'/api/v1/assets/'+attachment.id} codec={attachment.codec}/>:<Paperclip size={22}/>}
+   {attachments.length>0&&<div className="image-list">{attachments.map(attachment=><div key={attachment.id} className={attachment.media_type.startsWith('video/')?'question-video-attachment':undefined}>
+    {attachment.media_type.startsWith('image/')?<img crossOrigin="anonymous" onError={event=>retryAssetMedia(event.currentTarget)} src={`/api/v1/assets/${attachment.id}`} alt={attachment.name}/>:attachment.media_type.startsWith('video/')?<QuestionAttachmentVideo src={'/api/v1/assets/'+attachment.id} codec={attachment.codec} name={attachment.name}/>:<Paperclip size={22}/>}
     <span title={attachment.name}>{attachment.name}</span>
     <button type="button" className="icon" aria-label={`移除附件 ${attachment.name}`} disabled={disabled||uploading||dataBusy} onClick={()=>change('attachments',attachments.filter(value=>value.id!==attachment.id))}><X size={14}/></button>
    </div>)}</div>}
