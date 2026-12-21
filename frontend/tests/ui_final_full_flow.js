@@ -1,4 +1,4 @@
-async (sourcePage, capture = async () => {}) => {
+async (sourcePage, capture = async () => {}, captureDiagnostic = async () => {}) => {
   const result = { origin: '', ids: {}, assertions: [], requests: [], viewports: {}, runtimeErrors: [] };
   const check = (name, passed, details = null) => {
     result.assertions.push({ name, passed: Boolean(passed), details });
@@ -1129,8 +1129,61 @@ async (sourcePage, capture = async () => {}) => {
   await renamedDependency.waitFor({state:'visible'});
   check('teacher actually renames the dependency file',await renamedDependency.getAttribute('aria-pressed')==='true');
   const teacherCode = dependencyEditor.locator('.shared-code-editor');
+  // Diagnostics only on the existing 30-second failure. Do not scroll,
+  // retry, click, change selection, or inspect code/content to collect them.
+  async function waitDependencyEditor(stage) {
+    try {
+      await teacherCode.locator('.monaco-editor .view-lines').waitFor({state:'visible',timeout:30000});
+    } catch (originalError) {
+      if (['127.0.0.1','localhost','::1'].includes(new URL(origin).hostname)) {
+        try {
+          const state=await javaQuestionEditor.evaluateAll(questions=>questions.map(question=>{
+            const dependency=question.querySelector('[data-source-kind="dependencies"]');
+            const describe=element=>{
+              if(!element)return null;
+              const rect=element.getBoundingClientRect(),css=getComputedStyle(element);
+              return {x:Math.round(rect.x),y:Math.round(rect.y),w:Math.round(rect.width),h:Math.round(rect.height),
+                clientW:element.clientWidth,clientH:element.clientHeight,display:css.display,visibility:css.visibility,
+                opacity:css.opacity,hidden:element.hidden,ariaHidden:element.getAttribute('aria-hidden')==='true',
+                inViewport:rect.bottom>0&&rect.right>0&&rect.top<innerHeight&&rect.left<innerWidth,
+                visible:rect.width>0&&rect.height>0&&css.visibility!=='hidden'&&css.display!=='none'&&element.getClientRects().length>0};
+            };
+            const buttons=dependency?[...dependency.querySelectorAll('button')]:[];
+            const selectedTabs=[...question.querySelectorAll('[role="tab"]')].filter(t=>t.getAttribute('aria-selected')==='true');
+            const knownButton=(text)=>buttons.filter(b=>(b.textContent||'').trim()===text);
+            const knownFile=knownButton('TeacherMultiplier.java');
+            const editButtons=buttons.filter(b=>(b.textContent||'').includes('编辑源码'));
+            const editors=dependency?[...dependency.querySelectorAll('.shared-code-editor')]:[];
+            return {viewport:{w:innerWidth,h:innerHeight},question:describe(question),
+              judgingTabSelected:selectedTabs.some(t=>(t.textContent||'').trim()==='判题与用例'),
+              starterTabSelected:selectedTabs.some(t=>(t.textContent||'').trim()==='学生代码与样例'),
+              dependency:describe(dependency),knownFilePresent:knownFile.length>0,
+              knownFileSelected:knownFile.some(b=>b.getAttribute('aria-pressed')==='true'),
+              editButtonPresent:editButtons.length>0,editButtonVisible:editButtons.some(b=>describe(b)?.visible),
+              editButtonExpanded:editButtons.some(b=>b.getAttribute('aria-expanded')==='true'),
+              rootCount:editors.length,editors:editors.map(root=>({
+                geometry:describe(root),active:root.getAttribute('data-code-editor-active')==='true',
+                engine:root.getAttribute('data-code-editor-engine')==='monaco'?'monaco':root.getAttribute('data-code-editor-engine')==='codemirror'?'codemirror':'unknown',
+                monaco:[...root.querySelectorAll('.monaco-editor')].map(describe),
+                viewLines:[...root.querySelectorAll('.monaco-editor .view-lines')].map(describe),
+                loadingFallback:[...root.querySelectorAll('.code-loading')].map(describe),
+                loadButtonPresent:[...root.querySelectorAll('button')].some(b=>(b.textContent||'').trim()==='加载代码编辑器'),
+                alertCount:root.querySelectorAll('[role="alert"]').length,
+                busy:root.getAttribute('aria-busy')==='true'
+              })),dependencyAlertCount:dependency?.querySelectorAll('[role="alert"]').length??0,
+              focusInDependency:!!dependency?.contains(document.activeElement)};
+          }));
+          console.log('DEPENDENCY_EDITOR_DIAGNOSTIC '+JSON.stringify({stage,errorType:originalError?.name==='TimeoutError'?'TimeoutError':'OtherError',state}));
+          await captureDiagnostic(teacher,'dependency-editor-'+stage);
+        } catch (diagnosticError) {
+          console.log('DEPENDENCY_EDITOR_DIAGNOSTIC_CAPTURE_UNAVAILABLE '+stage+' '+(diagnosticError?.name==='TimeoutError'?'TimeoutError':'OtherError'));
+        }
+      }
+      throw originalError;
+    }
+  }
   await teacherCode.scrollIntoViewIfNeeded();
-  await teacherCode.locator('.monaco-editor .view-lines').waitFor({state:'visible',timeout:30000});
+  await waitDependencyEditor('after-rename');
   await teacherCode.locator('.monaco-editor .view-lines').click();
   await teacherCode.locator('.monaco-editor textarea.inputarea').focus();
   await teacher.keyboard.press('Control+A');
@@ -1150,7 +1203,7 @@ async (sourcePage, capture = async () => {}) => {
   await javaQuestionEditor.getByRole('tab',{name:'判题与用例',exact:true}).click();
   await dependencyEditor.getByRole('button',{name:/编辑源码/}).click();
   await teacherCode.scrollIntoViewIfNeeded();
-  await teacherCode.locator('.monaco-editor .view-lines').waitFor({state:'visible',timeout:30000});
+  await waitDependencyEditor('after-switch-back');
   await teacher.waitForFunction(()=>document.querySelector('[data-source-kind="dependencies"] .view-lines')?.textContent?.includes('TeacherMultiplier'),null,{timeout:10000});
   check('teacher dependency source persists when switching source groups',true);
   await teacher.getByLabel('发布给学生').check();
