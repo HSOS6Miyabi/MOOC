@@ -17,6 +17,12 @@ const program='// synthetic\r\nvalue = "😀"; BAD value\r\n';
 const publicMessages={java:['not a statement','不是有效的语句'],kotlin:['Expecting an expression','此处应为表达式'],python:['Literal sequence index is outside its exact bounds (raises IndexError if evaluated).','字面量序列的索引超出确定的边界（求值时将抛出 IndexError）。']};
 const quotedUnknown='原文：Unfamiliar upstream provided text.';
 const providers={java:'javac',kotlin:'Kotlin',python:'SmartCourse Python'};
+// Exact messages emitted by Pyright 1.1.414 for synthetic Python syntax errors.
+const pyrightDisplayCases=[
+ [320,'python',false,'light',['Expected indented block','此处需要缩进的代码块'],'Pyright'],
+ [390,'python',false,'dark',['Unexpected indentation','此处不应缩进'],'Pyright'],
+ [1440,'python',false,'light',['Expected expression to the right of "="','等号（=）右侧缺少表达式'],'Pyright','"missingSymbol" is not defined'],
+];
 const newProgram='// synthetic\nvalue = "😀"; HOLD_BAD value\n';
 const entry=[
  "import React from 'react';",
@@ -48,7 +54,7 @@ async function waitFor(fn,label){
  for(let i=0;i<200;i++){const value=fn();if(value)return value;await sleep(35);}
  throw new Error('No synthetic '+label);
 }
-async function flow(browser,origin,width,language,legacy=false,theme='light',messages=publicMessages[language]){
+async function flow(browser,origin,width,language,legacy=false,theme='light',messages=publicMessages[language],provider=providers[language],unknown=quotedUnknown){
  const context=await browser.newContext({viewport:{width,height:900},colorScheme:theme,serviceWorkers:'block'});
  const page=await context.newPage();page.setDefaultTimeout(14000);
  const namesOnPage=new Map([[names[language],{text:program,rev:1}],[other[language],{text:'// synthetic other',rev:1}]]);
@@ -83,8 +89,8 @@ async function flow(browser,origin,width,language,legacy=false,theme='light',mes
     const at=line.indexOf(token);
     if(at<0){send({type:'result',id:m.id,rev:m.rev,data:null});return;}
     const diagnostic={range:{start:{line:1,character:at},end:{line:1,character:at+token.length}},severity:1,
-     message:token==='BAD'?messages[0]:'已过时的合成静态错误',source:providers[language]};
-    const warning={range:{start:{line:1,character:0},end:{line:1,character:5}},severity:2,message:quotedUnknown};
+     message:token==='BAD'?messages[0]:'已过时的合成静态错误',source:provider};
+    const warning={range:{start:{line:1,character:0},end:{line:1,character:5}},severity:2,message:unknown};
     const result={type:'result',id:m.id,rev:m.rev,data:token==='BAD'?[diagnostic,diagnostic,warning]:[diagnostic]};
     if(token==='HOLD_BAD'){held=result;replay=()=>send(result);return;}
     send(result);
@@ -110,7 +116,7 @@ async function flow(browser,origin,width,language,legacy=false,theme='light',mes
   assert.equal(await panel.getByText(messages[1],{exact:true}).count(),1,'duplicate diagnostic not shown');
   await panel.getByText(messages[0],{exact:true}).waitFor();
   assert.equal(await panel.getByText('原文：'+messages[0],{exact:true}).count(),0,'do not prefix the compiler original');
-  assert.equal(await panel.getByText('来源：'+providers[language],{exact:true}).count(),1,'must retain actual upstream source rather than fabricate one');
+  assert.equal(await panel.getByText('来源：'+provider,{exact:true}).count(),1,'must retain actual upstream source rather than fabricate one');
   assert.equal(await panel.getByText('静态诊断',{exact:true}).count(),0);
   if(monaco){
    const sample=await page.evaluate(async()=>{const {staticDiagnosticPresentation}=await import('/src/lib/staticDiagnosticMessages.ts');return [
@@ -122,16 +128,16 @@ async function flow(browser,origin,width,language,legacy=false,theme='light',mes
   assert.equal(await error.getAttribute('aria-label'),'错误（1）');
   await panel.getByText('1 个错误 · 1 个警告',{exact:true}).waitFor();
   await panel.locator('.level-2').getByText('警告',{exact:true}).waitFor();
-  await panel.getByText(quotedUnknown,{exact:true}).waitFor();
-  assert.equal(await panel.locator('li').filter({hasText:'Unfamiliar upstream provided text.'}).locator('.java-static-diagnostic-source').count(),0,'missing provider source must remain unknown');
+  await panel.getByText(unknown,{exact:true}).waitFor();
+  assert.equal(await panel.locator('li').filter({hasText:unknown}).locator('.java-static-diagnostic-source').count(),0,'missing provider source must remain unknown');
   const expected='2:'+(program.split('\r\n')[1].indexOf('BAD')+1);
   await panel.getByText(expected,{exact:true}).waitFor();
   const marker=page.locator(monaco?'.monaco-editor .squiggly-error':'.cm-content .sc-static-diagnostic.level-1');
   await marker.first().waitFor();
   if(!monaco){
    assert.equal(await marker.first().innerText(),'BAD');
-   assert.deepEqual((await marker.first().getAttribute('title')).split('\n'),[messages[1],messages[0],'来源：'+providers[language]]);
-   assert.equal(await page.locator('.cm-content .sc-static-diagnostic.level-2').first().getAttribute('title'),quotedUnknown);
+   assert.deepEqual((await marker.first().getAttribute('title')).split('\n'),[messages[1],messages[0],'来源：'+provider]);
+   assert.equal(await page.locator('.cm-content .sc-static-diagnostic.level-2').first().getAttribute('title'),unknown);
   }
   const metrics=await panel.evaluate(el=>{
    const heading=el.querySelector('.java-static-diagnostics-heading'),title=heading.querySelector('strong'),status=el.querySelector('[role=status]'),message=el.querySelector('.java-static-diagnostic-message'),button=el.querySelector('li button'),close=heading.querySelector('button');
@@ -151,14 +157,22 @@ async function flow(browser,origin,width,language,legacy=false,theme='light',mes
   if(monaco){
    // Monaco draws squiggles in a non-interactive overlay; the actual pointer
    // target is the visible token beneath it, not the decoration layer.
-   const token=page.locator('.monaco-editor .view-lines').getByText('BAD',{exact:true});
-   await token.hover();
+   if(language==='python'){
+    // Python can tokenize the whole run rather than render BAD in its own
+    // DOM span. Move the real pointer to the diagnostic's rendered range.
+    const box=await marker.first().boundingBox();
+    assert(box&&box.width>0&&box.height>0,'visible Python Monaco marker before hover');
+    await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
+   }else{
+    const token=page.locator('.monaco-editor .view-lines').getByText('BAD',{exact:true});
+    await token.hover();
+   }
    const hover=page.locator('.monaco-hover').filter({hasText:messages[1]}).first();
    await hover.waitFor();
    const hoverText=await hover.innerText();
    assert(hoverText.split('\n').some(line=>line.startsWith(messages[0])),'native hover retains original text on its own line');
    assert(!hoverText.includes('原文：'+messages[0]),'native hover does not add a label to the original');
-   assert(hoverText.includes(providers[language]),'native hover retains provider source');
+   assert(hoverText.includes(provider),'native hover retains provider source');
    await hover.getByText('java.util.Arrays — synthetic symbol documentation',{exact:true}).waitFor();
    assert(!((await hover.innerText()).includes('静态诊断')),'redundant source badge in native Monaco hover');
    if(screenshots)await page.screenshot({path:path.join(screenshots,`${width}-${theme}-${language}-hover.png`)});
@@ -202,6 +216,8 @@ async function flow(browser,origin,width,language,legacy=false,theme='light',mes
   await server.listen();
   const origin='http://127.0.0.1:'+server.httpServer.address().port;
   browser=await chromium.launch({headless:true,executablePath:process.env.SMARTCOURSE_CHROMIUM_EXECUTABLE});
-  for(const args of [[1440,'java',false,'light'],[1440,'java',false,'dark',["';' expected",'缺少分号（;）']],[390,'python',false,'light'],[390,'python',false,'dark'],[320,'kotlin',false,'light'],[320,'kotlin',false,'dark'],[390,'java',true]])await flow(browser,origin,...args);
+  const originalCases=[[1440,'java',false,'light'],[1440,'java',false,'dark',["';' expected",'缺少分号（;）']],[390,'python',false,'light'],[390,'python',false,'dark'],[320,'kotlin',false,'light'],[320,'kotlin',false,'dark'],[390,'java',true]];
+  const cases=process.env.SMARTCOURSE_PYRIGHT_PRESENTATION_ONLY==='1'?pyrightDisplayCases:[...originalCases,...pyrightDisplayCases];
+  for(const args of cases)await flow(browser,origin,...args);
  }finally{if(browser)await browser.close();await server.close();if(path.dirname(path.resolve(cacheDir))===path.resolve(os.tmpdir())&&path.basename(cacheDir).startsWith('sc-static-diagnostics-vite-'))fs.rmSync(cacheDir,{recursive:true,force:true});}
 })().catch(error=>{console.error(error.stack||error);process.exitCode=1;});
