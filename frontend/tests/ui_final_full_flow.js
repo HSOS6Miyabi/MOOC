@@ -751,13 +751,20 @@ async (sourcePage, capture = async () => {}, captureDiagnostic = async () => {},
     const observed=await verifyEncodedBytes(await outputResponse.body());
     check('independent ffprobe sees 640x360 VP9 in the actual output bytes',
       observed.codec==='vp9'&&observed.width===640&&observed.height===360,observed);
-    await teacher.locator('.course-author-conditions summary').click();
-    await teacher.getByLabel('最低阅读秒数').fill('0');
+    const videoConditions=teacher.locator('.course-author-conditions');
+    await videoConditions.locator('summary').click();
+    const videoCompletion=videoConditions.getByLabel('完成观看比例（%）',{exact:true});
+    await videoCompletion.waitFor({state:'visible'});
+    check('a single uploaded video uses the default 90% viewing condition, not reading seconds',
+      await videoCompletion.inputValue()==='90' &&
+      await videoConditions.getByLabel('最低阅读秒数',{exact:true}).count()===0);
     const itemPromise=teacher.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname==='/api/v1/collections/'+result.ids.resourceCollectionId+'/items');
     await teacher.getByRole('button',{name:'保存内容',exact:true}).click();
     const itemResponse=await itemPromise,item=await itemResponse.json();
-    check('the teacher saves the encoded output instead of the input or trial asset',itemResponse.ok()&&Boolean(item.id)&&
-      itemResponse.request().postDataJSON().blocks.some(value=>value.kind==='video'&&value.asset_id===job.asset_id));
+    const savedVideo=itemResponse.request().postDataJSON();
+    check('the teacher saves the encoded output and its viewing condition, not the input or a trial',
+      itemResponse.ok()&&Boolean(item.id)&&savedVideo.completion_ratio===0.9&&
+      savedVideo.blocks.some(value=>value.kind==='video'&&value.asset_id===job.asset_id));
     result.ids.videoChain={source:original.id,output:job.asset_id,job:job.job_id,item:item.id};
   }
 
