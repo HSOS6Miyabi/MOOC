@@ -51,6 +51,15 @@ async function scenario(browser,base,w,role){
   }else await page.goto(base+'/tests/code_editor_mock.html?attempt=1');
   const workspace=role==='course'?page.locator('[data-block-kind="code"]'):page.locator('.java-file-workspace').filter({has:page.getByRole('button',{name:'Main.java',exact:true})}).first();
   const settings=workspace.getByRole('button',{name:'编辑器设置',exact:true});
+  const more=role==='course'?workspace.getByRole('button',{name:'更多代码工具',exact:true}):null;
+  const folded=!!more&&w<768;
+  if(folded){
+   await more.waitFor();
+   assert.equal(await more.getAttribute('aria-expanded'),'false');
+   assert.equal(await settings.isVisible(),false);
+   await more.press('Enter');
+   assert.equal(await more.getAttribute('aria-expanded'),'true');
+  }else if(more)assert.equal(await more.isVisible(),false);
   await settings.press('Enter');
   const box=page.getByRole('dialog',{name:'编辑器设置',exact:true});await box.waitFor();
   await box.getByText('快捷键提示',{exact:true}).press('Enter');
@@ -61,6 +70,17 @@ async function scenario(browser,base,w,role){
   assert(copy.includes('语言服务可用、光标位于函数调用内时显示'));
   await page.keyboard.press('Escape');await box.waitFor({state:'hidden'});
   assert(await hasFocus(settings));
+  if(folded){
+   assert.equal(await more.getAttribute('aria-expanded'),'true');
+   await page.keyboard.press('Escape');
+   assert(await hasFocus(more));
+   assert.equal(await more.getAttribute('aria-expanded'),'false');
+   await more.tap();
+   await settings.waitFor();
+   await page.keyboard.press('Escape');
+   assert(await hasFocus(more));
+   assert.equal(await more.getAttribute('aria-expanded'),'false');
+  }
   if(role!=='readonly'){
    const editor=workspace.locator(w<768?'.cm-content':'textarea.inputarea');
    await editor.waitFor({state:'attached'});await editor.focus();
