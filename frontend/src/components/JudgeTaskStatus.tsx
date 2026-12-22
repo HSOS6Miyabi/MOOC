@@ -1,5 +1,6 @@
 import JavaWindow from './JavaWindow';
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useId,useRef,useState} from 'react';
+import {useJudgeProgressOverlay} from './JudgeProgressOverlay';
 import {ApiError,request} from '../lib/api';
 import {ErrorMessage} from './ui';
 
@@ -7,6 +8,13 @@ import {connectJobEvents,judgeProgress,terminalJob as terminal,watchJobStatus} f
 
 export default function JudgeTaskStatus({id,attemptId,onChange}:{id:string;attemptId?:string;onChange:()=>void}){
  const [job,setJob]=useState<any>(null),[error,setError]=useState(''),[revision,setRevision]=useState(0),[busy,setBusy]=useState(false),[unavailable,setUnavailable]=useState(false);
+ const toastSource=useId();
+ const [activeJob,setActiveJob]=useState<string>();
+ const knownProgress=job?judgeProgress(job.status,job.judge_phase,job.kind):null;
+ const presentationId=id+':'+revision;
+ useJudgeProgressOverlay(toastSource,activeJob===presentationId?presentationId:undefined,'自动判题',
+  unavailable?'unavailable':knownProgress?.phase??'checking',
+  unavailable?'暂时无法读取任务状态':knownProgress?.phase==='finished'?'判题已结束，可查看评分结果':knownProgress?.label??'正在读取任务状态');
  const change=useRef(onChange);
  change.current=onChange;
  useEffect(()=>{
@@ -18,6 +26,7 @@ export default function JudgeTaskStatus({id,attemptId,onChange}:{id:string;attem
    onValue:value=>{
     setJob(value);setError('');setUnavailable(false);
     if(terminal(value.status))change.current();
+    else if(value.status==='queued'||value.status==='running')setActiveJob(presentationId);
    },
    onUnavailable:error=>{setError((error as Error).message);setUnavailable(true);},
    permanentError:error=>error instanceof ApiError&&[401,403,404,410,423,428].includes(error.status)

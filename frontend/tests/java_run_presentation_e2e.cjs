@@ -1,6 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {chromium}=require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE||'playwright');
+const {judgeProgressFixture,checkJudgeProgressOverlay}=require('./judge_progress_overlay_scenarios.cjs');
 const firstSample='sample-1\n'+'input line\n'.repeat(90);
 const samples=Array.from({length:4},(_,i)=>({input:'sample-'+(i+1)+'\n'+'input line\n'.repeat(90),expected:'expected-'+(i+1)+'\n'+'output line\n'.repeat(90)}));
 const timestamp='2026-12-19T06:00:00+00:00';
@@ -346,7 +347,8 @@ async function main(){
  const cacheDir=fs.mkdtempSync(path.join(os.tmpdir(),'smartcourse-run-layout-vite-'));
  const artifactDir=path.resolve(process.env.SMARTCOURSE_EDITOR_ARTIFACT_DIR||cacheDir);
  fs.mkdirSync(artifactDir,{recursive:true});
- const vite=await createServer({configFile:false,root:path.resolve(__dirname,'..'),cacheDir,plugins:[react()],
+ const judgeProgress=judgeProgressFixture();
+ const vite=await createServer({configFile:false,root:path.resolve(__dirname,'..'),cacheDir,plugins:[judgeProgress.plugin,react()],
   optimizeDeps:{entries:['tests/code_editor_mock.html','tests/java_run_layout_mock.html']},server:{host:'127.0.0.1',port:0,hmr:false}});
  let browser;
  try{
@@ -360,6 +362,7 @@ async function main(){
   console.log('PASS normal/secure import controls on desktop and both mobile widths');
   await teacher(browser,base,1440,'junit',artifactDir);console.log('PASS teacher desktop JUnit history and fresh run');
   await teacher(browser,base,390,'stdio',artifactDir);
+  for(const width of [1440,320,390])await checkJudgeProgressOverlay(browser,base,width,artifactDir,judgeProgress.streams);
   console.log('PASS 4 real browser scenarios: ordered student mains and sample actions, teacher JUnit/stdio history, edits, fresh run, and visible error. Artifacts: '+artifactDir);
  }finally{if(browser)await browser.close();await vite.close();}
 }

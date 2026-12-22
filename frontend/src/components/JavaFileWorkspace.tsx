@@ -12,6 +12,8 @@ import {enterEditorFocus, focusEditorText, hasEditorPopup} from './editorFocusMo
 
 export type JavaFile={name:string;content:string;language?:string};
 import {EditorSession,type EditorScope} from '../lib/editorSession';
+import {useJudgeProgressFocusHost} from './JudgeProgressOverlay';
+
 type Props={
  navigationView?:{selected:string;positions:Map<string,number>};
  history?:CodeHistoryConfig;
@@ -56,6 +58,7 @@ export default memo(function JavaFileWorkspace({navigationView,history,historyDi
  const workspace=useRef<HTMLDivElement>(null),stage=useRef<HTMLDivElement>(null);
  const [focusMode,setFocusMode]=useState(false),[focusHeight,setFocusHeight]=useState<number>();
  const hasFile=!!file,focused=focusMode&&active&&hasFile;
+ useJudgeProgressFocusHost(workspace,focused);
  const [feedbackVisible,setFeedbackVisible]=useState(false);
  const hasFeedback=!!editorFeedback;
  useLayoutEffect(()=>{
