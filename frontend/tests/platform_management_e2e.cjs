@@ -37,6 +37,100 @@ async function open(role){
  return {page,context,errors};
 }
 async function tab(page,name){await page.getByRole('tab',{name,exact:true}).click();}
+async function checkScheduledRefresh(p,refreshTasks,scheduledRow,sample){
+ const schedulePath='**/api/v1/admin/scheduled-tasks';
+ const routes=[],arrivals=[];
+ const firstReady=new Promise(resolve=>arrivals.push(resolve));
+ const replacementReady=new Promise(resolve=>arrivals.push(resolve));
+ const holdScheduleRequest=route=>new Promise(done=>{
+  const held={route,done,handled:false};
+  routes.push(held);arrivals[routes.length-1]?.(held);
+ });
+ async function respond(held,json,aborted=false){
+  if(held.handled)return;
+  held.handled=true;
+  try{await held.route.fulfill({json});}
+  catch(error){if(!aborted)throw error;}
+  finally{held.done();}
+ }
+ const capture=await p.evaluateHandle(()=>{
+  const type='smartcourse-site-updated';
+  const event=()=>new CustomEvent(type,{detail:{topic:'admin_scheduler'}});
+  const deliver=window.dispatchEvent;
+  let deferred=0,replayed=0;
+  const hold=function(e){
+   if(e.type!==type||e.detail?.topic!=='admin_scheduler')return deliver.call(this,e);
+   deferred++;return true;
+  };
+  // Defer only the dispatch for this topic during the unchanged-data scenario.
+  // The stream and all other topics remain live; release reconciles pending changes.
+  window.dispatchEvent=hold;
+  return {
+   pending:()=>deferred,
+   bufferFixtureBurst:()=>{
+    const before=deferred;
+    window.dispatchEvent(event());window.dispatchEvent(event());
+    return deferred-before;
+   },
+   replayOnce:()=>{
+    if(!deferred||replayed)return replayed;
+    deferred=0;replayed++;
+    deliver.call(window,event());
+    return replayed;
+   },
+   release:()=>{
+    if(window.dispatchEvent===hold)window.dispatchEvent=deliver;
+    if(deferred)deliver.call(window,event());
+   },
+  };
+ });
+ const responseWith=enabled=>({...sample,items:sample.items.map(t=>
+  t.task_key==='storage_snapshot'?{...t,enabled}:t)});
+ try{
+  await p.route(schedulePath,holdScheduleRequest);
+  const firstRequest=p.waitForRequest(schedulePath);
+  await refreshTasks.click();
+  const [started,previous]=await Promise.all([firstRequest,firstReady]);
+  await refreshTasks.click();
+  await p.waitForTimeout(5250);
+  const deferred=await capture.evaluate(state=>state.pending());
+  check(routes.length===1,'manual refresh and idle time share the pending schedule request (requests='+
+   routes.length+', deferred scheduling notifications='+deferred+')');
+
+  const buffered=await capture.evaluate(state=>state.bufferFixtureBurst());
+  check(buffered===2&&routes.length===1,'two explicit scheduling inputs are buffered without starting more requests (events='+
+   buffered+', requests='+routes.length+')');
+  const nextRequest=p.waitForRequest(schedulePath);
+  const cancelled=p.waitForEvent('requestfailed',{predicate:request=>request===started});
+  check(await capture.evaluate(state=>state.replayOnce())===1,'the burst of scheduler invalidations is replayed once');
+  const [replacement,interrupted]=await Promise.all([replacementReady,cancelled,nextRequest]);
+  check(interrupted.failure()?.errorText?.includes('ABORTED')&&routes.length===2,
+   'scheduler invalidation cancels the first request and starts exactly one replacement (requests='+routes.length+
+   ', cancellation='+JSON.stringify(interrupted.failure())+')');
+  await refreshTasks.click();
+  check(routes.length===2,'manual refresh also shares the in-flight replacement (requests='+routes.length+')');
+  const response=p.waitForResponse(r=>r.request()===replacement.route.request());
+  await respond(replacement,responseWith(false));await response;
+  const updated=scheduledRow.getByRole('button',{name:'恢复',exact:true});
+  await updated.waitFor();
+  await respond(previous,responseWith(true),true);
+  check(await updated.isVisible()&&await scheduledRow.getByRole('button',{name:'暂停',exact:true}).count()===0&&routes.length===2,
+   'the abandoned response never overwrites the replacement and no additional refresh is issued');
+ }finally{
+  await Promise.allSettled(routes.filter(held=>!held.handled).map(async held=>{
+   held.handled=true;
+   try{await held.route.abort();}
+   finally{held.done();}
+  }));
+  await p.unroute(schedulePath,holdScheduleRequest);
+  await capture.evaluate(state=>state.release());
+  await capture.dispose();
+ }
+ await refreshTasks.click();
+ const source=sample.items.find(t=>t.task_key==='storage_snapshot');
+ await scheduledRow.getByRole('button',{name:source.enabled?'暂停':'恢复',exact:true}).waitFor();
+}
+
 async function checkDiscussionPagination(page){
  const prefix='讨论分页 '+suffix+' ';
  const path='/api/v1/classes/'+classId+'/comments';
@@ -517,34 +611,14 @@ async function main(){
  await p.getByRole('button',{name:'批量修改优先级',exact:true}).click();
  await p.getByText('已修改 21 个任务的优先级。',{exact:true}).waitFor();
  check(sql("SELECT count(*) FROM jobs WHERE priority=7 AND id IN ('"+jobIds.join("','")+"')")==='21','bulk priority persists for selected jobs across pages');
+ const initialSchedule=p.waitForResponse(r=>r.request().method()==='GET'&&
+  new URL(r.url()).pathname==='/api/v1/admin/scheduled-tasks'&&r.ok());
  await tab(p,'定时任务管理');
  const tasks=p.getByRole('region',{name:'系统定时任务',exact:true});
  const scheduledRow=tasks.getByRole('row').filter({hasText:'存储容量统计'});
  await scheduledRow.getByRole('button',{name:'暂停',exact:true}).waitFor();
  const refreshTasks=p.getByRole('button',{name:'刷新',exact:true}).first();
- const schedulePath='**/api/v1/admin/scheduled-tasks';
- let listRequests=0,releaseResponse;
- const responseReady=new Promise(resolve=>{releaseResponse=resolve;});
- const pendingRoutes=[];
- const holdScheduleRequest=route=>{
-  listRequests++;
-  const forwarded=responseReady.then(()=>route.continue());
-  pendingRoutes.push(forwarded);
-  return forwarded;
- };
- await p.route(schedulePath,holdScheduleRequest);
- try{
-  const firstRequest=p.waitForRequest(schedulePath);
-  await refreshTasks.click();
-  await firstRequest;
-  await refreshTasks.click();
-  await p.waitForTimeout(5250);
-  check(listRequests===1,'manual refresh and polling share the pending schedule request');
- }finally{
-  releaseResponse();
-  await Promise.all(pendingRoutes);
-  await p.unroute(schedulePath,holdScheduleRequest);
- }
+ await checkScheduledRefresh(p,refreshTasks,scheduledRow,await (await initialSchedule).json());
  await scheduledRow.getByRole('button',{name:'暂停',exact:true}).click();
  await scheduledRow.getByRole('button',{name:'恢复',exact:true}).waitFor();
  check(await scheduledRow.getByRole('button',{name:'立即执行',exact:true}).isDisabled(),'paused task cannot request immediate execution');
