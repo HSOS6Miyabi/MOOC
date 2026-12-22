@@ -1,3 +1,4 @@
+import {useJudgeProgressOverlay} from './JudgeProgressOverlay';
 import {withRequestTimeout} from '../lib/requestTimeout';
 import {randomUuid} from '../lib/uuid';
 import {languageOf,runtimes,template} from './programming';
@@ -41,6 +42,7 @@ export default memo(function JavaAnswer({navigationView,attemptId,semanticEnable
   return()=>{runRequest.current?.abort();runRequest.current=null;pendingRun.current=null;runInFlight.current=false;};
  },[attemptId,question.id]);
  const progressId=useId(),toolbarRunButton=useRef<HTMLButtonElement>(null);
+ const [runNumber,setRunNumber]=useState(0);
  const [resumeBusy,setResumeBusy]=useState(false);
  const [historical,setHistorical]=useState<{source:string;updatedAt?:string}|null>(null);
  const previous=trialRevision!==undefined?storedTrial(attemptId,question.id):null;
@@ -124,6 +126,7 @@ export default memo(function JavaAnswer({navigationView,attemptId,semanticEnable
  async function run(input=stdin,expected:string|null=null,origin:'editor'|'external'='external'){
   if(!allowRun||readOnly||runInFlight.current||resumeInFlight.current||importRequest.current||pendingRun.current||job)return;
   runInFlight.current=true;
+  setRunNumber(sequence=>sequence+1);
   setError('');setStatusUnavailable(false);setHistorical(null);setResult(null);setRunProgress(null);setRunFailure(false);
   setFeedbackDismissed(false);setEditorInitiated(origin==='editor');setExpectedSample(expected);if(input!==stdin)setStdin(input);setBusy(true);
   let handedOff=false;
@@ -215,6 +218,7 @@ export default memo(function JavaAnswer({navigationView,attemptId,semanticEnable
   runProgress?.phase??(busy?'submitting':job?'checking':result&&!historical?'finished':'idle');
  const phaseLabel=runRecovery?(busy?'正在核对原运行请求':runRecovery==='check'?'暂时无法确认是否已提交运行':'尚未查到原运行请求'):statusUnavailable?'暂时无法读取运行状态':failed?(resultLabel||(runProgress?.terminal?runProgress.label:'运行未完成')):
   runProgress?.label??(busy?'正在提交运行请求':job?'已收到运行编号，正在查询状态':result&&!historical?'已取得运行结果':'');
+ useJudgeProgressOverlay(progressId,runNumber&&!historical?String(runNumber):undefined,'代码运行',phase,phaseLabel);
  const Icon=phase==='failed'||phase==='cancelled'||phase==='unavailable'?TriangleAlert:phase==='finished'?Check:
   phase==='queued'?Clock3:phase==='idle'?Play:LoaderCircle;
  const toolbarRun=allowRun&&<><button type="button" ref={toolbarRunButton} className="java-toolbar-run" aria-label={runLabel} title={runLabel+(phaseLabel?' · '+phaseLabel:'')}
