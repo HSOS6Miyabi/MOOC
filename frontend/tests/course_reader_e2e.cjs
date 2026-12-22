@@ -314,6 +314,54 @@ async function checkLegacyImageAuthorization(browser){
  }
  console.log('Legacy images: managed-only unscoped/restricted, no pending image, fresh resource denied, fresh course allowed, rejection fails closed.');
 }
+async function checkReturnCollectionFocus(browser){
+ for(const width of [320,390,1440])for(const view of ['single-auto','multi-explicit','owner','integrated','without-focus']){
+  if(view==='without-focus'&&width!==390)continue;
+  const ctx=await browser.newContext({viewport:{width,height:900},serviceWorkers:'block'});
+  const teacher=view==='owner',classId='completion-'+view,prefix='/api/v1/classes/'+classId;
+  const collection=(id,name,kind='course')=>({id,name,kind,published:true,allow_download:false,description:'',owner_id:'fixture-teacher'});
+  const first=collection('focus-first','甲合成课程'),second=collection('focus-second','乙合成课程'),resource=collection('focus-resource','合成资料','resource');
+  const single=view==='single-auto',integrated=view==='integrated',sets=single?[first,resource]:[first,second,resource],target=single?first:second;
+  const reads=[],writes=[],external=[],errors=[];
+  try{
+   const page=await ctx.newPage();page.on('pageerror',error=>errors.push(error.message));
+   await page.route('**/*',route=>{
+    const req=route.request(),url=new URL(req.url()),p=url.pathname,j=json=>route.fulfill({json});
+    if(url.origin!==origin){external.push(url.origin);return route.abort();}
+    if(!p.startsWith('/api/'))return route.continue();
+    if(req.method()!=='GET'){writes.push(p);return route.fulfill({status:405,json:{}});}
+    if(p===prefix+'/features')return j({modules:[{id:'content',enabled:true}]});
+    if(p===prefix)return j({id:classId,name:'隔离课程班',description:'',owner_id:teacher?'reader-a':'fixture-teacher',my_role:teacher?'teacher':'student',archived:false});
+    if(p===prefix+'/collections'||p==='/api/v1/collections')return j({items:sets});
+    if(p===prefix+'/progress')return j({items:[]});
+    const set=sets.find(set=>p==='/api/v1/collections/'+set.id+'/items');
+    if(set){assert.equal(url.searchParams.get('class_id'),classId);reads.push(set.id);return j({items:[]});}
+    return route.fulfill({status:404,json:{message:'synthetic unused endpoint'}});
+   });
+   await page.goto(origin+'/tests/course_reader_fixture.html?completion-context='+view);
+   const normalEntry=page.locator('.class-card').filter({hasText:target.name}),mergedEntry=page.getByRole('button',{name:'进入课程集 '+target.name,exact:true});
+   const entry=integrated?mergedEntry:normalEntry;
+   if(integrated)await page.getByRole('button',{name:'整合显示课程集',exact:true}).click();
+   if(!single){await entry.waitFor();await entry.focus();await page.keyboard.press('Enter');}
+   const back=page.getByRole('button',{name:'← 全部集合',exact:true});
+   const contentTab=page.getByRole('tab',{name:'课程与资料',exact:true});
+   await back.waitFor();
+   if(view==='without-focus'){await contentTab.focus();await back.dispatchEvent('click');}
+   else{await back.focus();await page.keyboard.press('Enter');}
+   await entry.waitFor();await back.waitFor({state:'detached'});
+   if(integrated)for(const set of [first,second])await page.getByRole('region',{name:set.name,exact:true}).getByText('暂无课程章节',{exact:true}).waitFor();
+   const finalTarget=view==='without-focus'?contentTab:entry;
+   await page.waitForFunction(el=>document.activeElement===el,await finalTarget.elementHandle());
+   const dataCard=page.locator('.class-card').filter({hasText:resource.name});await dataCard.waitFor();
+   assert.equal(await page.getByRole('heading',{name:'创建课程专属集合',exact:true}).count(),teacher?1:0);
+   assert.deepEqual(reads.sort(),integrated?[first.id,first.id,second.id,second.id,second.id].sort():[target.id],
+    'focus, auto-open and leaving must not add course reads beyond the existing rendering path');
+   assert.deepEqual(writes,[]);assert.deepEqual(external,[]);assert.deepEqual(errors,[]);
+   console.log('PASS classroom return focus',width,view);
+  }finally{await ctx.close();}
+ }
+}
+
 async function checkCompletionByClassroomRole(browser){
  const ctx=await browser.newContext({viewport:{width:390,height:829},isMobile:true,hasTouch:true,serviceWorkers:'block'});
  const sameViewer='reader-a',collection={id:'completion-collection',name:'合成完成课程',kind:'course',published:true,allow_download:false,description:'',owner_id:'teacher'};
@@ -385,5 +433,5 @@ async function checkCompletionByClassroomRole(browser){
 }
 (async()=>{
  const browser=await chromium.launch({headless:true,executablePath:process.env.SMARTCOURSE_CHROMIUM||undefined});
- try{await checkCompletionByClassroomRole(browser);if(process.env.SMARTCOURSE_READER_COMPLETION_ONLY!=='1'){await run(browser,false);await run(browser,true);await checkImages(browser);await checkLegacyImageAuthorization(browser);}}finally{await browser.close();}
+ try{await checkCompletionByClassroomRole(browser);await checkReturnCollectionFocus(browser);if(process.env.SMARTCOURSE_READER_COMPLETION_ONLY!=='1'){await run(browser,false);await run(browser,true);await checkImages(browser);await checkLegacyImageAuthorization(browser);}}finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

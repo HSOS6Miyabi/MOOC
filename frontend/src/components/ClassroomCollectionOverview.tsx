@@ -1,4 +1,4 @@
-import {useEffect,useState} from 'react';
+import {useEffect,useState,type Ref} from 'react';
 import {BookOpen} from 'lucide-react';
 import {request,type Collection,type Course} from '../lib/api';
 import CourseCollectionNavigation from './CourseCollectionNavigation';
@@ -6,7 +6,7 @@ import {UserIdentity} from './UserAvatar';
 import {Empty,ErrorMessage,Panel} from './ui';
 
 type Props={
- classId:string;collections:readonly Collection[];loaded:boolean;integrated:boolean;
+ classId:string;collections:readonly Collection[];loaded:boolean;integrated:boolean;overviewRef?:Ref<HTMLDivElement>;
  onIntegratedChange:(value:boolean)=>void;onOpen:(collection:Collection,item?:Course)=>void;
 };
 
@@ -23,22 +23,22 @@ function MergedCourseIndex({classId,collection,onOpen}:Pick<Props,'classId'|'onO
  },[classId,collection.id,revision]);
  return <section className="panel" aria-label={collection.name} style={{gridColumn:'1 / -1'}}>
   <div className="section-actions"><h2>{collection.name}</h2><button type="button" className="secondary"
-   aria-label={'进入课程集 '+collection.name} onClick={()=>onOpen(collection)}>进入课程集</button></div>
+   data-collection-entry={collection.id} aria-label={'进入课程集 '+collection.name} onClick={()=>onOpen(collection)}>进入课程集</button></div>
   {error?<><ErrorMessage message={error}/><button type="button" className="secondary" onClick={()=>retry(n=>n+1)}>重新读取课程章节</button></>:
    <CourseCollectionNavigation kind="course" items={items} loading={loading} onSelect={item=>onOpen(collection,item)} onDirectoryChange={()=>false}/>}
  </section>;
 }
 
-export default function ClassroomCollectionOverview({classId,collections,loaded,integrated,onIntegratedChange,onOpen}:Props){
+export default function ClassroomCollectionOverview({classId,collections,loaded,integrated,overviewRef,onIntegratedChange,onOpen}:Props){
  // Both modes retain the existing collection order and leave resource groups separate.
  const canIntegrate=collections.filter(c=>c.kind==='course').length>1;
  const merge=integrated&&canIntegrate;
  return <>{canIntegrate&&<div className="section-actions">
   <button type="button" className="secondary" aria-pressed={merge} onClick={()=>onIntegratedChange(!merge)}>整合显示课程集</button>
  </div>}
- <div className="grid classroom-grid">{collections.map(collection=>merge&&collection.kind==='course'?
+ <div className="grid classroom-grid" aria-label="课程与资料集合" role="region" tabIndex={-1} ref={overviewRef}>{collections.map(collection=>merge&&collection.kind==='course'?
   <MergedCourseIndex key={collection.id} classId={classId} collection={collection} onOpen={onOpen}/>:
-  <button type="button" key={collection.id} className="class-card" onClick={()=>onOpen(collection)}>
+  <button type="button" key={collection.id} className="class-card" data-collection-entry={collection.id} onClick={()=>onOpen(collection)}>
    <div className="card-body"><BookOpen color="#2563eb"/><h2>{collection.name}</h2>
     <span className="muted">{collection.exclusive_class_id?'课程专属 · 随教学班回收':'共享集合'}</span><p>{collection.description}</p>
     {collection.owner_name&&<UserIdentity className="class-owner" name={collection.owner_name}
