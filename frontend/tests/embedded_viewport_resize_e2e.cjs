@@ -22,18 +22,62 @@ async function dragHeight(page,ctx,grip,touch){
  }
 }
 
+// Observe the real fixture trip through the application's response body. A
+// browser task (not the fake timer) follows the client's receive microtasks, so
+// the next tick cannot overtake a real, still-pending learning request.
+function installLearningResponseBarrier(){
+ const pending=new Set(),fetch=window.fetch.bind(window);
+ const task=()=>new Promise(resolve=>{
+  const channel=new MessageChannel();
+  channel.port1.onmessage=()=>{channel.port1.close();channel.port2.close();resolve();};
+  channel.port2.postMessage(null);
+ });
+ window.fetch=(input,options)=>{
+  const url=new URL(input instanceof Request?input.url:input,location.href);
+  const target=url.origin===location.origin&&(
+   url.pathname==='/api/v1/classes/height-class/items/height-activity/learning'||
+   (url.pathname==='/api/v1/classes/height-class/progress'&&url.searchParams.get('item_id')==='height-activity')
+  );
+  if(!target)return fetch(input,options);
+  let settle;
+  const complete=new Promise(resolve=>{settle=resolve;});
+  pending.add(complete);
+  const finish=()=>{void task().then(()=>{pending.delete(complete);settle();});};
+  return fetch(input,options).then(response=>{
+   if(!response.ok){finish();return response;}
+   const read=response.json.bind(response);
+   response.json=()=>{const parsed=read();void parsed.then(finish,finish);return parsed;};
+   return response;
+  },error=>{finish();throw error;});
+ };
+ window.__drainFixtureLearning=async()=>{
+  await task();
+  while(pending.size)await Promise.all([...pending]);
+ };
+}
+
 async function checkReadingActivity(browser,origin,activity,trackProgress){
  const context=await browser.newContext({viewport:{width:320,height:740}});
  try{
   const page=await context.newPage();
   await page.bringToFront();await page.clock.install({time:new Date('2026-07-01T12:00:00Z')});
+  await page.addInitScript(installLearningResponseBarrier);
   const startReads=activity.reads,startEvents=activity.events.length;
   await page.goto(origin+'/tests/embedded_viewport_resize_fixture.html?activity=1'+(trackProgress?'':'&untracked=1'));
   const area=page.getByRole('region',{name:'正文阅读区：合成阅读活动'}),grip=page.getByRole('separator',{name:'调整正文阅读区高度：合成阅读活动'});
   await grip.press('Home');await area.evaluate(e=>e.scrollIntoView({block:'center'}));
   assert.ok(Math.abs(await pixels(area)-180)<=2);assert.ok(await page.evaluate(()=>document.hasFocus()));
-  for(let i=0;trackProgress&&activity.events.length===startEvents&&i<30;i++)await new Promise(r=>setTimeout(r,100));
-  const idle=async()=>{await page.clock.runFor(150000);return activity.events.length;};
+  const drain=()=>page.evaluate(()=>window.__drainFixtureLearning());
+  await drain();
+  // Run and drain at every existing 15s cadence, not in one 150s burst.
+  // If a previous send is still in flight LearningEvents skips that flush and
+  // retains its accrued seconds. Those must not shift into a negative sample.
+  const tick=async ms=>{await page.clock.runFor(ms);await drain();};
+  const idle=async()=>{
+   await drain();
+   for(let i=0;i<10;i++)await tick(15000);
+   return activity.events.length;
+  };
   const scrollUntil=async(check)=>{
    for(let n=0;n<24;n++){if(await check())return;await new Promise(r=>setTimeout(r,80));}
    assert.fail('real wheel did not move its intended scroll surface');
@@ -41,13 +85,27 @@ async function checkReadingActivity(browser,origin,activity,trackProgress){
   const wheelInside=async()=>{
    const box=await area.boundingBox(),x=box.x+box.width/2,y=box.y+box.height/2;
    assert.ok(await page.evaluate(([x,y])=>!!document.elementFromPoint(x,y)?.closest('.embedded-text-custom'),[x,y]));
-   const before=await area.evaluate(el=>el.scrollTop),outer=await page.evaluate(()=>scrollY);
+   const before=await area.evaluate(el=>{
+    const observation={settled:false,events:[]};window.__fixtureReaderWheel=observation;
+    const scroll=e=>{if(e.isTrusted)observation.events.push({focus:document.hasFocus(),visibility:document.visibilityState});};
+    el.addEventListener('scroll',scroll);
+    el.addEventListener('scrollend',e=>{
+     el.removeEventListener('scroll',scroll);observation.settled=e.isTrusted;
+    },{once:true});
+    return el.scrollTop;
+   }),outer=await page.evaluate(()=>scrollY);
    await page.mouse.move(x,y);await page.mouse.wheel(0,240);
-   await scrollUntil(async()=>await area.evaluate(el=>el.scrollTop)>before+100);
+   // Measuring scrollTop alone can see compositor movement before the app's
+   // scroll event; keep the supplied focus/visibility state through scrollend.
+   await page.waitForFunction(()=>window.__fixtureReaderWheel.settled,undefined,{polling:50,timeout:4000});
+   assert.ok(await area.evaluate(el=>el.scrollTop)>before+100,'real wheel moved the prose');
    assert.equal(await page.evaluate(()=>scrollY),outer,'wheel stayed inside prose');
+   const events=await page.evaluate(()=>window.__fixtureReaderWheel.events);
+   assert.ok(events.length>0,'reader received native scroll events');
+   return events;
   };
   const advance=async start=>{
-   await page.clock.runFor(18100);
+   await tick(15000);await tick(3100);
    return activity.events.slice(start).map(e=>e.active_seconds);
   };
   const innerStart=await idle();
@@ -74,8 +132,10 @@ async function checkReadingActivity(browser,origin,activity,trackProgress){
     configurable:true,...(key==='hasFocus'?{value:()=>value}:{get:()=>value}),
    }),[property,override]);
    try{
-    await wheelInside();
-    await page.clock.runFor(5000);
+    const events=await wheelInside();
+    assert.ok(events.every(e=>property==='hasFocus'?e.focus===false:e.visibility==='hidden'),
+     property+' remained inactive for every native scroll event');
+    await tick(5000);
    }finally{
     await page.evaluate(key=>delete document[key],property);
    }
