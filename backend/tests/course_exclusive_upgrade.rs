@@ -5,6 +5,7 @@ use uuid::Uuid;
 
 static FINAL: Migrator = sqlx::migrate!("./migrations");
 const EXCLUSIVE: i64 = 20_261_221_220_400;
+const ORDINARY_ATTACHMENTS: i64 = 20_261_222_070_100;
 type LedgerRow = (
     i64,
     bool,
@@ -108,21 +109,20 @@ async fn course_exclusive_old_shared_records_preserved() -> anyhow::Result<()> {
         sqlx::query_as("SELECT version,success,checksum,description,execution_time,installed_on FROM _sqlx_migrations ORDER BY version")
             .fetch_all(&pool)
             .await?;
-    assert_eq!(ledger_after.len(), 91);
-    assert_eq!(ledger_after.len(), ledger_before.len() + 1);
+    assert_eq!(ledger_after.len(), 92);
+    assert_eq!(ledger_after.len(), ledger_before.len() + 2);
     let retained: Vec<_> = ledger_after
         .iter()
-        .filter(|row| row.0 != EXCLUSIVE)
+        .filter(|row| !matches!(row.0, EXCLUSIVE | ORDINARY_ATTACHMENTS))
         .cloned()
         .collect();
     assert_eq!(retained, ledger_before);
-    assert_eq!(
-        ledger_after
-            .iter()
-            .filter(|row| row.0 == EXCLUSIVE && row.1)
-            .count(),
-        1
-    );
+    let additions: Vec<_> = ledger_after
+        .iter()
+        .filter(|row| matches!(row.0, EXCLUSIVE | ORDINARY_ATTACHMENTS))
+        .map(|row| (row.0, row.1))
+        .collect();
+    assert_eq!(additions, [(EXCLUSIVE, true), (ORDINARY_ATTACHMENTS, true)]);
     FINAL.run(&pool).await?;
     assert_eq!(snapshot(&pool, true).await?, before);
     let repeated: Vec<LedgerRow> =

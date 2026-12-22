@@ -10,11 +10,12 @@ const HISTORICAL_FRESH: &str = "sc_ci_email_historical_fresh";
 const UPGRADE: &str = "sc_ci_email_upgrade";
 const CURRENT_UPGRADE: &str = "sc_ci_email_current_upgrade";
 const DEPLOYED_UPGRADE: &str = "sc_ci_email_deployed_upgrade";
-const COMBINED_ADDITIONS: [i64; 4] = [
+const COMBINED_ADDITIONS: [i64; 5] = [
     20_261_221_032_200,
     20_261_221_032_300,
     20_261_221_043_301,
     20_261_221_220_400,
+    20_261_222_070_100,
 ];
 // Exact migration manifest from pre-product master 691502dbb2e6f70f50db45e738212bd7037747c4.
 const CURRENT_VERSIONS: &[i64] = &[
@@ -196,7 +197,7 @@ async fn combine_after_deployed(pool: &PgPool, actor: Uuid) -> anyhow::Result<()
     anyhow::ensure!(old.len() == 87, "expected exact deployed 87-row ledger");
     FINAL.run(pool).await?;
     let updated = ledger_rows(pool).await?;
-    anyhow::ensure!(updated.len() == 91, "expected complete 91-row ledger");
+    anyhow::ensure!(updated.len() == 92, "expected complete 92-row ledger");
     let retained: Vec<_> = updated
         .iter()
         .filter(|row| old.iter().any(|previous| previous.0 == row.0))

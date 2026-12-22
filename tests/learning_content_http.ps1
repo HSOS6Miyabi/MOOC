@@ -180,9 +180,12 @@ $imageAId = [guid]::NewGuid().ToString()
 $imageBId = [guid]::NewGuid().ToString()
 $downloadAssetId = [guid]::NewGuid().ToString()
 $downloadAssetFile = "download-permission-$suffix.txt"
+$ordinaryFile = "ordinary-attachment-$suffix.txt"
+$ordinaryBody = "ORDINARY_COURSE_ATTACHMENT_FIXTURE_2026"
 $projectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $storageRoot = Join-Path $projectRoot '.local/storage-core'
 $downloadAssetPath = Join-Path $storageRoot $downloadAssetFile
+$ordinaryFilePath = Join-Path $storageRoot $ordinaryFile
 New-Item -ItemType Directory -Force -Path $storageRoot | Out-Null
 [System.IO.File]::WriteAllText($downloadAssetPath, 'DOWNLOAD_PERMISSION_FIXTURE_2026', [System.Text.UTF8Encoding]::new($false))
 $teacherName = "it-learning-teacher-$suffix"
@@ -337,10 +340,14 @@ COMMIT;
     $bp = "/api/v1/collections/$blockCollectionId"
     $zip = [guid]::NewGuid().ToString()
     $vtt = [guid]::NewGuid().ToString()
+    $ordinaryAsset = [guid]::NewGuid().ToString()
+    [System.IO.File]::WriteAllText($ordinaryFilePath, $ordinaryBody, [System.Text.UTF8Encoding]::new($false))
+    $ordinarySize = [System.Text.Encoding]::UTF8.GetByteCount($ordinaryBody)
     Invoke-DbSql -Sql @"
 INSERT INTO assets(id,owner_id,name,path,media_type,size) VALUES
 ('$zip','$teacherId','structured-fixture.zip','structured-fixture-$suffix.zip','application/zip',1),
-('$vtt','$teacherId','structured-fixture.vtt','structured-fixture-$suffix.vtt','text/vtt',1);
+('$vtt','$teacherId','structured-fixture.vtt','structured-fixture-$suffix.vtt','text/vtt',1),
+('$ordinaryAsset','$teacherId','ordinary-attachment.txt','$ordinaryFile','text/plain',$ordinarySize);
 "@ | Out-Null
     $m1 = @{id=[guid]::NewGuid().ToString();kind='markdown';markdown='## Intro';html='<script>do not trust</script>'}
     $imageMarkup = 'Conclusion ![Diagram](https://images.example.com/diagram.png)'
@@ -351,13 +358,18 @@ INSERT INTO assets(id,owner_id,name,path,media_type,size) VALUES
         @{name='src/Main.java';content='// synthetic example, never executed';language='java'},
         @{name='sources.txt';content='unchanged second file'}
     )}
-    $blocks = @($m1,$bv,$bc,$bd,$m2)
+    $attachment = @{id=[guid]::NewGuid().ToString();kind='attachment';asset_id=$ordinaryAsset;title='合成课程附件'}
+    $blocks = @($m1,$bv,$bc,$bd,$m2,$attachment)
     Assert-Status (Invoke-Api -Method POST -Path "$bp/items" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{title='Empty blocks';blocks=@()}) 400 'explicit empty is not legacy mode'
     Assert-Status (Invoke-Api -Method POST -Path "$bp/items" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{title='Explicit null on create';kind='content';body_markdown='Legacy text';blocks=$null}) 400 'only the PATCH round trip of an existing legacy row accepts explicit null'
-    $newBlocks = Invoke-Api -Method POST -Path "$bp/items" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{title='All four block types';blocks=$blocks}
-    Assert-Status $newBlocks 200 'teacher saves all four types, repeated Markdown, and multiple code files'
+    $newBlocks = Invoke-Api -Method POST -Path "$bp/items" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{title='All five block types';blocks=$blocks}
+    Assert-Status $newBlocks 200 'teacher saves five types, repeated Markdown, and multiple code files'
     $blockItemId = [string]$newBlocks.Json.id
     $bi = "$bp/items/$blockItemId"
+    $ordinaryDownload = "/api/v1/assets/$ordinaryAsset`?proxy=1"
+    Assert-True ((Invoke-DbSql -Sql "SELECT count(*) FROM item_block_assets WHERE item_id='$blockItemId' AND asset_id='$ordinaryAsset'") -eq '1') 'a non-primary attachment has one typed relation'
+    $wrongAttachment = @{id=$attachment.id;kind='attachment';asset_id=$vtt}
+    Assert-Status (Invoke-Api -Method POST -Path "$bp/items" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{title='Subtitle is not an ordinary attachment';blocks=@($wrongAttachment)}) 400 'attachment does not inherit inline subtitle delivery'
     $got = @((Invoke-Api -Method GET -Path "$bp/items" -Cookie $teacherCookie).Json.items | Where-Object {$_.id -eq $blockItemId})[0]
     Assert-True ((@($got.blocks | ForEach-Object {$_.id}) -join ',') -eq (@($blocks | ForEach-Object {$_.id}) -join ',')) 'block IDs and order round trip'
     Assert-True ($got.blocks[0].html.Contains('<h2>Intro</h2>') -and -not $got.blocks[0].html.Contains('do not trust')) 'Markdown HTML is server-derived'
@@ -375,6 +387,7 @@ INSERT INTO assets(id,owner_id,name,path,media_type,size) VALUES
     $mp = "/api/v1/assets/$zip/metadata"
     Assert-Status (Invoke-Api -Method GET -Path $studentItems -Cookie $studentACookie) 403 'draft is hidden from student'
     Assert-Status (Invoke-Api -Method GET -Path $mp -Cookie $studentACookie) 403 'draft secondary asset is not public'
+    Assert-Status (Invoke-Api -Method GET -Path $ordinaryDownload -Cookie $studentACookie) 403 'student cannot download the ordinary attachment before publication'
     Assert-Status (Invoke-Api -Method PATCH -Path $bp -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{published=$true}) 200 'teacher publishes the structured course'
     Assert-Status (Invoke-Api -Method GET -Path $studentItems -Cookie $studentACookie) 200 'eligible student reads published content'
     $selectedItems = "$studentItems&item_id=$blockItemId"
@@ -394,6 +407,13 @@ INSERT INTO assets(id,owner_id,name,path,media_type,size) VALUES
     Assert-Status (Invoke-Api -Method PATCH -Path $bi -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{deleted=$false}) 200 'teacher restores item for revision tests'
     Assert-Status (Invoke-Api -Method GET -Path $mp -Cookie $studentACookie) 200 'eligible student reads non-primary asset metadata'
     Assert-Status (Invoke-Api -Method GET -Path $mp -Cookie $outsiderCookie) 403 'outsider cannot read a published secondary attachment'
+    Assert-Status (Invoke-Api -Method POST -Path "/api/v1/classes/$classId/collections" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{collection_id=$blockCollectionId;allow_download=$false}) 200 'teacher turns off original downloads for structured course'
+    Assert-Status (Invoke-Api -Method GET -Path $ordinaryDownload -Cookie $studentACookie) 403 'ordinary attachment respects disabled original downloads'
+    Assert-Status (Invoke-Api -Method POST -Path "/api/v1/classes/$classId/collections" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{collection_id=$blockCollectionId;allow_download=$true}) 200 'teacher restores structured course original downloads'
+    $ordinaryRead = Invoke-Api -Method GET -Path $ordinaryDownload -Cookie $studentACookie
+    Assert-Status $ordinaryRead 200 'active member downloads the ordinary file through the existing asset gate'
+    Assert-True ($ordinaryRead.Text -ceq $ordinaryBody) 'download returns the original synthetic text'
+    Assert-Status (Invoke-Api -Method GET -Path $ordinaryDownload -Cookie $outsiderCookie) 403 'ordinary attachment does not change publication or class scope'
     Assert-Status (Invoke-Api -Method PATCH -Path $bi -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{expected_content_revision=$got.content_revision;blocks=@($bc,$m2,$bv,$m1)}) 200 'teacher reorders and removes a document'
     Assert-Status (Invoke-Api -Method PATCH -Path $bi -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{expected_content_revision=$got.content_revision;blocks=$blocks}) 409 'stale update cannot overwrite order'
     Assert-Status (Invoke-Api -Method PATCH -Path $bi -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{title='Old client draft';body_markdown='Must not erase structured data'}) 400 'old client cannot erase blocks'
@@ -403,6 +423,8 @@ INSERT INTO assets(id,owner_id,name,path,media_type,size) VALUES
     $afterNull = @((Invoke-Api -Method GET -Path "$bp/items" -Cookie $teacherCookie).Json.items | Where-Object {$_.id -eq $blockItemId})[0]
     Assert-True (($afterNull.content_revision -eq $beforeNull.content_revision) -and ((ConvertTo-Json -InputObject $afterNull.blocks -Depth 30 -Compress) -ceq (ConvertTo-Json -InputObject $beforeNull.blocks -Depth 30 -Compress))) 'rejected null leaves the structured revision and full array unchanged'
     Assert-Status (Invoke-Api -Method GET -Path $mp -Cookie $studentACookie) 403 'removed doc is not granted to student by history'
+    Assert-Status (Invoke-Api -Method GET -Path $ordinaryDownload -Cookie $studentACookie) 403 'removed ordinary file is not granted to student by history'
+    Assert-True ((Invoke-DbSql -Sql "SELECT count(*) FROM item_revision_block_assets WHERE item_id='$blockItemId' AND revision=$($got.content_revision) AND asset_id='$ordinaryAsset'") -eq '1') 'ordinary attachment remains referenced by its historical revision'
     $bh = Invoke-Api -Method GET -Path "$bi/revisions" -Cookie $teacherCookie
     Assert-Status $bh 200 'teacher reads immutable structured history'
     $br = @($bh.Json.items | Where-Object {$_.revision -eq $got.content_revision})[0]
@@ -1197,6 +1219,9 @@ SELECT concat_ws('|','remaining_test_collections',count(*)::text) FROM collectio
     }
     if (Test-Path -LiteralPath $downloadAssetPath) {
         Remove-Item -LiteralPath $downloadAssetPath -Force
+    }
+    if (Test-Path -LiteralPath $ordinaryFilePath) {
+        Remove-Item -LiteralPath $ordinaryFilePath -Force
     }
     $script:HttpClient.Dispose()
 }
