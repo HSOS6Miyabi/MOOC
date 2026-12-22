@@ -1,4 +1,4 @@
-async (sourcePage, capture = async () => {}, captureDiagnostic = async () => {}) => {
+async (sourcePage, capture = async () => {}, captureDiagnostic = async () => {}, verifyEncodedBytes) => {
   const result = { origin: '', ids: {}, assertions: [], requests: [], viewports: {}, runtimeErrors: [] };
   const check = (name, passed, details = null) => {
     result.assertions.push({ name, passed: Boolean(passed), details });
@@ -81,6 +81,7 @@ async (sourcePage, capture = async () => {}, captureDiagnostic = async () => {})
   const resourceName = `UI Replay Resources ${suffix}`;
   const resourceItemName = `UI Replay Resource Note ${suffix}`;
   const pdfTitle = `UI Replay PDF ${suffix}`;
+  const videoTitle = `UI Replay Real Video ${suffix}`;
   const resourceComment = `UI replay resource ${suffix}: this note is visible after joining the class.`;
   const homeworkName = `UI Replay Homework ${suffix}`;
   const labName = `UI Replay Lab ${suffix}`;
@@ -629,6 +630,90 @@ async (sourcePage, capture = async () => {}, captureDiagnostic = async () => {})
     savedPdfBlocks.some(block=>block.kind==='document'&&block.asset_id===pdfUpload.id),
     { uploadStatus: pdfUploadResponse.status(), pdfUpload, itemStatus: pdfItemResponse.status() });
 
+
+  if (config.realVideoFixturePath) {
+    check('real media fixture is restricted to a disposable loopback class', new URL(origin).origin === 'http://localhost:5174' &&
+      /^it-ui-e2e-teacher-[a-f0-9]{8}$/.test(config.users.teacher.username) &&
+      /^it-ui-e2e-student-[a-f0-9]{8}$/.test(config.users.student.username) &&
+      typeof verifyEncodedBytes === 'function');
+    await teacher.getByRole('button', { name: '添加内容', exact: true }).click();
+    await courseAuthorTitle.fill(videoTitle);
+    await teacher.getByRole('button', { name: '添加视频', exact: true }).click();
+    const block=teacher.locator('.course-block-card[data-block-kind="video"]');
+    await block.getByRole('button',{name:'选择视频文件',exact:true}).click();
+    await block.locator('input[type=file]').setInputFiles(config.realVideoFixturePath);
+    await block.getByRole('checkbox',{name:'优化视频编码',exact:true}).check();
+    await block.getByLabel('编码位置',{exact:true}).selectOption('server');
+    await block.getByLabel('编码器',{exact:true}).selectOption('libvpx-vp9',{timeout:45000});
+    await block.getByLabel('CRF 质量参数',{exact:true}).fill('30');
+    await block.getByLabel('编码速度与努力程度').selectOption('5');
+    const isEncode=url=>url.origin===origin&&/^\/api\/v1\/assets\/[^/]+\/encode$/.test(url.pathname);
+    const isUpload=url=>url.origin===origin&&/^\/api\/v1\/(?:assets|(?:storage\/)?uploads\/[^/]+\/complete)$/.test(url.pathname);
+    let releaseEncode, markEncode;
+    const authorGate=new Promise(resolve=>{releaseEncode=resolve;});
+    const reachedEncode=new Promise(resolve=>{markEncode=resolve;});
+    const holdEncode=async route=>{
+      if(route.request().method()==='POST'){markEncode(new URL(route.request().url()).pathname);await authorGate;}
+      await route.continue();
+    };
+    await teacher.route(isEncode,holdEncode);
+    const uploadPromise=teacher.waitForResponse(r=>r.request().method()==='POST'&&isUpload(new URL(r.url())),{timeout:40000});
+    const encodePromise=teacher.waitForResponse(r=>r.request().method()==='POST'&&isEncode(new URL(r.url())),{timeout:90000});
+    // Attach handlers now so an earlier assertion/timeout cannot leave a rejected promise unhandled.
+    uploadPromise.catch(()=>{});encodePromise.catch(()=>{});
+    let original;
+    try{
+      await block.getByRole('button',{name:'上传视频',exact:true}).click();
+      const reply=await uploadPromise;
+      original=await reply.json();
+      check('real upload completes and yields source asset A',reply.ok()&&Boolean(original.id)&&/^video\//.test(original.media_type),{status:reply.status(),source:original.id});
+      // Completion of the encode response cannot satisfy this gate: a response without
+      // the paused request means interception was missed. Its timeout still bounds the wait.
+      const heldPath=await Promise.race([reachedEncode,encodePromise.then(()=>null)]);
+      check('the browser is holding the real encode request for source A',heldPath==='/api/v1/assets/'+original.id+'/encode');
+      await block.getByRole('progressbar',{name:'视频处理进度'}).and(block.locator('progress[value="100"]')).waitFor({timeout:5000});
+      check('uploaded bytes do not mean the output video is ready',
+        await block.getByRole('progressbar',{name:'视频处理进度'}).getAttribute('value')==='100' &&
+        await block.getByRole('button',{name:'处理中…',exact:true}).isDisabled() &&
+        await teacher.getByRole('button',{name:'保存内容',exact:true}).isDisabled() &&
+        await block.locator('.course-block-asset').count()===0);
+    }finally{releaseEncode();await teacher.unroute(isEncode,holdEncode);}
+    const encodeResponse=await encodePromise,job=await encodeResponse.json(),options=encodeResponse.request().postDataJSON();
+    check('the original uploaded asset enters full real VP9 worker queue',
+      encodeResponse.ok()&&new URL(encodeResponse.url()).pathname==='/api/v1/assets/'+original.id+'/encode' &&
+      options.encoder==='libvpx-vp9'&&options.sample_seconds==null&&Boolean(job.job_id)&&Boolean(job.asset_id)&&job.asset_id!==original.id,
+      {status:encodeResponse.status(),source:original.id,output:job.asset_id,job:job.job_id});
+    await block.getByText(/视频已上传|编码结果不小于原文件，请选择最终版本/).first().waitFor({timeout:120000});
+    const choose=block.getByRole('button',{name:'采用优化版本',exact:true});
+    if(await choose.isVisible())await choose.click();
+    const assetPath='/api/v1/assets/'+job.asset_id;
+    const jobResponse=await teacher.request.get(origin+'/api/v1/jobs/'+job.job_id);
+    const status=await jobResponse.json();
+    const metadataResponse=await teacher.request.get(origin+assetPath+'/metadata');
+    const metadata=await metadataResponse.json();
+    check('real server worker reports completed and a distinct ready VP9 output',
+      jobResponse.ok()&&status.id===job.job_id&&status.kind==='video'&&status.status==='completed'&&
+      status.result?.asset_id===job.asset_id&&status.result?.sample_seconds==null&&Number(status.result?.size)>0&&
+      String(status.log).includes('video start encoder=libvpx-vp9 sample_seconds=full') &&
+      String(status.log).includes('video completed size=')&&metadataResponse.ok()&&metadata.id===job.asset_id&&
+      metadata.state==='ready'&&metadata.media_type==='video/webm'&&metadata.metadata?.codec==='vp9'&&
+      metadata.metadata?.source_asset_id===original.id,
+      {status:status.status,assetId:metadata.id,state:metadata.state,codec:metadata.metadata?.codec});
+    const outputResponse=await teacher.request.get(origin+assetPath);
+    check('real encoded bytes are returned',outputResponse.ok());
+    const observed=await verifyEncodedBytes(await outputResponse.body());
+    check('independent ffprobe sees 640x360 VP9 in the actual output bytes',
+      observed.codec==='vp9'&&observed.width===640&&observed.height===360,observed);
+    await teacher.locator('.course-author-conditions summary').click();
+    await teacher.getByLabel('最低阅读秒数').fill('0');
+    const itemPromise=teacher.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname==='/api/v1/collections/'+result.ids.resourceCollectionId+'/items');
+    await teacher.getByRole('button',{name:'保存内容',exact:true}).click();
+    const itemResponse=await itemPromise,item=await itemResponse.json();
+    check('the teacher saves the encoded output instead of the input or trial asset',itemResponse.ok()&&Boolean(item.id)&&
+      itemResponse.request().postDataJSON().blocks.some(value=>value.kind==='video'&&value.asset_id===job.asset_id));
+    result.ids.videoChain={source:original.id,output:job.asset_id,job:job.job_id,item:item.id};
+  }
+
   const resourcePublishPromise = teacher.waitForResponse(response => response.request().method() === 'PATCH' && new URL(response.url()).pathname === `/api/v1/collections/${result.ids.resourceCollectionId}`);
   await teacher.getByRole('button', { name: '发布集合' }).click();
   const resourcePublishResponse = await resourcePublishPromise;
@@ -866,6 +951,50 @@ async (sourcePage, capture = async () => {}, captureDiagnostic = async () => {})
   await capture(student, '18-lesson-discussion');
   await student.getByRole('button', { name: '← 全部集合' }).click();
   await student.getByRole('button', { name: new RegExp(resourceName) }).click();
+
+
+  if(result.ids.videoChain){
+    const state=await contexts.student.storageState();
+    const reopened=await browser.newContext({viewport:{width:1440,height:900},storageState:{cookies:state.cookies,origins:[]},serviceWorkers:'block'});
+    try{
+      const reader=await reopened.newPage();
+      await reader.goto(lessonRoute);
+      await reader.getByRole('button',{name:'← 全部集合'}).click();
+      await reader.getByRole('button',{name:new RegExp(resourceName)}).click();
+      await reader.getByRole('button',{name:videoTitle,exact:true}).click();
+      await reader.waitForURL(url=>url.searchParams.get('class')===result.ids.classId&&url.searchParams.get('item')===result.ids.videoChain.item);
+      const firstRoute=reader.url();
+      const identityReply=await reader.request.get(origin+'/api/v1/me');
+      const identity=await identityReply.json();
+      check('fresh media-reader context belongs to the synthetic student',
+        identityReply.ok()&&identity.user?.platform_role==='student'&&identity.user?.username===config.users.student.username);
+      const play=async label=>{
+        const video=reader.locator('.published-course-block video.course-video').first();
+        await video.waitFor({timeout:15000});
+        const start=await video.evaluate(v=>{
+          v.muted=true;
+          const initial=v.currentTime;
+          v.play().catch(()=>{}); // playback itself, not this Promise, is the proof
+          return initial;
+        });
+        const handle=await video.elementHandle();
+        await reader.waitForFunction(({v,startAt})=>v.readyState>=2&&!v.paused&&!v.seeking&&v.currentTime-startAt>.2,
+          {v:handle,startAt:start},{timeout:12000});
+        const actual=await video.evaluate(v=>{
+          const result={src:v.currentSrc,width:v.videoWidth,height:v.videoHeight,time:v.currentTime};
+          v.pause();return result;
+        });
+        await handle.dispose();
+        check(label,new URL(actual.src).origin===origin && new URL(actual.src).pathname==='/api/v1/assets/'+result.ids.videoChain.output &&
+          actual.width===640&&actual.height===360&&actual.time-start>.2,{path:new URL(actual.src).pathname,width:actual.width,height:actual.height});
+      };
+      await play('a fresh student context plays the same published VP9 output');
+      await reader.reload({waitUntil:'domcontentloaded'});
+      await reader.waitForURL(firstRoute);
+      await play('student reload restores the same item and plays the same encoded asset without manual navigation');
+      result.videoChainReopen={directUrl:true};
+    }finally{await reopened.close();}
+  }
 
   await student.getByRole('button', { name: pdfTitle }).click();
   await student.waitForFunction(() => document.querySelector('input[aria-label="文档页码"]')?.getAttribute('max') === '2', null, { timeout: 15000 });

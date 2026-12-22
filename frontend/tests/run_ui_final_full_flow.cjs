@@ -58,6 +58,38 @@ async function main() {
     throw new Error('UI session config is missing an origin or role sessions.');
   }
 
+
+  let videoFixtureDirectory;
+  const cleanVideoFixture=()=>{
+    if(!videoFixtureDirectory)return;
+    for (const name of ['synthetic-source.mp4','actual-encoded-output.webm']) { const file=path.join(videoFixtureDirectory,name);if(fs.existsSync(file))fs.unlinkSync(file); }
+    fs.rmdirSync(videoFixtureDirectory);
+  };
+  const probe=filename=>JSON.parse(execFileSync('ffprobe',['-v','error','-select_streams','v:0','-show_entries','stream=codec_name,width,height','-of','json',filename],{encoding:'utf8'})).streams[0];
+  if (process.env.SMARTCOURSE_REAL_VIDEO_CHAIN === '1') {
+    if (new URL(config.origin).origin !== 'http://localhost:5174' ||
+        !/^it-ui-e2e-teacher-[a-f0-9]{8}$/.test(config.users.teacher.username) ||
+        !/^it-ui-e2e-student-[a-f0-9]{8}$/.test(config.users.student.username) ||
+        process.env.SMARTCOURSE_DISPOSABLE_MEDIA_WORKER !== '1') {
+      throw new Error('Real video chain requires dedicated disposable DB/storage, a real same-store media worker and scoped loopback synthetic identities.');
+    }
+    // Fail before browser/state changes if fixture tools are unavailable.
+    execFileSync('ffmpeg',['-version'],{stdio:'ignore'});
+    execFileSync('ffprobe',['-version'],{stdio:'ignore'});
+    videoFixtureDirectory=fs.mkdtempSync(path.join(os.tmpdir(),'sc-real-video-'));
+    config.realVideoFixturePath=path.join(videoFixtureDirectory,'synthetic-source.mp4');
+    execFileSync('ffmpeg',['-hide_banner','-loglevel','error','-f','lavfi','-i','testsrc2=size=640x360:rate=24:duration=8','-c:v','mpeg4','-q:v','5',config.realVideoFixturePath],{stdio:'ignore'});
+    if(probe(config.realVideoFixturePath)?.codec_name!=='mpeg4')throw new Error('Synthetic input must be MPEG4, distinct from the target VP9.');
+  } else {
+    delete config.realVideoFixturePath;
+  }
+  const verifyEncodedBytes=videoFixtureDirectory ? bytes=>{
+    const encoded=path.join(videoFixtureDirectory,'actual-encoded-output.webm');
+    fs.writeFileSync(encoded,bytes,{flag:'wx'});
+    const {codec_name,width,height}=probe(encoded);
+    return {codec:codec_name,width,height};
+  } : undefined;
+
   const { chromium } = loadPlaywright();
   const browser = await chromium.launch({ headless: true, executablePath: findChromiumExecutable() });
   let result;
@@ -83,7 +115,7 @@ async function main() {
       });
       console.log('DEPENDENCY_EDITOR_DIAGNOSTIC_SCREENSHOT '+name+'.png');
     };
-    result = await runFlow(page, createCapture('workflow'), captureDiagnostic);
+    result = await runFlow(page, createCapture('workflow'), captureDiagnostic, verifyEncodedBytes);
     if (result && result.passed) {
       execFileSync('pwsh', [
         '-NoProfile', '-NonInteractive', '-File', path.join(__dirname, 'setup_ui_final_e2e.ps1'),
@@ -94,6 +126,7 @@ async function main() {
     failure = error;
   } finally {
     await browser.close();
+    cleanVideoFixture();
   }
 
   const report = failure
