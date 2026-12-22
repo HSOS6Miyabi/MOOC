@@ -164,7 +164,12 @@ async function main(){
    const code=label(cards,'code');
    await code.getByRole('button',{name:'新建文件',exact:true}).click();
    await code.getByLabel('文件名',{exact:true}).fill('helper/Example.py');
-   await code.getByRole('button',{name:'确认文件名',exact:true}).click();
+   await code.getByRole('button',{name:'创建',exact:true}).click();
+   const helperTab=code.getByRole('button',{name:'helper/Example.py',exact:true});
+   await code.getByRole('button',{name:'编辑器设置',exact:true}).waitFor();
+   await helperTab.press('F2');
+   await code.getByLabel('文件名',{exact:true}).press('Escape');
+   await page.waitForFunction(()=>document.activeElement?.textContent?.trim()==='helper/Example.py');
    await code.getByLabel('入口文件（可选）').selectOption('helper/Example.py');
    const editor=code.locator('.cm-content, .monaco-editor textarea.inputarea, .monaco-editor .native-edit-context').first();
    await editor.waitFor({state:'visible'});
