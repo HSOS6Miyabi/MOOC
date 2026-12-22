@@ -112,4 +112,4 @@ async function main(){
   await new Promise(resolve=>server.close(resolve));
  }
 }
-main().catch(error=>{console.error(error);process.exitCode=1;});
+main().then(()=>require('./session_lifecycle_e2e.cjs').main()).catch(error=>{console.error(error);process.exitCode=1;});
