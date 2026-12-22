@@ -4,6 +4,7 @@
 .question-runtime-file>div{flex:1 1 160px;min-width:0;overflow-wrap:anywhere}
 .question-runtime-file small{display:block}
 .question-runtime-file button{min-height:44px;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.question-runtime-retry{min-height:44px;min-width:44px;max-width:100%;white-space:normal}
 @media(max-width:480px){.question-runtime-file button{width:100%;justify-content:flex-start}}
 .java-import-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0}
 .java-import-actions .muted{margin:0;overflow-wrap:anywhere;min-width:0}

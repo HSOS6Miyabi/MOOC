@@ -1163,7 +1163,9 @@ jobs:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
           SC_QUESTION_EVIDENCE: ${{ github.workspace }}/.local/ui-visual/question-uploads
         working-directory: frontend
-        run: node tests/question_workflow_e2e.cjs
+        run: |
+          node tests/question_workflow_e2e.cjs
+          node tests/runtime_data_roundtrip_e2e.cjs
       - name: Verify compact teacher starter source toolbar
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
