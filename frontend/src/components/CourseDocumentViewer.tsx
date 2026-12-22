@@ -1,5 +1,6 @@
 import {lazy,Suspense} from 'react';
 import './pdf-viewer.css';
+import {powerpointPresentationAction} from './PowerPointPresentation';
 
 const PdfViewer=lazy(()=>import('./PdfViewer'));
 
@@ -30,10 +31,10 @@ export default function CourseDocumentViewer({src,title,kind='office',previewSrc
  const original=safeDocumentUrl(downloadUrl);
  return <div className="course-document-viewer">
   {preview?<Suspense fallback={<p role="status">正在加载文档查看器…</p>}>
-   <PdfViewer url={preview} title={title}/>
+   <PdfViewer url={preview} title={title} downloadUrl={original} presentationAction={kind==='ppt'||kind==='pdf'?powerpointPresentationAction:undefined}/>
   </Suspense>:<section className="upload-box course-document-fallback" aria-label={title+'文档预览状态'}>
    <p className="muted">{kind==='pdf'?'暂无可用的 PDF 预览。':'此 Office 文件尚无可用的 PDF 预览，不能在这里翻页或缩放。'}</p>
   </section>}
-  {original&&<a className="text-button course-document-original" href={original} target="_blank" rel="noopener noreferrer">打开原文件</a>}
+  {!preview&&original&&<a className="text-button course-document-original" href={original} target="_blank" rel="noopener noreferrer">打开原文件</a>}
  </div>;
 }

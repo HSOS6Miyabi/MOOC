@@ -201,8 +201,13 @@ async function main(){
    const gripBox=await grip.boundingBox();
    assert.ok(gripBox.width>=44&&gripBox.height>=(width===1440?24:44));
    const zoom=pdfView.getByRole('combobox',{name:'文档缩放'}),input=pdfView.getByRole('spinbutton',{name:'文档页码'});
+   const more=pdfView.getByRole('button',{name:'更多文档工具',exact:true});
+   const close=pdfView.getByRole('button',{name:'关闭文档工具',exact:true});
+   async function openZoom(){if(!await zoom.isVisible())await more.click();}
+   async function closeTools(){if(await close.isVisible())await close.click();}
+   async function openTool(name){if(await more.isVisible())await more.click();await pdfView.getByRole('button',{name,exact:true}).click();}
    await input.fill('2');await input.press('Enter');
-   await zoom.selectOption('1.25');
+   await openZoom();await zoom.selectOption('1.25');await closeTools();
    const originalNode=await area.elementHandle();
    const anchor=await area.evaluate(e=>e.scrollTop);assert.ok(anchor>0,'page two anchor');
    await grip.focus();await grip.press('Home');
@@ -211,7 +216,7 @@ async function main(){
    assert.ok(Math.abs(await pixels(area)-212)<=2);
    await dragHeight(page,ctx,grip,width!==1440);
    assert.ok(Math.abs(await pixels(area)-276)<=3,'pointer/touch drag expands PDF');
-   assert.equal(await input.inputValue(),'2');assert.equal(await zoom.inputValue(),'1.25');
+   assert.equal(await input.inputValue(),'2');await openZoom();assert.equal(await zoom.inputValue(),'1.25');await closeTools();
    assert.equal(await area.evaluate((e,old)=>e===old,originalNode),true,'resizing does not remount PDF viewport');
    await grip.press('End');
    const maximum=Number(await grip.getAttribute('aria-valuemax'));
@@ -222,12 +227,14 @@ async function main(){
    const pptArea=ppt.getByRole('region',{name:'文档阅读区'}),pptGrip=ppt.getByRole('separator',{name:'调整文档阅读区高度'});
    await pptGrip.press('Home');assert.ok(Math.abs(await pptArea.evaluate(e=>e.getBoundingClientRect().height)-180)<=2);
    assert.equal(await area.evaluate(e=>e.style.height),'','PPT and PDF height state independent');await pptGrip.press('Enter');
-   await pdfView.getByLabel('全文搜索').fill('SmartCourse PDF.js Second Page Check');
+   await openTool('全文搜索');
+   await pdfView.getByRole('searchbox',{name:'全文搜索',exact:true}).fill('SmartCourse PDF.js Second Page Check');
    await pdfView.getByRole('button',{name:'搜索',exact:true}).click();
    const match=pdfView.locator('.pdf-search-results').getByRole('button',{name:/第 2 页/});await match.waitFor();await match.click();
    await pdfView.locator('canvas[aria-label="第 2 页"]').evaluate(canvas=>{if(!canvas.width)throw Error('page two canvas not rendered');});
-   await pdfView.getByText('查看本页文本',{exact:true}).click();
+   await openTool('查看本页文本');
    assert.match(await pdfView.locator('.pdf-text p').innerText(),/Second Page Check/);
+   await closeTools();
 
    // Independent worksheet remains horizontally and vertically scrollable.
    const sheet=page.getByRole('region',{name:'预算工作表预览'}),sheetGrip=page.getByRole('separator',{name:'预算工作表预览高度'});

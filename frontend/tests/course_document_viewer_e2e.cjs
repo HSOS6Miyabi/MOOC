@@ -87,6 +87,7 @@ async function main(){
    await page.setViewportSize({width:w,height:800});
    await page.waitForFunction(n=>document.querySelector('.pdf-sheet').getBoundingClientRect().width<n,w);
    assert.ok(await noOverflow(),w+'px reader has no outer horizontal overflow');
+   await page.getByRole('button',{name:'更多文档工具',exact:true}).click();
    assert.equal(await fit.getAttribute('aria-pressed'),'true');
    for(const control of [prev,next,less,more,fit]){
     const {width,height}=await control.boundingBox();
@@ -96,6 +97,7 @@ async function main(){
    const expected=[0.5,0.75,1,1.25,1.5,1.75,2].find(level=>level>ratio+0.001);
    await more.click(); assert.equal(Number(await zoom.inputValue()),expected);
    await fit.click(); assert.equal(await zoom.inputValue(),'fit');
+   await page.getByRole('button',{name:'关闭文档工具',exact:true}).click();
   }
   if(process.env.SMARTCOURSE_DOC_READER_SCREENSHOT_DIR){
    await page.setViewportSize({width:375,height:800});
@@ -121,7 +123,8 @@ async function main(){
    await fit.click(); await waitWidth(slidesNatural);
    await pageInput.fill('3'); await pageInput.press('Enter'); await current(3); await waitInk(3);
    await prev.click(); await current(2); await waitInk(2);
-   const search=page.getByLabel('全文搜索',{exact:true});
+   await page.getByRole('button',{name:'全文搜索',exact:true}).click();
+   const search=page.getByRole('searchbox',{name:'全文搜索',exact:true});
    await search.fill('Second slide');
    await page.getByRole('button',{name:'搜索',exact:true}).click();
    await page.locator('.pdf-search-results').getByRole('button',{name:/第 2 页/}).waitFor();

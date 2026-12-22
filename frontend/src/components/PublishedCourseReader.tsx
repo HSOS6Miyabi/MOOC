@@ -5,6 +5,7 @@ import CourseVideoPlayer from './CourseVideoPlayer';
 import {ResizableCourseText,ResizableCourseVideo} from './EmbeddedViewportResize';
 import CourseWorksheetPreview from './CourseWorksheetPreview';
 import CourseDocumentViewer from './CourseDocumentViewer';
+import {isPowerPointMediaType} from './PowerPointPresentation';
 import PublishedCourseCodeBlock from './PublishedCourseCodeBlock';
 import type {JavaFile} from './JavaFileWorkspace';
 import {request,type Asset} from '../lib/api';
@@ -100,7 +101,7 @@ function UploadedDocument({id,title,allowDownload}:{id:string;title:string;allow
  if(value.asset.state!=='ready')return <div className="published-media-state">
   <p role="status">正在准备文档预览。</p><button type="button" className="secondary" onClick={retry}>刷新状态</button>
  </div>;
- const kind=value.asset.media_type==='application/pdf'?'pdf':/powerpoint|presentation/.test(value.asset.media_type)?'ppt':'office';
+ const kind=value.asset.media_type==='application/pdf'?'pdf':isPowerPointMediaType(value.asset.media_type)?'ppt':'office';
  const previewUrl=value.asset.preview_ready?mediaUrl+'/preview':null;
  return <>
   <CourseWorksheetPreview key={id} previews={value.asset.metadata?.worksheet_previews}/>

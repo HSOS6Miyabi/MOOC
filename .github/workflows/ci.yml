@@ -1074,6 +1074,27 @@ jobs:
           node tests/video_upload_trial_height_contract.cjs
           node tests/video_upload_trial_height_e2e.cjs
           node tests/pdf_search_height_e2e.cjs
+      - name: Verify single-row document tools and real Office-converted slideshow
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+        working-directory: frontend
+        run: |
+          fixtures="$(mktemp -d "${RUNNER_TEMP:?}/sc-document-preview.XXXXXXXX")"
+          trap 'rm -rf -- "$fixtures"' EXIT
+          mkdir -p "$fixtures/toolbar"
+          timeout 60s soffice "-env:UserInstallation=file://$fixtures/toolbar-profile" \
+            --headless --nologo --nodefault --norestore --convert-to 'pptx:Impress MS PowerPoint 2007 XML' \
+            --outdir "$fixtures/toolbar" tests/fixtures/course-three-slides.fodp
+          test -s "$fixtures/toolbar/course-three-slides.pptx"
+          timeout 60s soffice "-env:UserInstallation=file://$fixtures/toolbar-profile" \
+            --headless --nologo --nodefault --norestore --convert-to pdf \
+            --outdir "$fixtures/toolbar" "$fixtures/toolbar/course-three-slides.pptx"
+          test -s "$fixtures/toolbar/course-three-slides.pdf"
+          SMARTCOURSE_PPT_PREVIEW_PDF="$fixtures/toolbar/course-three-slides.pdf" node tests/document_toolbar_e2e.cjs
+          "$GITHUB_WORKSPACE/.local/visual-python/bin/python" tests/make_powerpoint_presentation_fixture.py "$fixtures/slideshow"
+          test -s "$fixtures/slideshow/sc-slides.pdf"
+          test -s "$fixtures/slideshow/legacy-pdf/sc-slides.pdf"
+          SC_PPT_PRESENTATION_FIXTURES="$fixtures/slideshow" node tests/powerpoint_presentation_e2e.cjs
       - name: Verify existing Markdown image upload encoding, retry and cancel
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
