@@ -103,6 +103,7 @@ export default function PdfViewer({url,title,downloadUrl,presentationAction}:{ur
   else if(document.fullscreenEnabled)void box.requestFullscreen().catch(()=>{});
  }
  const viewportHeight=useEmbeddedViewportHeight(),resizeAnchor=useRef<number|null>(null);
+ const presentationAnchor=useRef<{page:number;fraction:number}|null>(null);
  const currentPage=useRef(1),editingPage=useRef(false),programmaticTop=useRef<number|null>(null);
  const [pdf,setPdf]=useState<PDFDocumentProxy|null>(null),[page,setPage]=useState(1),[width,setWidth]=useState(600),[zoom,updateZoom]=useState<number|null>(null);
  const [sizes,setSizes]=useState(new Map<number,PageSize>()),[firstSize,setFirstSize]=useState<PageSize>({width:612,height:792});
@@ -114,7 +115,7 @@ export default function PdfViewer({url,title,downloadUrl,presentationAction}:{ur
 
  useEffect(()=>{
   let disposed=false,task:ReturnType<typeof import('pdfjs-dist')['getDocument']>|undefined;
-  searchVersion.current++;loadedUrl.current=null;
+  searchVersion.current++;loadedUrl.current=null;presentationAnchor.current=null;
   currentPage.current=1;editingPage.current=false;programmaticTop.current=null;
   setPdf(null);setError('');setPage(1);setPageField('1');setZoom(null);setSizes(new Map());
   setText('');setTextError(false);setLoading(true);setQuery('');setSearchError('');setMatches([]);setSearched(false);setSearching(false);setSearchProgress(0);
@@ -158,20 +159,36 @@ export default function PdfViewer({url,title,downloadUrl,presentationAction}:{ur
    const next=new Map(previous);next.set(number,size);return next;
   });
  },[]);
- const scrollToPage=useCallback((number:number)=>{
+ const scrollToPage=useCallback((number:number,withinPage=0)=>{
   const box=scroll.current,sheet=box?.children[number-1] as HTMLElement|undefined;
   if(!box||!sheet)return;
   const padding=parseFloat(getComputedStyle(box).paddingTop)||0;
-  const target=Math.min(Math.max(0,sheet.offsetTop-padding),Math.max(0,box.scrollHeight-box.clientHeight));
+  const target=Math.min(Math.max(0,Math.max(0,sheet.offsetTop-padding)+withinPage*sheet.offsetHeight),Math.max(0,box.scrollHeight-box.clientHeight));
   programmaticTop.current=target;
   box.scrollTop=target;
  },[]);
- function navigatePage(next:number){
+ function navigatePage(next:number,withinPage=0){
   if(!pdf)return;
   resizeAnchor.current=null;
   const target=Math.min(Math.max(1,next),pdf.numPages);
-  currentPage.current=target;setPage(target);setPageField(String(target));scrollToPage(target);
+  currentPage.current=target;setPage(target);setPageField(String(target));scrollToPage(target,withinPage);
   if(toolbar.current?.finishSearch())scroll.current?.focus({preventScroll:true});
+ }
+ function beginPresentation(){
+  const number=currentPage.current,box=scroll.current,sheet=box?.children[number-1] as HTMLElement|undefined;
+  presentationAnchor.current=null;
+  if(box&&sheet?.offsetHeight){
+   const padding=parseFloat(getComputedStyle(box).paddingTop)||0;
+   const start=Math.max(0,sheet.offsetTop-padding);
+   presentationAnchor.current={page:number,fraction:(box.scrollTop-start)/sheet.offsetHeight};
+  }
+  return number;
+ }
+ function returnFromPresentation(number:number){
+  const anchor=presentationAnchor.current;presentationAnchor.current=null;
+  // If the presenter stayed on the original reading page, retain its content
+  // anchor even when the page was remeasured after a viewport size change.
+  navigatePage(number,anchor?.page===number?anchor.fraction:0);
  }
  function submitPageField(){
   if(!pdf)return;
@@ -265,7 +282,7 @@ export default function PdfViewer({url,title,downloadUrl,presentationAction}:{ur
 
  return <section ref={viewer} className="pdf-viewer" aria-label={title+'文档预览'}>
   <DocumentToolbar key={url} ref={toolbar} disabled={!pdf} downloadUrl={downloadUrl}
-   presentationAction={pdf&&loadedUrl.current===url?presentationAction?.({pdf,getPage:()=>currentPage.current,onReturn:navigatePage}):undefined}
+   presentationAction={pdf&&loadedUrl.current===url?presentationAction?.({pdf,getPage:beginPresentation,onReturn:returnFromPresentation}):undefined}
    fullscreen={fullscreen} fullscreenAvailable={typeof document!=='undefined'&&document.fullscreenEnabled} onFullscreen={toggleFullscreen}
    navigation={<form className="document-toolbar-pagination" onSubmit={event=>{event.preventDefault();submitPageField();}} aria-label="文档分页">
     <button type="button" className="document-tool-button" disabled={!pdf||page<=1} aria-label="上一页" title="上一页" onClick={()=>navigatePage(currentPage.current-1)}><ChevronLeft size={19} aria-hidden="true"/></button>

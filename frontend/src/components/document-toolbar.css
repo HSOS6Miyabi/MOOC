@@ -9,7 +9,7 @@
  display:flex;align-items:center;gap:3px;margin:0;white-space:nowrap;font-variant-numeric:tabular-nums
 }
 .document-toolbar-pagination input{
- inline-size:calc(4ch + 10px);margin:0;padding:0 3px;min-block-size:44px;text-align:center;appearance:textfield
+ inline-size:calc(4ch + 16px);margin:0;padding:0 3px;min-block-size:44px;text-align:center;appearance:textfield
 }
 .document-toolbar-pagination input::-webkit-inner-spin-button,.document-toolbar-pagination input::-webkit-outer-spin-button{appearance:none;margin:0}
 .document-toolbar-zoom select{min-block-size:44px;width:auto;max-width:116px;margin:0;padding:0 19px 0 7px}
@@ -51,5 +51,7 @@
 .pdf-viewer:fullscreen .pdf-page{flex:1 1 auto;min-height:0;max-height:none!important}
 .document-toolbar-presentation{display:flex;flex:none;align-items:center}
 @container (max-width:440px){
+ .document-toolbar{padding-inline:2px}
+ .document-toolbar-actions{gap:3px}
  .document-page-unit{display:none}
 }

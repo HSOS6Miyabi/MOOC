@@ -85,7 +85,7 @@ function PowerPointPresentation({pdf,getPage,onReturn}:PdfPresentationState){
  const latest=useRef({pdf,onReturn});latest.current={pdf,onReturn};
  const [show,setShow]=useState(false),[page,setPage]=useState(1);
  const [fullscreen,setFullscreen]=useState(false),[otherFullscreen,setOtherFullscreen]=useState(false);
- const touch=useRef<{id:number;x:number;y:number}|null>(null);
+ const pointer=useRef<{id:number;x:number;y:number;kind:'touch'|'mouse';dragged:boolean}|null>(null);
  const restoreTarget=useRef<HTMLButtonElement|null>(null);
  const supported=document.fullscreenEnabled&&typeof Element.prototype.requestFullscreen==='function';
  const restoreFocus=useCallback(()=>{
@@ -99,7 +99,7 @@ function PowerPointPresentation({pdf,getPage,onReturn}:PdfPresentationState){
 
  const stop=useCallback((restore:boolean)=>{
   const value=active.current;if(!value)return;
-  active.current=null;touch.current=null;
+  active.current=null;pointer.current=null;
   const exiting=surface.current&&document.fullscreenElement===surface.current?leaveFullscreen():undefined;
   if(dialog.current?.open)dialog.current.close();
   setShow(false);setFullscreen(false);
@@ -188,8 +188,8 @@ function PowerPointPresentation({pdf,getPage,onReturn}:PdfPresentationState){
  }
 
  return <>
-  <button ref={trigger} type="button" className="secondary sc-ppt-present-button" aria-label="放映" title="放映" aria-haspopup="dialog" disabled={!pdf} onClick={start}>
-   <Play size={15} fill="currentColor" aria-hidden="true"/><span>放映</span>
+  <button ref={trigger} type="button" className="document-tool-button sc-ppt-present-button" aria-label="放映" title="放映" aria-haspopup="dialog" disabled={!pdf} onClick={start}>
+   <Play size={15} fill="currentColor" aria-hidden="true"/><span className="document-tool-label">放映</span>
   </button>
   {createPortal(<dialog ref={dialog} className="sc-ppt-presentation" aria-labelledby={title}
    onCancel={event=>{event.preventDefault();stop(true);}} onClose={()=>stop(true)}>
@@ -198,13 +198,30 @@ function PowerPointPresentation({pdf,getPage,onReturn}:PdfPresentationState){
     <h2 className="sc-ppt-sr-only" id={title}>幻灯片放映</h2>
     {show&&pdf&&active.current?.pdf===pdf&&<>
      <div className="sc-ppt-slide-area"
-      onPointerDown={event=>{if(event.pointerType==='touch'&&event.isPrimary)touch.current={id:event.pointerId,x:event.clientX,y:event.clientY};}}
-      onPointerCancel={()=>{touch.current=null;}}
+      onPointerDown={event=>{
+       if(!event.isPrimary)return;
+       const kind=event.pointerType;
+       if(kind!=='touch'&&(kind!=='mouse'||event.button!==0||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey
+        ||!(event.target instanceof HTMLCanvasElement)))return;
+       pointer.current={id:event.pointerId,x:event.clientX,y:event.clientY,kind,dragged:false};
+      }}
+      onPointerMove={event=>{
+       const origin=pointer.current;
+       if(origin?.kind==='mouse'&&origin.id===event.pointerId&&Math.hypot(event.clientX-origin.x,event.clientY-origin.y)>6)origin.dragged=true;
+      }}
+      onPointerCancel={event=>{if(pointer.current?.id===event.pointerId)pointer.current=null;}}
+      onPointerLeave={event=>{if(pointer.current?.kind==='mouse'&&pointer.current.id===event.pointerId)pointer.current=null;}}
       onPointerUp={event=>{
-       const origin=touch.current;touch.current=null;
+       const origin=pointer.current;
        if(!origin||origin.id!==event.pointerId)return;
+       pointer.current=null;
        const dx=event.clientX-origin.x,dy=event.clientY-origin.y;
-       if(Math.abs(dx)>48&&Math.abs(dx)>Math.abs(dy)*1.5)move(dx<0?1:-1);
+       if(origin.kind==='touch'){
+        if(Math.abs(dx)>48&&Math.abs(dx)>Math.abs(dy)*1.5)move(dx<0?1:-1);
+       }else if(!origin.dragged&&Math.hypot(dx,dy)<=6&&event.button===0&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey
+        &&event.target instanceof HTMLCanvasElement){
+        surface.current?.focus({preventScroll:true});move(1);
+       }
       }}>
       <PresentationSlide key={page} pdf={pdf} page={page}/>
      </div>

@@ -148,6 +148,19 @@ async function testSize(browser,origin,width,plain){
   assert(await prev.isDisabled());assert(await surface.evaluate(e=>document.activeElement===e),'first slide keeps shortcuts focused');
   await page.keyboard.press('ArrowRight');await sheet(page,show,2,plain);
   await page.keyboard.press('Home');await sheet(page,show,1,plain);
+  // Pointer controls do not replace click-to-advance on a real slide canvas.
+  const initialSlide=show.getByRole('img',{name:'第 1 张幻灯片',exact:true});
+  if(small){
+   await initialSlide.tap();await sheet(page,show,1,plain);
+  }else{
+   await initialSlide.click({modifiers:['Shift']});await sheet(page,show,1,plain);
+   const box=await initialSlide.boundingBox(),x=box.x+box.width/2,y=box.y+box.height/2;
+   await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+32,y,{steps:4});
+   await page.mouse.move(x,y,{steps:4});await page.mouse.up();
+   await sheet(page,show,1,plain);
+   await initialSlide.click();await sheet(page,show,2,plain);
+   await page.keyboard.press('PageUp');await sheet(page,show,1,plain);
+  }
   if(!fallback){
    await show.getByRole('button',{name:'退出浏览器全屏'}).click();
    await until(async()=>!await fullscreenState(),'Native fullscreen did not exit');
@@ -188,6 +201,32 @@ async function testSize(browser,origin,width,plain){
    await show.getByRole('button',{name:'退出放映',exact:true}).click();await show.waitFor({state:'hidden'});
    assert(await ownsReading(),'exiting presenter must not exit an unrelated fullscreen owner');
    await page.evaluate(()=>document.exitFullscreen());
+  }
+  if(small){
+   const reader=view.getByRole('region',{name:'文档阅读区',exact:true});
+   await view.getByRole('separator',{name:'调整文档阅读区高度'}).press('Home');
+   await input.fill('2');await input.press('Enter');
+   await reader.locator('canvas[aria-label="第 2 页"]').waitFor();
+   await trigger.scrollIntoViewIfNeeded();
+   const scrollTop=()=>reader.evaluate(el=>el.scrollTop);
+   const pageStart=await scrollTop();
+   await reader.evaluate(el=>{el.scrollTop+=110;});
+   await until(async()=>await scrollTop()>=pageStart+100,'fixture could not scroll within page 2');
+   const before=await scrollTop();
+   await trigger.tap();await sheet(page,show,2,plain);
+   const portrait=page.viewportSize(),landscape={width:844,height:390};
+   await page.setViewportSize(landscape);
+   await until(()=>show.evaluate(el=>Math.abs(el.getBoundingClientRect().width-844)<2),'slideshow did not rotate to landscape');
+   await sheet(page,show,2,plain);
+   await page.setViewportSize(portrait);
+   await until(()=>show.evaluate((el,w)=>Math.abs(el.getBoundingClientRect().width-w)<2,portrait.width),'slideshow did not rotate to portrait');
+   await sheet(page,show,2,plain);
+   if(fallback)await show.getByRole('button',{name:'退出放映',exact:true}).tap();
+   else await page.evaluate(()=>document.exitFullscreen());
+   await show.waitFor({state:'hidden'});
+   await until(async()=>await trigger.evaluate(e=>e===document.activeElement),'focus did not return after rotation');
+   assert.equal(await input.inputValue(),'2');
+   assert(Math.abs(await scrollTop()-before)<=2,'returning to the same slide preserves the reading offset');
   }
   assert.deepEqual(errors,[]);assert.deepEqual(foreign,[]);
   console.log('PASS',plain?'direct PDF':'Office conversion',width,fallback?'viewport fallback':'native fullscreen',JSON.stringify(start));

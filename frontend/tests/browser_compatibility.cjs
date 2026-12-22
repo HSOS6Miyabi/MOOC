@@ -187,7 +187,10 @@ async function main() {
             const bounds = toolbar.getBoundingClientRect();
             const controls = Array.from(toolbar.querySelectorAll('button,input,select'));
             const buttons = toolbar.querySelectorAll('.document-toolbar-pagination button');
-            return bounds.width > 0 && controls.length === 4 && toolbar.querySelectorAll('.document-toolbar-zoom').length === 0 &&
+            const present = toolbar.querySelectorAll('.document-toolbar-presentation button[aria-label="放映"]:not(:disabled)');
+            const slideButton = present[0]?.getBoundingClientRect();
+            return bounds.width > 0 && controls.length === 5 && present.length === 1 &&
+              slideButton.width >= 44 && slideButton.height >= 44 && toolbar.querySelectorAll('.document-toolbar-zoom').length === 0 &&
               controls.every(control => {
                 const rect = control.getBoundingClientRect();
                 return rect.width > 0 && rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1;
