@@ -301,9 +301,11 @@ async function main(){
    assert.ok(await video.evaluate(e=>e.getBoundingClientRect().height)>=start+42,'pointer/touch drag expands video');
    await vg.press('Enter');assert.equal(await video.evaluate(e=>e.closest('.embedded-video-viewport').classList.contains('embedded-video-custom')),false);
 
-   const link=page.getByRole('link',{name:'查看原文件',exact:true});
+   await openZoom();
+   const link=pdfView.getByRole('link',{name:'打开原文件',exact:true});
    assert.equal(await link.getAttribute('href'),'/api/v1/assets/height-doc-asset');
    assert.ok(await link.evaluate(e=>{const a=e.querySelector('svg').getBoundingClientRect(),b=e.querySelector('span').getBoundingClientRect();return Math.abs((a.top+a.bottom)/2-(b.top+b.bottom)/2)<2&&a.right<=b.left;}),'icon and label share one row');
+   await closeTools();
    const status=page.locator('.learning-status');
    await status.getByText(/有效阅读 \d+ 秒/).waitFor();
    const statusText=await status.innerText();
@@ -315,7 +317,12 @@ async function main(){
    if(width===390&&theme==='dark'){
     await page.goto(origin+'/tests/embedded_viewport_resize_fixture.html?theme=dark&positive=1&restricted=1');
     await page.locator('.learning-status').getByText(/有效阅读 \d+ 秒 \/ 120 秒/).waitFor();
-    assert.equal(await page.getByRole('link',{name:'查看原文件',exact:true}).count(),0);
+    const limited=page.locator('.pdf-viewer').first();
+    await limited.locator('[data-pdf-page-count]').getByText('2',{exact:true}).waitFor();
+    const limitedMore=limited.getByRole('button',{name:'更多文档工具',exact:true});
+    if(await limitedMore.isVisible())await limitedMore.click();
+    assert.equal(await page.getByRole('link',{name:/^(打开|查看)原文件$/}).count(),0);
+    assert.equal(await page.locator('a[href="/api/v1/assets/height-doc-asset"]').count(),0);
    }
    await ctx.close();
    console.log('PASS '+width+' '+theme+' PDF/PPT two pages, zoom/search, resize keyboard and drag, worksheet tabs, new/legacy prose height and reset, live video ratio, file link and zero-target label');
