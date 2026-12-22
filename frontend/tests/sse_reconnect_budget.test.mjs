@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+// The existing CI entry runs both access-stream suites.
+import './access_events.test.mjs';
 import {subscribeAccessEvents} from '../src/lib/accessEvents.ts';
 import {subscribeAttemptGradeEvents} from '../src/lib/attemptGradeEvents.ts';
 
@@ -86,4 +88,23 @@ test('grade bounded flap exhaustion recovers with online or manual, never after 
  assert.equal(feed.reconnect(),false);f.win.dispatchEvent(new Event('online'));f.advance(60_000);
  assert.equal(updated,9);assert.equal(ready,9);assert.equal(revoked,1);assert.equal(unavailable,2);
  assert.equal(f.timers.size,0);assert.equal(f.sources.length,9);assert(current.closed);
+});
+
+test('access rechecks once after a failed replacement, not on initial loss or every retry',t=>{
+ const f=fixture(t);let interrupted=0,ended=0;
+ const stop=subscribeAccessEvents(()=>{},()=>ended++,undefined,undefined,()=>interrupted++);
+ const current=f.last();current.emit('access');current.emit('error');current.emit('error');
+ assert.equal(interrupted,0,'an ordinary first loss can recover with a snapshot');
+ f.advance(350);const failed=f.last();failed.emit('error');failed.emit('error');
+ assert.equal(interrupted,1,'one /me check after a real replacement failure');
+ f.advance(1_000);f.last().emit('error');f.advance(2_500);f.last().emit('error');
+ assert.equal(interrupted,1,'more failed transport attempts do not recheck again');
+ f.advance(5_000);f.last().emit('access');f.advance(31_000);
+ f.last().emit('error');f.advance(350);f.last().emit('access');
+ assert.equal(interrupted,1,'a healthy replacement requires no additional check');
+ f.last().emit('error');f.advance(1_000);f.last().emit('error');
+ assert.equal(interrupted,2,'a later independent outage gets a new budget of one');
+ f.advance(2_500);f.last().emit('session');f.last().emit('error');f.advance(60_000);
+ assert.equal(ended,1);assert.equal(interrupted,2);assert.equal(f.timers.size,0);
+ stop();
 });
