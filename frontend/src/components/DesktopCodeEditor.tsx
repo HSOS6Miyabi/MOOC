@@ -13,7 +13,7 @@ import 'monaco-editor/esm/vs/editor/contrib/hover/browser/hoverContribution';
 import 'monaco-editor/esm/vs/editor/contrib/parameterHints/browser/parameterHints';
 import type {EditorSession} from '../lib/editorSession';
 import {javaCompletionImportTarget,javaImportCompletion,readJavaImportHeader} from '../lib/javaAutoImport';
-import {completionDocumentation,completionSelectionSettled,javaCompletionRowSignature,parameterSpan,type EditorCompletion,type EditorSignatureHelp} from '../lib/editorHints';
+import {completionDocumentation,completionSelectionSettled,javaCompletionRowSignature,parameterSpan,signatureActiveParameter,type EditorCompletion,type EditorSignatureHelp} from '../lib/editorHints';
 // Monaco 0.52 exposes this preference only through its standalone profile storage.
 // @ts-expect-error the pinned ESM internals have no declarations
 import {StandaloneServices} from 'monaco-editor/esm/vs/editor/standalone/browser/standaloneServices';
@@ -126,6 +126,7 @@ for(const lang of ['python','java','kotlin']){
   if(!sig?.signatures.length||cancel.isCancellationRequested||model.isDisposed()||v!==model.getVersionId()||sessions.get(model)!==x)return null;
   return {value:{activeSignature:sig.activeSignature,activeParameter:sig.activeParameter,signatures:sig.signatures.map(i=>({
    label:i.label,documentation:i.documentation?(lang==='java'?javaDoc:safeText)(i.documentation):undefined,
+   activeParameter:signatureActiveParameter(i),
    parameters:i.parameters.map((p,index)=>({label:parameterSpan(i,index)??p.label,documentation:p.documentation?(lang==='java'?javaDoc:safeText)(p.documentation):undefined}))
   }))},dispose(){}};
  }});

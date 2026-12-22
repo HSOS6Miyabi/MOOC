@@ -102,7 +102,13 @@ async function checkJudgeProgressOverlay(browser,base,width,artifactDir,streams)
   await phase('failed');assert(!/已收到运行结果|已完成/.test(await toast.innerText()));
   await page.evaluate(()=>document.exitFullscreen());await page.waitForFunction(()=>!document.fullscreenElement);
   await output.getByText('合成编译错误',{exact:true}).waitFor();
-  await toast.getByRole('button',{name:'关闭判题进度'}).press('Enter');await toast.waitFor({state:'hidden'});
+  // Browser fullscreenElement becomes null before React handles fullscreenchange.
+  // Wait for the visible replacement outside the old fullscreen host before focusing it.
+  const returnedToast=page.locator('body > .judge-progress-toast[data-phase="failed"]');
+  await returnedToast.waitFor({state:'visible'});
+  assert.equal(await toast.count(),1,'exactly one visible failed overlay after the portal returns');
+  await returnedToast.getByRole('button',{name:'关闭判题进度'}).press('Enter');
+  await toast.waitFor({state:'hidden'});
 
   await page.getByRole('button',{name:'提交作答',exact:true}).click();
   await page.getByRole('button',{name:'确认提交',exact:true}).click();

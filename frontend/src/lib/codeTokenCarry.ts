@@ -28,7 +28,7 @@ export function carryCodeTokens(tokens:CodeToken[],previous:string,current:strin
  for(const t of tokens){
   // Separators outside the token can make var an identifier on the next
   // parse. Never carry a keyword whose classification depends on context.
-  if(t.role==='contextual-keyword')continue;
+  if(t.role==='contextual-keyword'||t.role==='keyword'||t.role==='escaped-identifier')continue;
   // A boundary token is still safe if whitespace (or document edge) keeps both spellings separate.
   if(t.to<start||(t.to===start&&separated(previous.charAt(start),current.charAt(start))))result.push(t);
   else if(!risky&&(t.from>oldEnd||(t.from===oldEnd&&separated(previous.charAt(oldEnd-1),current.charAt(newEnd-1)))))

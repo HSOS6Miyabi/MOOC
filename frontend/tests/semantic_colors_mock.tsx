@@ -85,7 +85,19 @@ const javaVarFixture=[
  '}',
 ].join('\n');
 const isVarFixture=language==='java'&&query.get('contextualVar')==='1';
-const source=compiled?.text??(isVarFixture?javaVarFixture:snippets[language].join('\n'));
+const kotlinVarFixture=[
+ 'class Probe {',
+ '  private val `var` = 2 // identifierProbe',
+ '  fun probe() {',
+ '    var declarationProbe = 1',
+ '    val stringProbe = "var"',
+ '    // commentProbe var',
+ '    val referenceProbe = this.`var`',
+ '  }',
+ '}',
+].join('\n');
+const source=compiled?.text??(isVarFixture?javaVarFixture:
+ language==='kotlin'&&query.get('kotlinVar')==='1'?kotlinVarFixture:snippets[language].join('\n'));
 const filename=language==='java'?'Counter.java':language==='kotlin'?'Counter.kt':'counter.py';
 const checkRemote=query.get('resolved')==='1'||!!compiled;
 const requests:string[]=[];

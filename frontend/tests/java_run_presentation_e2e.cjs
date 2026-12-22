@@ -203,6 +203,58 @@ async function junitFailurePresentation(browser,base,width,artifactDir){
   console.log('PASS live and stored JUnit verdicts',width);
  }finally{await page.close();}
 }
+const legacyStdioReason='有测试的输出不符合要求。隐藏测试的输入和期望输出不会显示。';
+const stdioFailureCopy='有测试样例的输出不符合要求。';
+async function stdioFailurePresentation(browser,base){
+ const incorrect=[];
+ for(const width of [1440,390,320]){
+  const page=await browser.newPage({viewport:{width,height:780},hasTouch:width<500,isMobile:width<500,serviceWorkers:'block'});
+  const posts=[],outside=[],errors=[];page.on('pageerror',e=>errors.push(e.message));
+  try{
+   await page.addInitScript(()=>sessionStorage.setItem('sc-trial-ticket:layout-assessment:q1',JSON.stringify({job:'old-stdio',at:Date.now()})));
+   await page.route('**/*',route=>{
+    const req=route.request(),url=new URL(req.url());
+    if(url.origin!==base){outside.push(url.origin);return route.abort();}
+    if(!url.pathname.startsWith('/api/'))return route.continue();
+    if(req.method()==='POST'&&url.pathname.endsWith('/trial')){posts.push(req.postDataJSON());return route.fulfill({json:{job_id:'current-stdio-'+posts.length}});}
+    const id=url.pathname.match(/\/jobs\/(old-stdio|current-stdio-[12])\/events$/)?.[1];
+    if(id){
+     const reason=id==='current-stdio-2'?stdioFailureCopy:legacyStdioReason;
+     const result={status:'completed',result:{status:'graded',verdict:'wrong_answer',score:0,max_score:3,
+      stdout:'PUBLIC_STDIO_'+id,diagnostics:[wrongAnswer(reason),{code:'compile_error',message:'合成原诊断保持原样'}]}};
+     return route.fulfill({contentType:'text/event-stream',body:'event: job\ndata: '+JSON.stringify(result)+'\n\n'});
+    }
+    return route.fulfill({status:404,json:{}});
+   });
+   await page.goto(base+'/tests/java_run_layout_mock.html?mode=stdio');
+   const result=page.locator('.java-answer > .run-output'),list=result.getByRole('list',{name:'判题诊断'});
+   const sample=page.locator('.java-answer .public-samples').locator('.run-output').first();
+   async function check(id){
+    await result.getByText('PUBLIC_STDIO_'+id,{exact:true}).waitFor();
+    await list.getByText('合成原诊断保持原样',{exact:true}).waitFor();
+    const copy=(await list.locator('li').first().innerText()).trim();
+    if(copy!==stdioFailureCopy)incorrect.push({width,id,rendered:copy});
+    await sample.getByText('输入',{exact:true}).waitFor();await sample.getByText('预期输出',{exact:true}).waitFor();
+    assert.match(await sample.locator('pre').first().innerText(),/^sample-1/);
+    assert.match(await sample.locator('pre').last().innerText(),/^expected-1/);
+   }
+   await page.getByRole('button',{name:'查看上次试运行结果',exact:true}).click();
+   await check('old-stdio');
+   await result.getByText('上次运行',{exact:false}).waitFor();assert.equal(posts.length,0);
+   for(let i=1;i<=2;i++){
+    await sample.getByRole('button',{name:'运行样例',exact:true}).click();
+    await check('current-stdio-'+i);
+    await result.getByText('预期输出',{exact:true}).waitFor();
+    assert.match(await result.locator('pre').last().innerText(),/^expected-1/);
+    assert.equal(posts[i-1].stdin,firstSample);
+   }
+   assert.deepEqual(outside,[]);assert.deepEqual(errors,[]);
+   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+   console.log('PASS ordinary stdio history and two current responses reached, public I/O and unrelated diagnostic unchanged at',width);
+  }finally{await page.close();}
+ }
+ assert.deepEqual(incorrect,[],'standard output verdict copy on historical, rolling and current payloads');
+}
 async function studentGradeFailureCopy(browser,base){
  const page=await browser.newPage({viewport:{width:390,height:780},hasTouch:true,isMobile:true});
  const diagnostic=(code,message)=>({code,message});
@@ -211,21 +263,24 @@ async function studentGradeFailureCopy(browser,base){
   q1:{status:'graded',verdict:'wrong_answer',score:0,diagnostics:[wrongAnswer(legacyJUnitReason)],details:{privateExpected:privateCanary}},
   q2:{status:'graded',verdict:'compile_error',score:0,diagnostics:[diagnostic('compile_error','编译器原文（合成）'),diagnostic('compile_error',legacyJUnitReason)]},
   q3:{status:'graded',verdict:'time_or_memory_limit',score:0,diagnostics:[diagnostic('time_or_memory_limit',timeoutReason)]},
+  q4:{status:'graded',verdict:'wrong_answer',score:0,diagnostics:[wrongAnswer(legacyStdioReason)]},
  };
  try{
   await page.route('**/api/v1/**',route=>route.fulfill({json:{id:'mock-attempt',title:'Synthetic grade result',mode:'lab',
    status:'submitted',can_manage:false,deadline:new Date(Date.now()+3600000).toISOString(),config:{single_session:false,require_fullscreen:false},
-   questions:Object.keys(grade).map(id=>({id,type:'java',prompt:id,points:3,judge_mode:'junit'})),answers:{},grading:grade,score:0}}));
+   questions:Object.keys(grade).map(id=>({id,type:'java',prompt:id,points:3,judge_mode:id==='q4'?'stdio':'junit'})),answers:{},grading:grade,score:0}}));
   await page.goto(base+'/tests/code_editor_mock.html?attempt=1');
   const item=id=>page.locator('[data-question-id="'+id+'"] .grade-feedback');
   await item('q1').getByText(junitVerdict,{exact:true}).waitFor();
   await item('q1').getByText(sampleFailed,{exact:true}).waitFor();
+  await item('q4').getByRole('list',{name:'判题诊断'}).getByText(stdioFailureCopy,{exact:true}).waitFor();
+  assert(!/隐藏测试/.test(await item('q4').innerText()));
   assert(!/测试断言|隐藏测试/.test(await item('q1').innerText()));
   for(const text of ['编译错误','编译器原文（合成）',legacyJUnitReason])await item('q2').getByText(text,{exact:true}).waitFor();
   for(const text of ['达到时间或内存限制',timeoutReason])await item('q3').getByText(text,{exact:true}).waitFor();
   assert.equal(await page.getByText(privateCanary,{exact:true}).count(),0);
   assert.equal(await page.getByText('查看判题详情',{exact:true}).count(),0);
-  console.log('PASS student grade: JUnit history, unchanged compiler/limit, private details absent');
+  console.log('PASS student grade: JUnit and stdio history, unchanged compiler/limit, private details absent');
  }finally{await page.close();}
 }
 // The floating lab question navigator must never cover save/submit, including pending imports.
@@ -422,6 +477,7 @@ async function main(){
                                                {executablePath:process.env.SMARTCOURSE_CHROMIUM_EXECUTABLE}:{})});
   for(const width of [1440,390])await junitFailurePresentation(browser,base,width,artifactDir);
   await studentGradeFailureCopy(browser,base);
+  await stdioFailurePresentation(browser,base);
   await student(browser,base,1440,artifactDir);console.log('PASS student desktop ordering and sample');
   await student(browser,base,390,artifactDir);console.log('PASS student mobile ordering and sample');
   for(const width of [1440,320,390]){await studentImport(browser,base,width,artifactDir);await studentImport(browser,base,width,artifactDir,true);}

@@ -4,7 +4,7 @@ import {kotlinLanguage} from '@codincod/codemirror-lang-kotlin';
 
 export type CodeLanguage='java'|'kotlin'|'python'|'plaintext';
 export const codeRoles=[
- 'class','interface','enum','record','type','primitive','type-parameter','annotation','namespace','contextual-keyword',
+ 'class','interface','enum','record','type','primitive','type-parameter','annotation','namespace','contextual-keyword','keyword','escaped-identifier',
  'function','method','static-method','constructor','variable','parameter','field',
  'property','constant','overloaded-operator','type-alias','named-parameter','label','entity','predefined','global-variable','lambda-delimiter',
 ] as const;
@@ -120,7 +120,15 @@ function pythonRole(n:SyntaxNode,source:string,finalImportEnd:number,emit:Emit){
  }
 }
 function kotlinRole(n:SyntaxNode,source:string,emit:Emit){
- if(n.name==='ClassDeclaration'){
+ if(n.name==='var'&&(n.parent?.name==='PropertyDeclaration'||n.parent?.name==='ClassParameter')){
+  // Use the shared keyword palette for Kotlin's lexical declaration, not the
+  // Java contextual-type rule or an editor-specific theme color.
+  emit(n,'keyword');
+ }else if(n.name==='BacktickName'&&textAt(source,n)==='`var`'){
+  // Monaco's bundled Kotlin tokenizer treats the letters inside this legal
+  // identifier as a bare keyword. Keep the lexical fallback neutral.
+  emit(n,'escaped-identifier');
+ }else if(n.name==='ClassDeclaration'){
   emit(n.getChild('Definition'),n.getChild('interface')?'interface':modifiers(n,'enum')?'enum':modifiers(n,'annotation')?'annotation':'class');
  }else if(n.name==='ObjectDeclaration'){
   emit(n.getChild('Definition'),'class');
@@ -255,9 +263,8 @@ export function mergeCodeTokens(syntax:CodeToken[],resolved:CodeToken[]):CodeTok
   if(i===resolved.length||resolved[i].from>=t.to)return true;
   const token=resolved[i];
   if(token.from===t.from&&token.to===t.to){
-   // The compiler can describe an inferred type without changing the
-   // spelling of the Java contextual keyword at this exact source span.
-   if(t.role==='contextual-keyword'){
+   // Visual keyword classification comes from the exact lexical source slot.
+   if(t.role==='contextual-keyword'||t.role==='keyword'){
     enriched[i]=t;
     return false;
    }

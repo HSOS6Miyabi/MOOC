@@ -135,7 +135,8 @@
 .sc-code-palette .sc-code-type { color: var(--sc-type) !important; }
 .sc-code-palette .sc-code-type-alias { color: var(--sc-type-alias) !important; font-style: italic; }
 .sc-code-palette .sc-code-primitive { color: var(--sc-primitive) !important; font-weight: 600; }
-.sc-code-palette .sc-code-contextual-keyword { color: var(--sc-keyword) !important; }
+.sc-code-palette .sc-code-contextual-keyword, .sc-code-palette .sc-code-keyword { color: var(--sc-keyword) !important; }
+.sc-code-palette .sc-code-escaped-identifier { color: var(--sc-text) !important; }
 .sc-code-palette .sc-code-type-parameter { color: var(--sc-type-parameter) !important; }
 .sc-code-palette .sc-code-annotation { color: var(--sc-annotation) !important; }
 .sc-code-palette .sc-code-namespace { color: var(--sc-namespace) !important; }

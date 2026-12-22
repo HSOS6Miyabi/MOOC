@@ -4,6 +4,12 @@ const verdicts: Record<string,string> = {
 };
 
 const oldJUnitFailure='有测试断言未通过。隐藏测试的断言内容不会显示。';
+const oldStdioFailure='有测试的输出不符合要求。隐藏测试的输入和期望输出不会显示。';
+function diagnosticText(code:unknown,message:string){
+ if(code!=='wrong_answer')return message;
+ if(message===oldJUnitFailure)return '有测试样例未通过。';
+ return message===oldStdioFailure?'有测试样例的输出不符合要求。':message;
+}
 type Diagnostic={code?:unknown;file?:unknown;line?:unknown;column?:unknown;message?:unknown};
 export default function JudgeDiagnostics({result,showVerdict=false}:{result:{verdict?:string;diagnostics?:Diagnostic[]};showVerdict?:boolean}){
  const label=result.verdict?verdicts[result.verdict]:undefined;
@@ -13,7 +19,7 @@ export default function JudgeDiagnostics({result,showVerdict=false}:{result:{ver
   {showVerdict&&label&&<p><strong>{label}</strong></p>}
   {items.length>0&&<ul aria-label="判题诊断">{items.map((item,index)=><li key={index}>
    {typeof item.file==='string'&&<><code>{item.file.slice(0,220)}{typeof item.line==='number'&&Number.isInteger(item.line)?':'+item.line:''}{typeof item.column==='number'&&Number.isInteger(item.column)?':'+item.column:''}</code>： </>}
-   {(item.code==='wrong_answer'&&item.message===oldJUnitFailure?'有测试样例未通过。':String(item.message)).slice(0,240)}
+   {diagnosticText(item.code,String(item.message)).slice(0,240)}
   </li>)}</ul>}
  </div>;
 }

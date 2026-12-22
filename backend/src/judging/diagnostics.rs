@@ -298,7 +298,7 @@ pub(super) fn fallback(status: &str, junit: bool) -> Vec<Value> {
         "runtime_error" => "程序运行时异常退出。请先用公开样例或自己的调试输入复现。",
         "time_or_memory_limit" => "程序达到时间或内存限制。请检查循环、递归及内存使用。",
         "wrong_answer" if junit => "有测试样例未通过。",
-        "wrong_answer" => "有测试的输出不符合要求。隐藏测试的输入和期望输出不会显示。",
+        "wrong_answer" => "有测试样例的输出不符合要求。",
         _ => return Vec::new(),
     };
     vec![json!({"code":status,"message":message})]
@@ -382,7 +382,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn junit_wrong_answer_fallback_is_neutral() {
+    fn wrong_answer_fallback_copy_is_neutral() {
         assert_eq!(
             fallback("wrong_answer", true),
             vec![json!({"code": "wrong_answer", "message": "有测试样例未通过。"})]
@@ -390,7 +390,7 @@ mod tests {
         assert_eq!(
             fallback("wrong_answer", false),
             vec![
-                json!({"code": "wrong_answer", "message": "有测试的输出不符合要求。隐藏测试的输入和期望输出不会显示。"})
+                json!({"code": "wrong_answer", "message": "有测试样例的输出不符合要求。"})
             ]
         );
         for status in ["compile_error", "runtime_error", "time_or_memory_limit"] {

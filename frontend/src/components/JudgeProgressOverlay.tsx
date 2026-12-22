@@ -1,4 +1,4 @@
-import {createContext,useCallback,useContext,useEffect,useLayoutEffect,useMemo,useState,type ReactNode} from 'react';
+import {createContext,useCallback,useContext,useEffect,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import {Clock3,ListChecks,LoaderCircle,TriangleAlert,X} from 'lucide-react';
 import './judge-progress-overlay.css';
@@ -31,6 +31,7 @@ export function JudgeProgressOverlayProvider({children}:{children:ReactNode}){
  const [entries,setEntries]=useState(new Map<string,Entry>());
  const [focusHost,setFocusHost]=useState<HTMLElement|null>(null);
  const [fullscreen,setFullscreen]=useState<Element|null>(()=>document.fullscreenElement);
+ const dismissOpener=useRef<{button:HTMLButtonElement;target:HTMLElement}|null>(null);
  const report=useCallback((source:string,update:Update|null)=>{
   setEntries(previous=>{
    const before=previous.get(source);
@@ -74,7 +75,19 @@ export function JudgeProgressOverlayProvider({children}:{children:ReactNode}){
    <div className="judge-progress-copy" role="status" aria-live="polite" aria-atomic="true">
     <Icon size={17} aria-hidden="true"/><span><strong>{entry.title}</strong><span>{entry.label}</span></span>
    </div>
-   <button type="button" aria-label="关闭判题进度" title="关闭判题进度" onMouseDown={event=>event.preventDefault()} onClick={()=>{
+   <button type="button" aria-label="关闭判题进度" title="关闭判题进度"
+    onFocus={event=>{
+     const target=event.relatedTarget;
+     dismissOpener.current=target instanceof HTMLElement&&host.contains(target)
+      ?{button:event.currentTarget,target}:null;
+    }}
+    onMouseDown={event=>event.preventDefault()} onClick={event=>{
+    const opener=dismissOpener.current;
+    if(event.detail===0&&opener?.button===event.currentTarget&&document.activeElement===event.currentTarget
+     &&opener.target.isConnected&&host.contains(opener.target)&&!opener.target.closest('[inert]')){
+     opener.target.focus({preventScroll:true});
+    }
+    dismissOpener.current=null;
     setEntries(previous=>{
      const open=previous.get(source);
      if(open?.id!==entry.id||open.dismissed)return previous;

@@ -177,7 +177,16 @@ function PowerPointPresentation({pdf,getPage,onReturn}:PdfPresentationState){
  }
  function keys(event:KeyboardEvent<HTMLDivElement>){
   if(event.nativeEvent.isComposing||event.altKey||event.ctrlKey||event.metaKey)return;
-  if(event.key==='Escape')stop(true);
+  if(event.key==='Tab'){
+   // Native fullscreen/dialog Tab can leave the document at an end of the control row.
+   const buttons=surface.current?.querySelectorAll<HTMLButtonElement>('.sc-ppt-controls button:not(:disabled)');
+   if(!buttons?.length)return;
+   const first=buttons[0],last=buttons[buttons.length-1],focused=document.activeElement;
+   if(event.shiftKey&&(focused===first||focused===surface.current))last.focus({preventScroll:true});
+   else if(!event.shiftKey&&focused===last)first.focus({preventScroll:true});
+   else return;
+  }
+  else if(event.key==='Escape')stop(true);
   else if(['ArrowRight','ArrowDown','PageDown'].includes(event.key))move(1);
   else if(['ArrowLeft','ArrowUp','PageUp'].includes(event.key))move(-1);
   else if(event.key==='Home')move(1,false);

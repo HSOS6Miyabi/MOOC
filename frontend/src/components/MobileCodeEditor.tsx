@@ -10,7 +10,7 @@ import {autocompletion,insertCompletionText,pickedCompletion,type Completion,typ
 import {EditorView as CodeMirrorView,hoverTooltip,type ViewUpdate} from '@codemirror/view';
 import {sourceCompletions} from './javaCompletions';
 import {javaCompletionImportTarget,javaImportCompletion,readJavaImportHeader} from '../lib/javaAutoImport';
-import {completionDocumentation,completionSelectionSettled,javaCompletionRowSignature,parameterSpan,type EditorCompletion,type EditorSignatureHelp} from '../lib/editorHints';
+import {completionDocumentation,completionSelectionSettled,javaCompletionRowSignature,parameterSpan,signatureActiveParameter,type EditorCompletion,type EditorSignatureHelp} from '../lib/editorHints';
 import {editorLf} from '../lib/codeTokenRoles';
 import {EDITOR_FONTS,useEditorPreferences} from '../lib/editorPreferences';
 import {useCodeColorScheme,useCodeTokenColors} from '../lib/useCodeTokenColors';
@@ -57,8 +57,9 @@ export default memo(function MobileCodeEditor({positions,semantic,filename,comma
  },[]);
  useEffect(()=>{cancelSignature(true);return()=>cancelSignature(false)},[documentKey,semantic,filename,language,canShowSignature,autoSignature,cancelSignature]);
  const active=canShowSignature?signature?.signatures[signature.activeSignature]:undefined;
- const param=active&&signature?parameterSpan(active,signature.activeParameter):undefined;
- const paramDoc=active&&signature?active.parameters[signature.activeParameter]?.documentation:undefined;
+ const parameter=active&&signature?(signatureActiveParameter(active)??signature.activeParameter):undefined;
+ const param=active&&parameter!==undefined?parameterSpan(active,parameter):undefined;
+ const paramDoc=active&&parameter!==undefined?active.parameters[parameter]?.documentation:undefined;
  const scheme=useCodeColorScheme(theme),tokens=useCodeTokenColors(language,value,documentKey,semantic,filename);
  const colorSnapshot=useMemo(()=>({text:editorLf(value),tokens}),[value,tokens]);
  const colorRef=useRef<CodeColorSnapshot>(colorSnapshot);

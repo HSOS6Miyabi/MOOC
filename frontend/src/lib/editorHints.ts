@@ -4,6 +4,12 @@ export type EditorParameter={label:string|[number,number];documentation?:string}
 export type EditorSignature={label:string;documentation?:string;parameters:EditorParameter[];activeParameter?:number};
 export type EditorSignatureHelp={activeSignature:number;activeParameter:number;signatures:EditorSignature[]};
 
+// A valid provider index belongs to this overload and overrides the help-level fallback.
+export function signatureActiveParameter(signature:EditorSignature):number|undefined{
+ const index=signature.activeParameter;
+ return typeof index==='number'&&Number.isInteger(index)&&index>=0&&index<signature.parameters.length?index:undefined;
+}
+
 // Blank placeholders must not suppress the selected completion's real documentation request.
 export function completionDocumentation(value:unknown):string|undefined{
  return typeof value==='string'&&value.trim()?value:undefined;

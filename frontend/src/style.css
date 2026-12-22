@@ -178,6 +178,8 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 .attempt-status small{font-size:12px;color:#526479}
 .time-critical{color:#b42338}
 .run-output .muted{color:#cbd5e1}
+/* Keep the approved text and source location intact; wrap long unbroken paths. */
+.judge-diagnostics li{overflow-wrap:anywhere;white-space:pre-wrap}
 @media(min-width:1150px){
  .workspace:has(.ai-widget:not(.ai-desktop-docked)){padding-right:44px}
 }
