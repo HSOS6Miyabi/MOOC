@@ -389,9 +389,7 @@ mod tests {
         );
         assert_eq!(
             fallback("wrong_answer", false),
-            vec![
-                json!({"code": "wrong_answer", "message": "有测试样例的输出不符合要求。"})
-            ]
+            vec![json!({"code": "wrong_answer", "message": "有测试样例的输出不符合要求。"})]
         );
         for status in ["compile_error", "runtime_error", "time_or_memory_limit"] {
             assert_eq!(fallback(status, true), fallback(status, false));
