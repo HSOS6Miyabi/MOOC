@@ -1293,6 +1293,7 @@ jobs:
         run: |
           node tests/editor_light_palette_e2e.cjs
           node tests/editor_rename_shortcut_focus_e2e.cjs
+          LOCAL_NAV_VITE="$RUNNER_TEMP/sc-question-nav-vite" node tests/question-nav-local-probe.cjs
       - name: Run desktop and mobile browser compatibility
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
