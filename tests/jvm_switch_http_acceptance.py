@@ -190,7 +190,7 @@ def main():
         call(admin, "/admin/local-accounts", dict(role=role, username=username,
              display_name=username, password=password))
         call(session, "/auth/local", dict(username=username, password=password))
-    cid = call(teacher, "/classes", dict(name="Fixed JVM switch fixture"))["id"]
+    cid = call(teacher, "/classes", dict(name="Fixed JVM switch fixture"), status=201)["id"]
     call(teacher, f"/classes/{cid}/members",
          dict(username="local:student"+tag, role="student", status="active"))
 
