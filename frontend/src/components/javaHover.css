@@ -1,0 +1,79 @@
+.sc-java-hover {
+ box-sizing:border-box;
+ max-width:min(32rem,calc(100vw - 38px));
+ padding:6px 9px;
+ overflow-wrap:anywhere;
+ font:13px/1.36 system-ui,sans-serif;
+}
+.sc-java-hover h3 {
+ margin:0 0 5px;
+ font:inherit;
+ font-weight:700;
+}
+.sc-java-hover p {
+ margin:4px 0;
+ white-space:pre-wrap;
+}
+.sc-java-hover details { margin:4px 0 0; }
+.sc-java-hover summary { cursor:pointer; width:fit-content; font-weight:600; }
+.sc-java-hover pre {
+ box-sizing:border-box;
+ max-width:100%;
+ white-space:pre-wrap;
+ overflow-wrap:anywhere;
+ user-select:text;
+ margin:6px 0;
+}
+.sc-java-hover button {
+ font:inherit;
+ padding:3px 7px;
+ color:inherit;
+ border:1px solid currentColor;
+ border-radius:4px;
+ background:transparent;
+ cursor:pointer;
+}
+.sc-java-hover-entry {
+ box-sizing:border-box;
+ min-width:0;
+ border:1px solid color-mix(in srgb,currentColor 24%,transparent);
+ border-radius:5px;
+ padding:5px 7px;
+}
+.sc-java-hover-overloads > summary {
+ position:absolute;
+ top:6px;
+ right:9px;
+}
+.sc-java-hover-overloads .sc-java-hover-entry { margin-top:5px; }
+.sc-java-hover-signature {
+ display:block;
+ max-width:100%;
+ overflow-x:auto;
+ white-space:nowrap;
+ user-select:text;
+}
+.sc-java-hover-docs {
+ position:relative;
+ max-height:min(31vh,230px);
+ overflow:auto;
+}
+.sc-java-hover-diagnostic {
+ max-height:min(30vh,210px);
+ overflow:auto;
+ padding-top:0;
+}
+.desktop-code-editor .monaco-hover:has(.sc-java-hover-row) .monaco-hover-content {
+ max-width:min(34rem,calc(100vw - 28px));
+ overflow-wrap:anywhere;
+}
+.desktop-code-editor .monaco-hover:has(.sc-java-hover-row) .marker {
+ line-height:1.32 !important;
+ max-width:min(31rem,calc(100vw - 38px));
+}
+.cm-tooltip-hover:has(.sc-java-hover) {
+ box-sizing:border-box;
+ max-width:calc(100vw - 20px);
+ max-height:56vh;
+ overflow:auto;
+}

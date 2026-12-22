@@ -273,7 +273,10 @@ async (sourcePage, capture = async () => {}, captureDiagnostic = async () => {},
     await markdownEditor.getByRole('checkbox', { name: '插图优先无损 AVIF' }).count() === 1);
 
   const markdownImageBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVR4nGP4z8DwHwgbGMA0EAEAPdkHevpJ8dsAAAAASUVORK5CYII=';
-  const dropMarker = richEditor.getByText('Markdown source mode marker', { exact: true });
+  const markdownDropMarkerText = 'Markdown source mode marker';
+  // The rich editor can normalize neighboring text into this list item after undo/redo.
+  // Locate the original list item, then verify the marker's exact caret inside it.
+  const dropMarker = richEditor.locator('li').filter({ hasText: markdownDropMarkerText });
   const dispatchMarkdownImage = async (kind, name) => {
     const target = kind === 'paste' ? richEditor : dropMarker;
     if (kind === 'drop') await target.evaluate(element => element.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' }));
@@ -293,15 +296,22 @@ async (sourcePage, capture = async () => {}, captureDiagnostic = async () => {},
         // Use the last visual line, not the full text's union rectangle: the marker can wrap.
         const editable = element.closest('[contenteditable="true"]');
         const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-        let tail, next;
-        while ((next = walker.nextNode())) if (next.length) tail = next;
-        if (!editable || !tail) throw new Error('Markdown drop marker has no editable text');
+        let markerNode, markerEnd, node;
+        while ((node = walker.nextNode())) {
+          const start = node.data.indexOf(payload.marker);
+          if (start < 0) continue;
+          if (markerNode || node.data.indexOf(payload.marker, start + payload.marker.length) >= 0)
+            throw new Error('Markdown drop marker must be unique within its list item');
+          markerNode = node;
+          markerEnd = start + payload.marker.length;
+        }
+        if (!editable || !markerNode) throw new Error('Markdown drop marker has no editable text');
         const end = document.createRange();
-        end.setStart(tail, tail.length);
+        end.setStart(markerNode, markerEnd);
         end.collapse(true);
         const lastGlyph = document.createRange();
-        lastGlyph.setStart(tail, tail.length - 1);
-        lastGlyph.setEnd(tail, tail.length);
+        lastGlyph.setStart(markerNode, markerEnd - 1);
+        lastGlyph.setEnd(markerNode, markerEnd);
         const boxes = [...end.getClientRects(), ...lastGlyph.getClientRects()].filter(rect => rect.height > 0);
         for (const bounds of boxes) {
           const baseX = Math.round(bounds.right);
@@ -313,8 +323,9 @@ async (sourcePage, capture = async () => {}, captureDiagnostic = async () => {},
             const position = caret ? null : document.caretPositionFromPoint?.(x, y);
             // The browser may hit the list item beside the inline span. It must still
             // resolve to the exact marker end inside this editable, not the next block.
-            if (!hit || !editable.contains(hit) || (caret?.startContainer ?? position?.offsetNode) !== tail ||
-                (caret?.startOffset ?? position?.offset) !== tail.length) continue;
+            if (!hit || !element.contains(hit) || !editable.contains(hit) ||
+                (caret?.startContainer ?? position?.offsetNode) !== markerNode ||
+                (caret?.startOffset ?? position?.offset) !== markerEnd) continue;
             for (const type of ['dragover', 'drop']) {
               hit.dispatchEvent(new DragEvent(type, { ...options, dataTransfer: transfer, clientX: x, clientY: y }));
             }
@@ -322,7 +333,7 @@ async (sourcePage, capture = async () => {}, captureDiagnostic = async () => {},
           }
         }
         throw new Error('Markdown drop did not hit the visible marker end caret');
-      }, { kind, name, base64: markdownImageBase64 })
+      }, { kind, name, base64: markdownImageBase64, marker: markdownDropMarkerText })
     ]);
     if (!response.ok()) {
       throw new Error('Markdown ' + kind + ' image upload returned HTTP ' + response.status() + ': ' + (await response.text()).slice(0, 300));

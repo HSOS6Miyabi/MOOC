@@ -2,6 +2,7 @@ import {useLayoutEffect,useMemo,useRef,type RefObject} from 'react';
 import {Decoration,ViewPlugin,WidgetType,type DecorationSet,type EditorView,type ViewUpdate} from '@codemirror/view';
 import type {StaticFinding,StaticJump,StaticSnapshot} from './staticCodeDiagnostics';
 import {staticDiagnosticTooltip} from './staticDiagnosticMessages';
+import {javacHoverSummary} from './javaHoverPresentation';
 
 class Boundary extends WidgetType {
  constructor(readonly item:StaticFinding){super();}
@@ -13,7 +14,7 @@ class Boundary extends WidgetType {
  }
 }
 
-export function useMobileStaticDiagnostics(ref:RefObject<EditorView|null>,documentKey:string,snapshot?:StaticSnapshot,jump?:StaticJump){
+export function useMobileStaticDiagnostics(ref:RefObject<EditorView|null>,documentKey:string,snapshot?:StaticSnapshot,jump?:StaticJump,richJava=false){
  const latest=useRef(snapshot);latest.current=snapshot;
  const extension=useMemo(()=>ViewPlugin.fromClass(class {
   decorations:DecorationSet=Decoration.none;
@@ -27,10 +28,10 @@ export function useMobileStaticDiagnostics(ref:RefObject<EditorView|null>,docume
    this.decorations=Decoration.set(s.findings.map(item=>{
     const {offset:from}=item.start,{offset:to}=item.end;
     return from===to?Decoration.widget({widget:new Boundary(item),side:1}).range(from):
-     Decoration.mark({class:'sc-static-diagnostic level-'+item.severity,attributes:{title:staticDiagnosticTooltip(item.message,item.source)}}).range(from,to);
+     Decoration.mark({class:'sc-static-diagnostic level-'+item.severity,attributes:richJava&&javacHoverSummary(item)?{}:{title:staticDiagnosticTooltip(item.message,item.source)}}).range(from,to);
    }),true);
   }
- },{decorations:plugin=>plugin.decorations}),[]);
+ },{decorations:plugin=>plugin.decorations}),[richJava]);
  useLayoutEffect(()=>{ref.current?.dispatch({});},[ref,documentKey,snapshot]);
  useLayoutEffect(()=>{
   const view=ref.current;

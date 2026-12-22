@@ -2,6 +2,8 @@ import {useLayoutEffect,type RefObject} from 'react';
 import * as monaco from 'monaco-editor/esm/vs/editor/editor.api';
 import type {StaticFinding,StaticJump,StaticSnapshot} from './staticCodeDiagnostics';
 import {staticDiagnosticTooltip} from './staticDiagnosticMessages';
+import {javacHoverSummary} from './javaHoverPresentation';
+import {javaHoverSnapshots} from './monacoJavaHover';
 const OWNER='smartcourse-static-diagnostics';
 const severity={
  1:monaco.MarkerSeverity.Error,2:monaco.MarkerSeverity.Warning,
@@ -14,11 +16,14 @@ export function useMonacoStaticDiagnostics(ref:RefObject<monaco.editor.IStandalo
  useLayoutEffect(()=>{
   const model=ref.current?.getModel();
   if(!model)return;
-  const clear=()=>{if(!model.isDisposed())monaco.editor.setModelMarkers(model,OWNER,[]);};
+  const clear=()=>{javaHoverSnapshots.delete(model);if(!model.isDisposed())monaco.editor.setModelMarkers(model,OWNER,[]);};
   if(!snapshot||model.getValue(monaco.editor.EndOfLinePreference.LF)!==snapshot.text){clear();return;}
-  monaco.editor.setModelMarkers(model,OWNER,snapshot.findings.map(item=>({
-   ...range(item),severity:severity[item.severity],message:staticDiagnosticTooltip(item.message),source:item.source,
-  })));
+  if(model.getLanguageId()==='java')javaHoverSnapshots.set(model,{snapshot,version:model.getVersionId()});
+  monaco.editor.setModelMarkers(model,OWNER,snapshot.findings.map(item=>{
+   const summary=model.getLanguageId()==='java'?javacHoverSummary(item):undefined;
+   return {...range(item),severity:severity[item.severity],
+    message:summary?'编译诊断：'+summary:staticDiagnosticTooltip(item.message),source:item.source};
+  }));
   // Clear immediately on a model transaction, before React acknowledges the text.
   const edit=model.onDidChangeContent(clear);
   return()=>{edit.dispose();clear();};
