@@ -5,7 +5,7 @@
 .editor-height-grip::before{content:'';width:40px;height:4px;border-radius:4px;background:#879ab1}
 .editor-height-grip:is(:hover,:focus-visible,:active)::before{background:#2563eb}
 .editor-height-grip:focus-visible{outline:2px solid #2563eb;outline-offset:-2px}
-@media(pointer:coarse){.editor-height-grip{height:32px}}
+@media(max-width:760px),(any-pointer:coarse){.editor-height-grip{box-sizing:border-box;min-height:44px}}
 .attachment-drop{display:flex;gap:.7rem;align-items:center;flex-wrap:wrap;padding:.75rem;border:1px dashed #a0aec0;border-radius:.5rem}
 .attachment-drop:focus-within{outline:2px solid #2563eb}
 .attachment-drop .file-button{position:relative}

@@ -14,6 +14,57 @@ const output=process.env.SMARTCOURSE_VISUAL_DIR||'.local/markdown-images';
 const fixtures=fs.mkdtempSync(path.join(os.tmpdir(),'smartcourse-md-image-'));
 const asset=(n)=>'/api/v1/assets/aaaaaaaa-aaaa-4aaa-8aaa-'+String(n).padStart(12,'0');
 const tiny=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAHUlEQVR4nGO0iar4z0ABYKJE86gBowaMGjCYDAAAlAQCLVC9ZQcAAAAASUVORK5CYII=','base64');
+async function checkMarkdownHeightGrip(browser){
+ for(const {width,touch,min} of [{width:320,touch:true,min:44},{width:390,touch:true,min:44},{width:390,touch:false,min:44},{width:1024,touch:true,min:44},{width:1440,touch:false,min:24}]){
+  const context=await browser.newContext({viewport:{width,height:760},hasTouch:touch,isMobile:touch,deviceScaleFactor:1,serviceWorkers:'block'});
+  const page=await context.newPage();
+  try{
+   await page.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+   await page.goto(origin+'/tests/markdown_images_mock.html');
+   const grip=page.getByRole('button',{name:'调整 Markdown 编辑器高度',exact:true});
+   const viewport=page.locator('.markdown-edit-viewport');
+   await grip.scrollIntoViewIfNeeded();
+   const target=await grip.boundingBox();
+   assert(target);
+   if(min===44)assert(target.height>=44&&target.width>=44,'Markdown resize target at '+width+'/'+touch+' is '+target.height+'px (need 44px)');
+   else assert.equal(target.height,min,'desktop fine-pointer grip height unchanged');
+   assert.equal(await page.evaluate(()=>matchMedia('(any-pointer: coarse)').matches),touch);
+   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Markdown sizing leaves no page overflow');
+   const initial=await viewport.evaluate(el=>el.getBoundingClientRect().height);
+   const x=Math.round(target.x+target.width/2),y=Math.round(target.y+target.height-6);
+   assert(await grip.evaluate((el,{x,y})=>document.elementFromPoint(x,y)===el,{x,y}),'visible handle edge is part of the target');
+   if(touch){
+    const cdp=await context.newCDPSession(page);
+    try{
+     await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
+     await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x,y:y+34}]});
+     await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    }finally{await cdp.detach();}
+   }else{
+    await page.mouse.move(x,y);await page.mouse.down();
+    await page.mouse.move(x,y+34,{steps:3});await page.mouse.up();
+   }
+   assert.equal(await viewport.evaluate(el=>parseFloat(el.style.height)),Math.round(initial+34),'genuine pointer drag changes the viewport by its full delta');
+   await page.getByLabel('独立附件',{exact:true}).focus();
+   await page.keyboard.press('Shift+Tab');
+   assert(await grip.evaluate(el=>document.activeElement===el),'grip stays reachable in normal keyboard order');
+   await page.keyboard.press('ArrowDown');
+   assert.equal(await viewport.evaluate(el=>parseFloat(el.style.height)),Math.round(initial+66));
+   await page.keyboard.press('ArrowUp');
+   assert.equal(await viewport.evaluate(el=>parseFloat(el.style.height)),Math.round(initial+34));
+   await page.keyboard.press('Home');
+   assert.equal(await viewport.evaluate(el=>el.style.height),'192px');
+   await page.keyboard.press('End');
+   assert.equal(await viewport.evaluate(el=>parseFloat(el.style.height)),await page.evaluate(()=>innerHeight-72));
+   await page.keyboard.press('Enter');
+   assert.deepEqual(await viewport.evaluate(el=>[el.style.height,el.getBoundingClientRect().height]),['',initial]);
+   await page.keyboard.press('ArrowDown');await page.keyboard.press('Space');
+   assert.deepEqual(await viewport.evaluate(el=>[el.style.height,el.getBoundingClientRect().height]),['',initial]);
+   assert.equal(await page.locator('#saved').textContent(),'前文\n\n后文','resizing does not change Markdown');
+   console.log('PASS Markdown author height grip '+width+'px '+(touch?'touch':'fine')+': '+target.height+'px; pointer, Tab, bounds and reset');
+  }finally{await context.close();}
+ }
+}
 async function main(){
  fs.mkdirSync(output,{recursive:true});
  const disk=path.join(fixtures,'dragged.png');fs.writeFileSync(disk,tiny);
@@ -42,10 +93,11 @@ async function main(){
  let vite,browser;
  try {
   const {createServer}=await import('vite');
-  vite=await createServer({root:path.join(__dirname,'..'),server:{host:bindHost,port:Number(fixtureUrl.port||'80'),strictPort:true}});
+  vite=await createServer({root:path.join(__dirname,'..'),cacheDir:path.join(fixtures,'vite'),server:{host:bindHost,port:Number(fixtureUrl.port||'80'),strictPort:true}});
   await vite.listen();
   assert.equal(vite.httpServer.address().port,Number(fixtureUrl.port||'80'),'Vite bound the exact fixture port');
   browser=await chromium.launch({headless:true,executablePath,args:['--no-sandbox']});
+  await checkMarkdownHeightGrip(browser);
   for(const width of [320,390,1440]){
    const context=await browser.newContext({viewport:{width,height:width===320?600:850},serviceWorkers:'block'});
    await context.grantPermissions(['clipboard-read','clipboard-write'],{origin});
