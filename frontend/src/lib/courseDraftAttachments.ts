@@ -13,7 +13,7 @@ const read=(id:string,signal:AbortSignal)=>request<Asset>(`/assets/${id}/metadat
 const stop=(run?:Run)=>{for(const w of run?.watches.values()??[])w.cancel();run?.watches.clear();};
 
 export function useCourseDraftAttachments(scope:string,blocks:readonly AuthorCourseBlock[]){
- const ids=[...new Set(blocks.flatMap(b=>b.kind==='video'?[b.asset_id,b.subtitle_asset_id]:b.kind==='document'?[b.asset_id]:[]).filter(validId).map(key))].sort();
+ const ids=[...new Set(blocks.flatMap(b=>b.kind==='video'?[b.asset_id,b.subtitle_asset_id]:b.kind==='document'||b.kind==='attachment'?[b.asset_id]:[]).filter(validId).map(key))].sort();
  const signature=ids.join(',');
  const active=useRef<Run|undefined>(undefined);
  const [snapshot,setSnapshot]=useState<{run:Run;entries:Map<string,Entry>}>();
