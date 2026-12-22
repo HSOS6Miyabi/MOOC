@@ -25,6 +25,18 @@ async function main(){
   const scrollArea=page.locator('.pdf-viewer .pdf-page');
   const sheets=scrollArea.locator('.pdf-sheet');
   const canvas=number=>scrollArea.locator(`canvas[aria-label="第 ${number} 页"]`);
+  const more=page.getByRole('button',{name:'更多文档工具',exact:true});
+  const close=page.getByRole('button',{name:'关闭文档工具',exact:true});
+  const zoom=page.getByRole('combobox',{name:'文档缩放',exact:true});
+  const openTool=async name=>{
+   if(await more.isVisible())await more.click();
+   await page.getByRole('button',{name,exact:true}).click();
+  };
+  const selectZoom=async value=>{
+   if(!await zoom.isVisible())await more.click();
+   await zoom.selectOption(value);
+   if(await close.isVisible())await close.click();
+  };
   const waitForPage=number=>page.waitForFunction(n=>document.querySelector('[aria-label="文档页码"]')?.value===String(n),number);
   const waitForSheet=number=>page.waitForFunction(n=>{
    const area=document.querySelector('.pdf-page'),sheet=area?.querySelectorAll('.pdf-sheet')[n-1];
@@ -74,7 +86,7 @@ async function main(){
   await canvas(1).waitFor({state:'visible'});
 
   const fitWidth=await canvas(1).evaluate(element=>element.getBoundingClientRect().width);
-  await page.getByLabel('文档缩放').selectOption('1.5');
+  await selectZoom('1.5');
   await page.waitForFunction(width=>{
    const element=document.querySelector('.pdf-page canvas[aria-label="第 1 页"]');
    return !!element&&element.getBoundingClientRect().width>width*1.4;
@@ -82,9 +94,10 @@ async function main(){
   const zoomWidth=await canvas(1).evaluate(element=>element.getBoundingClientRect().width);
   assert.ok(zoomWidth>fitWidth*1.4,'Zoom enlarges the displayed page');
   assert.equal(await scrollArea.evaluate(area=>area.scrollWidth>area.clientWidth),true,'Zoomed pages can be scrolled horizontally');
-  await page.getByLabel('文档缩放').selectOption('1');
+  await selectZoom('1');
 
-  const search=page.getByLabel('全文搜索');
+  const search=page.getByRole('searchbox',{name:'全文搜索',exact:true});
+  await openTool('全文搜索');
   await search.fill('SmartCourse PDF.js Second Page Check');
   await page.getByRole('button',{name:'搜索',exact:true}).click();
   const result=page.locator('.pdf-search-results').getByRole('button',{name:/第 2 页/});
@@ -93,8 +106,10 @@ async function main(){
   await result.click();
   await waitForPage(2);
   await waitForSheet(2);
-  await page.getByText('查看本页文本',{exact:true}).click();
+  await openTool('查看本页文本');
   assert.match(await page.locator('.pdf-text p').innerText(),/SmartCourse PDF\.js Second Page Check/);
+  await page.getByRole('button',{name:'关闭文档工具',exact:true}).click();
+  await openTool('全文搜索');
   await search.fill('Missing PDF fixture phrase');
   assert.equal(await page.locator('.pdf-search-results').count(),0);
   await page.getByRole('button',{name:'搜索',exact:true}).click();

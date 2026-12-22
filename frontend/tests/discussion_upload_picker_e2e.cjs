@@ -32,7 +32,9 @@ async function main(){
      posts++;scopes.push(url.searchParams.get('discussion_class_id'));
      const name=/filename="([^"]+)"/.exec(req.postDataBuffer()?.toString('utf8')||'')?.[1]||'fixture.txt';
      if(mode==='hold'){await new Promise(done=>{releaseHold=done});try{await route.abort();}catch{}return;}
-     if(mode==='hold-ok')await new Promise(done=>{releaseHold=done});
+     const failAfterHold=mode==='hold-fail';
+     if(mode==='hold-ok'||failAfterHold)await new Promise(done=>{releaseHold=done});
+     if(failAfterHold){mode='ok';return json(route,503,{error:{message:'合成上传失败'}});}
      if(mode==='fail'){mode='ok';return json(route,503,{error:{message:'合成上传失败'}});}
      const id='00000000-0000-4000-8000-'+String(posts).padStart(12,'0');
      if(name.endsWith('.avif')){
@@ -148,8 +150,14 @@ async function main(){
    await remove.focus();await touch(remove);await page.keyboard.press('Space');releaseHold();
    await focused(pickButton);
    await page.screenshot({path:path.join(output,'discussion-cancel-focus-'+width+'.png'),animations:'disabled'});
-   mode='fail';await choose('retry-keyboard.txt');
-   const retry=page.getByRole('button',{name:'重试',exact:true});await retry.waitFor();await retry.focus();await touch(retry);
+   mode='hold-fail';releaseHold=null;await choose('retry-keyboard.txt');
+   const firstPending=page.locator('.pending-image').filter({hasText:'retry-keyboard.txt'});
+   await firstPending.waitFor();
+   for(let i=0;i<100&&!releaseHold;i++)await new Promise(done=>setTimeout(done,50));assert.equal(typeof releaseHold,'function');
+   const initialFocus=await firstPending.evaluate(row=>({rowFocused:document.activeElement===row,active:document.activeElement?.tagName}));
+   assert.equal(initialFocus.rowFocused,true,'initial file selection must retain keyboard focus in its pending row: '+JSON.stringify(initialFocus));
+   releaseHold();
+   const retry=page.getByRole('button',{name:'重试',exact:true});await retry.waitFor();await focused(retry);await touch(retry);
    // A second failed retry restores its own retry control rather than losing focus.
    mode='fail';await page.keyboard.press('Enter');await retry.waitFor();await focused(retry);
    mode='ok';await page.keyboard.press('Enter');
@@ -158,7 +166,9 @@ async function main(){
    assert.equal(await draft.inputValue(),'保留未发布的合成讨论草稿');
    assert.equal(posts,8);assert.equal(direct,8);assert(scopes.every(scope=>scope==='fixture-class'));
    // Moving focus during a retry is intentional; completion must not steal it.
-   mode='fail';await choose('keep-focus.txt');await retry.waitFor();await retry.focus();
+   mode='hold-fail';releaseHold=null;await choose('keep-focus.txt');
+   for(let i=0;i<100&&!releaseHold;i++)await new Promise(done=>setTimeout(done,50));assert.equal(typeof releaseHold,'function');
+   await draft.focus();releaseHold();await retry.waitFor();await focused(draft);await retry.focus();
    mode='hold-ok';releaseHold=null;await page.keyboard.press('Enter');
    for(let i=0;i<100&&!releaseHold;i++)await new Promise(done=>setTimeout(done,50));assert.equal(typeof releaseHold,'function');
    await draft.focus();releaseHold();await page.getByRole('link',{name:'keep-focus.txt',exact:true}).waitFor();await focused(draft);

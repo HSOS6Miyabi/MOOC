@@ -4,15 +4,19 @@ export type CourseCodeFile={name:string;content:string;language?:string};
 export type CourseBlock=BlockBase&(
  {kind:'markdown';markdown:string}|
  {kind:'document';asset_id:string}|
+ {kind:'attachment';asset_id:string}|
  {kind:'video';asset_id?:string;url?:string;subtitle_asset_id?:string}|
  {kind:'code';files:CourseCodeFile[];entrypoint?:string;language?:string}
 );
-export type AuthorCourseBlock=CourseBlock|BlockBase&{kind:'document';asset_id?:string};
+export type AuthorCourseBlock=CourseBlock|BlockBase&{kind:'document'|'attachment';asset_id?:string};
 export type CourseBlockKind=CourseBlock['kind'];
-export const COURSE_BLOCK_KINDS=['markdown','video','document','code'] as const;
-export const BLOCK_LABEL:Record<CourseBlockKind,string>={markdown:'正文',video:'视频',document:'文档',code:'代码'};
+export const COURSE_BLOCK_KINDS=['markdown','video','document','attachment','code'] as const;
+export const BLOCK_LABEL:Record<CourseBlockKind,string>={markdown:'正文',video:'视频',document:'文档',attachment:'附件',code:'代码'};
 export const MAX_COURSE_BLOCKS=64,MAX_CODE_FILES=32,MAX_COURSE_FILES=128;
 export const MAX_MARKDOWN_BYTES=1_000_000,MAX_CODE_FILE_BYTES=262_144,MAX_CONTENT_BYTES=1_500_000;
+export const COURSE_ATTACHMENT_ACCEPT='.txt,.java,.zip';
+export const isCourseAttachmentName=(name:string)=>/\.(?:txt|java|zip)$/i.test(name);
+export const isCourseAttachmentMedia=(type:string)=>type==='text/plain'||type==='application/zip';
 const encoder=new TextEncoder();
 const bytes=(value:string)=>encoder.encode(value).length;
 const validUUID=(value:string)=>/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(value);
@@ -24,7 +28,7 @@ export function makeCourseBlock(kind:CourseBlockKind,id:NewId=makeId):AuthorCour
  const base={id:id()};
  if(kind==='markdown')return {...base,kind,markdown:''};
  if(kind==='code')return {...base,kind,files:[{name:'Main.java',content:''}]};
- return kind==='video'?{...base,kind:'video'}:{...base,kind:'document'};
+ return kind==='video'?{...base,kind:'video'}:{...base,kind};
 }
 
 export function courseDraftBlocks(source:LegacyCourse,id:NewId=makeId):AuthorCourseBlock[]{
@@ -33,7 +37,7 @@ export function courseDraftBlocks(source:LegacyCourse,id:NewId=makeId):AuthorCou
   if(kind==='markdown')return {...base,kind,markdown:block.markdown};
   if(kind==='code')return {...base,kind,files:block.files.map(({name,content,language})=>({name,content,language})),entrypoint:block.entrypoint,language:block.language};
   if(kind==='video')return {...base,kind,asset_id:block.asset_id,url:block.url,subtitle_asset_id:block.subtitle_asset_id};
-  return {...base,kind:'document',asset_id:block.asset_id};
+  return {...base,kind,asset_id:block.asset_id};
  });
  const blocks:AuthorCourseBlock[]=[];
  if(source.body_markdown?.trim())blocks.push({id:id(),kind:'markdown',markdown:source.body_markdown});
@@ -104,6 +108,9 @@ export function compileCourseBlocks(input:readonly AuthorCourseBlock[]):CompileR
     ...(block.subtitle_asset_id?{subtitle_asset_id:block.subtitle_asset_id}:{})});
   }else if(block.kind==='document'){
    if(!block.asset_id||!validUUID(block.asset_id))return fail('请先上传或关联一个文档。');
+   out.push({...base,kind:block.kind,asset_id:block.asset_id});
+  }else if(block.kind==='attachment'){
+   if(!block.asset_id||!validUUID(block.asset_id))return fail('请先上传一个普通附件，或者移除这个空内容块。');
    out.push({...base,kind:block.kind,asset_id:block.asset_id});
   }else if(block.kind==='code'){
    if(!block.files.length||block.files.length>MAX_CODE_FILES)return fail('一个代码块需要 1 至 32 个文件。');

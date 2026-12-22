@@ -171,31 +171,49 @@ async function main() {
       await student.locator('.pdf-viewer canvas[aria-label="第 1 页"]').waitFor({ state: 'visible' });
       await student.getByRole('button', { name: '下一页' }).click();
       assert.equal(await student.getByLabel('文档页码').inputValue(), '2');
+      const pdfTools=student.getByRole('group',{name:'文档阅读工具',exact:true});
+      const morePdf=pdfTools.getByRole('button',{name:'更多文档工具',exact:true});
+      const closePdfTool=student.getByRole('button',{name:'关闭文档工具',exact:true});
+      if(await morePdf.isVisible())await morePdf.click();
+      await student.getByRole('button',{name:'查看本页文本',exact:true}).click();
       await student.waitForFunction(() => document.querySelector('.pdf-text p')?.textContent?.includes('SmartCourse PDF.js Second Page Check'), null, { timeout: 15000 });
+      await closePdfTool.click();
       await layout(student, 'student PDF preview');
       if (target.name === 'desktop-chromium') {
         const viewport = student.viewportSize();
         try {
           await student.setViewportSize({ width: 320, height: 720 });
           await student.waitForFunction(() => {
-            const toolbar = document.querySelector('.pdf-toolbar');
+            const toolbar = document.querySelector('.document-toolbar');
             if (!toolbar) return false;
             const bounds = toolbar.getBoundingClientRect();
             const controls = Array.from(toolbar.querySelectorAll('button,input,select'));
-            const buttons = toolbar.querySelectorAll('.pdf-pagination button');
-            return bounds.width > 0 && controls.length === 7 && toolbar.querySelectorAll('.pdf-zoom-controls button,.pdf-zoom-controls select').length === 4 &&
+            const buttons = toolbar.querySelectorAll('.document-toolbar-pagination button');
+            const present = toolbar.querySelectorAll('.document-toolbar-presentation button[aria-label="放映"]:not(:disabled)');
+            const slideButton = present[0]?.getBoundingClientRect();
+            return bounds.width > 0 && controls.length === 5 && present.length === 1 &&
+              slideButton.width >= 44 && slideButton.height >= 44 && toolbar.querySelectorAll('.document-toolbar-zoom').length === 0 &&
               controls.every(control => {
                 const rect = control.getBoundingClientRect();
                 return rect.width > 0 && rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1;
               }) && buttons.length === 2 &&
               Math.abs(buttons[0].getBoundingClientRect().top - buttons[1].getBoundingClientRect().top) <= 1;
           });
+          await morePdf.click();
+          const foldedZoom=student.getByRole('group',{name:'调整显示比例',exact:true});
+          assert.equal(await foldedZoom.locator('button,select').count(),4);
+          for(const control of await foldedZoom.locator('button,select').all()){
+            const bounds=await control.boundingBox();assert(bounds&&bounds.width>=44&&bounds.height>=44);
+          }
+          await student.keyboard.press('Escape');
+          await closePdfTool.waitFor({state:'hidden'});
+          assert(await morePdf.evaluate(e=>e===document.activeElement));
           for (const width of [320, 360, 390, 412]) {
             await student.setViewportSize({ width, height: 720 });
             await student.evaluate(async()=>{await document.fonts.ready;});
             await student.waitForFunction(() => {
-              const input = document.querySelector('.pdf-pagination input');
-              const pagination = document.querySelector('.pdf-pagination');
+              const input = document.querySelector('.document-toolbar-pagination input');
+              const pagination = document.querySelector('.document-toolbar-pagination');
               if (!input || !pagination) return false;
               const style = getComputedStyle(input);
               const context = document.createElement('canvas').getContext('2d');
@@ -207,7 +225,7 @@ async function main() {
                 Math.abs(buttons[0].getBoundingClientRect().top - buttons[1].getBoundingClientRect().top) <= 1;
             }).catch(async error=>{
               const geometry=await student.evaluate(()=>{
-                const input=document.querySelector('.pdf-pagination input'),pagination=document.querySelector('.pdf-pagination');
+                const input=document.querySelector('.document-toolbar-pagination input'),pagination=document.querySelector('.document-toolbar-pagination');
                 const style=getComputedStyle(input),context=document.createElement('canvas').getContext('2d');
                 context.font=style.fontWeight+' '+style.fontSize+' '+style.fontFamily;
                 return {inputWidth:input.clientWidth,paddingLeft:style.paddingLeft,paddingRight:style.paddingRight,digitWidth:context.measureText('9999').width,paginationWidth:pagination.clientWidth,scrollWidth:pagination.scrollWidth,buttons:[...pagination.querySelectorAll('button')].map(b=>({top:b.getBoundingClientRect().top,width:b.getBoundingClientRect().width}))};

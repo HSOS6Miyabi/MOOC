@@ -1,0 +1,47 @@
+.sc-ppt-present-button { display:inline-flex; align-items:center; justify-content:center; gap:6px; white-space:nowrap; }
+.sc-ppt-presentation {
+ position:fixed; inset:0; box-sizing:border-box;
+ inline-size:100vw; block-size:100dvh; max-inline-size:none; max-block-size:none;
+ margin:0; padding:0; border:0; color:#f5f7fb; background:#111419;
+ overflow:hidden; overscroll-behavior:none;
+}
+.sc-ppt-presentation::backdrop { background:#111419; }
+html:has(.sc-ppt-presentation[open]) { overflow:hidden; }
+.sc-ppt-surface {
+ box-sizing:border-box; display:grid; grid-template-rows:minmax(0,1fr) auto;
+ gap:8px; inline-size:100%; block-size:100%; overflow:hidden;
+ padding:max(8px,env(safe-area-inset-top)) max(8px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left));
+ color:#f5f7fb; background:#111419; outline:none;
+}
+.sc-ppt-surface:fullscreen { inline-size:100%; block-size:100%; }
+.sc-ppt-slide-area,.sc-ppt-stage { min-inline-size:0; min-block-size:0; inline-size:100%; block-size:100%; overflow:hidden; }
+.sc-ppt-slide-area { touch-action:pan-y; }
+.sc-ppt-stage { position:relative; display:grid; place-items:center; }
+.sc-ppt-stage canvas {
+ display:block; max-inline-size:100%; max-block-size:100%; background:#fff;
+ box-shadow:0 0 30px #0007;
+}
+.sc-ppt-stage canvas[hidden] { display:none; }
+.sc-ppt-stage :is(p,[role=alert]) { margin:0; padding:12px; text-align:center; }
+.sc-ppt-controls {
+ justify-self:start; display:flex; align-items:center; flex-wrap:wrap; gap:3px;
+ max-inline-size:100%; border-radius:9px;
+ padding:3px; background:#242b36; border:1px solid #3e4857;
+}
+.sc-ppt-surface button {
+ display:inline-flex; gap:5px; align-items:center; justify-content:center;
+ min-inline-size:44px; min-block-size:44px; padding:4px 8px;
+ background:transparent; border:0; border-radius:6px; color:inherit; font:inherit; white-space:nowrap;
+}
+.sc-ppt-surface button:enabled { cursor:pointer; }
+.sc-ppt-surface button:enabled:hover { background:#3a4658; }
+.sc-ppt-surface button:focus-visible { outline:2px solid #a5caff; outline-offset:-2px; }
+.sc-ppt-surface button:disabled { opacity:.45; }
+.sc-ppt-controls output { min-inline-size:42px; text-align:center; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.sc-ppt-sr-only {
+ position:absolute; inline-size:1px; block-size:1px; margin:-1px; padding:0;
+ overflow:hidden; clip-path:inset(50%); white-space:nowrap; border:0;
+}
+@media (max-width:520px){
+ .sc-ppt-present-button > span,.sc-ppt-controls button > span { display:none; }
+}
