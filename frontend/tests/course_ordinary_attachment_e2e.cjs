@@ -4,6 +4,8 @@ const {chromium}=require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE||'playwright
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 
 const id='00000000-0000-4000-8000-000000000101';
+const anonymousId='00000000-0000-4000-8000-000000000102';
+const unsafeId='00000000-0000-4000-8000-000000000103';
 const asset={id,name:'课程合成附件.txt',url:'https://invalid.example.test/not-used',state:'ready',media_type:'text/plain',size:23,metadata:{}};
 const itemsPath='/api/v1/collections/fixture-collection/items';
 const bytes='synthetic attachment only';
@@ -12,10 +14,10 @@ const fixtureItem={id:'fixture-item',title:'旧版内容',chapter:'第一章',po
 (async()=>{
  const {createServer}=await import('vite'),{default:react}=await import('@vitejs/plugin-react');
  const cacheDir=fs.mkdtempSync(path.join(os.tmpdir(),'sc-course-attachment-'));
- const networkDownloads=[];
+ const networkDownloads=[]; const port=await new Promise((resolve,reject)=>{const probe=require('node:net').createServer();probe.on('error',reject);probe.listen(0,'127.0.0.1',()=>{const p=probe.address().port;probe.close(()=>resolve(p));});});
  const server=await createServer({configFile:false,root:path.resolve(__dirname,'..'),cacheDir,plugins:[react(),{name:'fixture-attachment-bytes',configureServer(vite){
   vite.middlewares.use((req,res,next)=>{
-   if(req.url!=='/api/v1/assets/'+id+'?proxy=1')return next();
+   if(![id,anonymousId,unsafeId].some(value=>req.url==='/api/v1/assets/'+value+'?proxy=1'))return next();
    networkDownloads.push(req.url);
    res.writeHead(200,{'Content-Type':'text/plain','Content-Length':Buffer.byteLength(bytes),'Accept-Ranges':'bytes',
     'X-Content-Type-Options':'nosniff','Content-Disposition':'inline'});
@@ -23,7 +25,7 @@ const fixtureItem={id:'fixture-item',title:'旧版内容',chapter:'第一章',po
   });
  }}],
   optimizeDeps:{noDiscovery:false,entries:['tests/course_blocks_mock.html','tests/course_ordinary_attachment_mock.html']},
-  server:{host:'127.0.0.1',port:0,strictPort:true}});
+  server:{host:'127.0.0.1',port,strictPort:true}});
  let b;
  try{
   await server.listen();
@@ -47,7 +49,9 @@ const fixtureItem={id:'fixture-item',title:'旧版内容',chapter:'第一章',po
      if(path==='/api/v1/storage/uploads'&&method==='POST')return route.fulfill({json:{mode:'proxy'}});
      if(path==='/api/v1/assets'&&method==='POST'){assert.match(req.postData(),/synthetic attachment only/);return route.fulfill({json:asset});}
      if(path==='/api/v1/assets/'+id+'/metadata')return errorAsset?route.fulfill({status:403,json:{error:'fixture denied'}}):route.fulfill({json:{...asset,name:downloadName}});
-     if(path==='/api/v1/assets/'+id&&url.searchParams.get('proxy')==='1')return route.continue();
+     if(path==='/api/v1/assets/'+anonymousId+'/metadata')return route.fulfill({json:{...asset,id:anonymousId,name:undefined}});
+     if(path==='/api/v1/assets/'+unsafeId+'/metadata')return route.fulfill({json:{...asset,id:unsafeId,name:'../not-a-filename.txt'}});
+     if([id,anonymousId,unsafeId].some(value=>path==='/api/v1/assets/'+value)&&url.searchParams.get('proxy')==='1')return route.continue();
      return route.abort();
     });
     await p.goto(origin+'/tests/course_blocks_mock.html');
@@ -96,8 +100,38 @@ const fixtureItem={id:'fixture-item',title:'旧版内容',chapter:'第一章',po
      else assert.equal(downloaded.suggestedFilename(),name);
      assert.equal(fs.readFileSync(await downloaded.path(),'utf8'),bytes);
     }
+    // The Chrome accessibility tree must expose distinguishable download actions,
+    // even when a missing or unsafe filename must not become a suggested name.
+    const beforeMultiple=networkDownloads.length;
+    downloadName='第二讲 课堂资料.txt';
+    await p.goto(origin+page+'?multiple');
+    await attachment.nth(2).getByText('../not-a-filename.txt',{exact:true}).waitFor();
+    const expected=[
+     ['下载附件：第二讲 课堂资料.txt（第 2 个内容块）',id,downloadName],
+     ['下载附件：未命名文件（第 3 个内容块）',anonymousId,''],
+     ['下载附件：未命名文件（第 4 个内容块）',unsafeId,''],
+    ];
+    const actual=(await p.locator('main').ariaSnapshot()).split(String.fromCharCode(10))
+     .map(line=>line.match(/link "(下载附件[^"]*)"/)?.[1]).filter(Boolean);
+    assert.deepEqual(actual,expected.map(([label])=>label));
+    for(const [label,assetId,safeName] of expected){
+     const link=p.getByRole('link',{name:label,exact:true});
+     assert.equal(await link.getAttribute('download'),safeName);
+     await link.focus();assert.equal(await link.evaluate(el=>el===document.activeElement),true);
+     const pending=p.waitForEvent('download');await p.keyboard.press('Enter');
+     const downloaded=await pending;
+     if(safeName)assert.equal(downloaded.suggestedFilename(),safeName);
+     else assert.match(downloaded.suggestedFilename(),new RegExp('^'+assetId+'(?:\\.txt)?$'));
+     assert.equal(fs.readFileSync(await downloaded.path(),'utf8'),bytes);
+    }
+    assert.deepEqual(networkDownloads.slice(beforeMultiple),expected.map(([,assetId])=>'/api/v1/assets/'+assetId+'?proxy=1'));
+    const beforeRestricted=seen.filter(x=>x.path.startsWith('/api/v1/assets/')).length;
+    await p.goto(origin+page+'?multiple&blocked');
+    await attachment.nth(2).getByRole('status').waitFor();
+    assert.equal(await attachment.getByRole('link').count(),0);
+    assert.equal(seen.filter(x=>x.path.startsWith('/api/v1/assets/')).length,beforeRestricted);
     const accesses=()=>seen.filter(x=>x.path.startsWith('/api/v1/assets/'+id));
-    assert.equal(networkDownloads.length,beforeDownload+scenarios.length);
+    assert.equal(networkDownloads.length,beforeDownload+scenarios.length+3);
     for(const variant of ['?blocked','?invalid']){
      const before=accesses().length;
      await p.goto(origin+page+variant);
@@ -109,7 +143,7 @@ const fixtureItem={id:'fixture-item',title:'旧版内容',chapter:'第一章',po
     await p.goto(origin+page);
     await attachment.getByText('暂时无法查看此文件。',{exact:true}).waitFor();
     assert.equal(await attachment.getByRole('link').count(),0);
-    assert.equal(networkDownloads.length,beforeDownload+scenarios.length);
+    assert.equal(networkDownloads.length,beforeDownload+scenarios.length+3);
     assert.equal(seen.some(x=>x.path.endsWith('/preview')),false);
     assert.deepEqual(attempted,[]);
     assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
