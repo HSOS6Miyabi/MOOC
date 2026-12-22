@@ -14,7 +14,7 @@ import {ApiError,request} from '../lib/api';
 import {ErrorMessage} from './ui';
 import JudgeDiagnostics from './JudgeDiagnostics';
 import {connectJobEvents,judgeProgress,terminalJob,watchJobStatus,type JudgeProgress} from '../lib/jobStatus';
-const trialVerdicts:Record<string,string>={accepted:'测试全部通过',wrong_answer:'部分测试未通过',compile_error:'编译错误',
+const trialVerdicts:Record<string,string>={accepted:'测试全部通过',wrong_answer:'测试样例未通过',compile_error:'编译错误',
  runtime_error:'运行异常',time_or_memory_limit:'达到时间或内存限制'};
 const runVerdicts:Record<string,string>={completed:'运行完成',compile_error:'编译错误',runtime_error:'运行异常',
  time_or_memory_limit:'达到时间或内存限制',failed:'执行服务暂不可用',cancelled:'运行已取消'};
