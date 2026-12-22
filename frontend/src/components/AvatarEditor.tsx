@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState,type PointerEvent} from 'react';
+import {useEffect,useId,useRef,useState,type PointerEvent} from 'react';
 import {RotateCcw} from 'lucide-react';
 import UploadPicker from './UploadPicker';
 import Modal from './Modal';
@@ -8,6 +8,7 @@ import {avatarFile,cropRect,initialCrop,renderCrop,type Crop} from '../lib/avata
 export default function AvatarEditor({onClose,onSave,required=false,prompt}:{onClose:()=>void;onSave:(file:File)=>Promise<void>;required?:boolean;prompt?:string}){
  const [image,setImage]=useState<HTMLImageElement|null>(null),[crop,setCrop]=useState<Crop>(initialCrop);
  const [error,setError]=useState(''),[busy,setBusy]=useState(false),[loading,setLoading]=useState(false),[filename,setFilename]=useState('');
+ const [selectionError,setSelectionError]=useState(''),selectionErrorId=useId();
  const generation=useRef(0),preview=useRef<HTMLCanvasElement>(null);
  const drag=useRef<{id:number;x:number;y:number;crop:Crop}|null>(null);
  const points=useRef(new Map<number,{x:number;y:number}>());
@@ -36,17 +37,18 @@ export default function AvatarEditor({onClose,onSave,required=false,prompt}:{onC
  async function select(file?:File){
   if(!file||busy)return;
   const token=++generation.current;
-  setError('');setLoading(true);drag.current=null;points.current.clear();pinch.current=null;
+  setError('');setSelectionError('');setLoading(true);drag.current=null;points.current.clear();pinch.current=null;
   try{
    if(!['image/jpeg','image/png','image/webp','image/avif'].includes(file.type)&&!(/\.(jpe?g|png|webp|avif)$/i.test(file.name)&&!file.type))throw new Error('请选择 JPEG、PNG、WebP 或 AVIF 图片。');
    if(!file.size)throw new Error('图片不能为空。');
    const url=URL.createObjectURL(file);
    try{
-    const next=new Image();next.src=url;await next.decode();
+    const next=new Image();next.src=url;
+    try{await next.decode();}catch{throw new Error('无法读取这张图片。请确认文件未损坏，再重新选择。');}
     if(next.naturalWidth<1||next.naturalHeight<1||next.naturalWidth*next.naturalHeight>32_000_000)throw new Error('图片像素数量超出限制。');
     if(alive.current&&generation.current===token){if(imageUrl.current)URL.revokeObjectURL(imageUrl.current);imageUrl.current=url;setFilename(file.name);setImage(next);setCrop(initialCrop);}
    }finally{if(imageUrl.current!==url)URL.revokeObjectURL(url);}
-  }catch(e){if(alive.current&&generation.current===token)setError((e as Error).message||'无法读取图片。');}
+  }catch(e){if(alive.current&&generation.current===token)setSelectionError((e as Error).message||'无法读取图片。');}
   finally{if(alive.current&&generation.current===token)setLoading(false);}
  }
  function begin(e:PointerEvent<HTMLCanvasElement>){
@@ -74,7 +76,7 @@ export default function AvatarEditor({onClose,onSave,required=false,prompt}:{onC
  }
  async function save(){
   if(!image||busy||loading)return;
-  setBusy(true);setError('');
+  setBusy(true);setError('');setSelectionError('');
   try{await onSave(await avatarFile(image,crop));if(alive.current)onClose();}
   catch(e){if(alive.current)setError((e as Error).message);}
   finally{if(alive.current)setBusy(false);}
@@ -83,9 +85,10 @@ export default function AvatarEditor({onClose,onSave,required=false,prompt}:{onC
   <div className="dialog avatar-editor">
    <h2>裁剪头像</h2>{prompt&&<p className="avatar-policy-explanation" role="note">{prompt}</p>}<p className="muted">选择照片，调整缩放和位置。圆形区域为头像显示范围。</p>
    <UploadPicker label="头像图片" inputLabel="选择头像图片" buttonLabel={image?'更换图片':'选择或拖放图片'} accept="image/jpeg,image/png,image/webp,image/avif" drop disabled={busy}
-    description="JPEG、PNG、WebP 或 AVIF"
+    description="JPEG、PNG、WebP 或 AVIF" describedBy={selectionError?selectionErrorId:undefined}
     selectedSummary={filename?<><span className="avatar-filename" title={filename}>{filename}</span>{image&&<span> · {image.naturalWidth} × {image.naturalHeight} 像素</span>}</>:undefined}
     onFiles={files=>void select(files[0])}/>
+   {selectionError&&<p id={selectionErrorId} className="error" role="alert"><span>{selectionError}</span>{image&&<> <span>已保留原图片和裁剪设置。</span></>}</p>}
    {loading&&<p role="status">正在读取图片…</p>}
    {image&&<><div className="avatar-crop-stage"><canvas ref={preview} width={512} height={512} aria-label="头像裁剪预览" onPointerDown={begin} onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}/></div>
     <div className="avatar-crop-controls">
