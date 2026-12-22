@@ -31,8 +31,20 @@ def main():
         env = dict(os.environ, POSTGRES_PASSWORD=DB_PASSWORD, MAINTENANCE_PASSWORD=PASSWORD,
                    MAINTENANCE_API_TOKEN=TOKEN, MAINTENANCE_ROOT=str(root / "backup"),
                    MAINTENANCE_SOURCE_STORAGE=str(source), MAINTENANCE_PORT="18311")
+        # Do not let fixture liveness open a client in the DB under the exclusive
+        # backup check. Verify the target's Timescale extension separately below.
+        readiness = root / "compose.fixture-health.yaml"
+        readiness.write_text("""services:
+  postgres:
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d postgres &&
+          psql -XwAt -U "$$POSTGRES_USER" -d postgres -c 'SELECT 1'
+""", encoding="utf-8")
         command = ["docker", "compose", "-p", project, "-f", str(ROOT / "compose.yaml"),
-                   "-f", str(ROOT / "compose.maintenance.yaml")]
+                   "-f", str(ROOT / "compose.maintenance.yaml"), "-f", str(readiness)]
         proc = None
         log = root / "api.log"
         sessions = {role: uuid.uuid4().hex for role in ("admin", "teacher", "student")}
@@ -41,9 +53,15 @@ def main():
         def compose(*args, **kwargs):
             return subprocess.run([*command, *args], env=env, check=True, text=True, **kwargs)
 
-        def sql(statement):
-            return compose("exec", "-T", "postgres", "psql", "-U", "smartcourse", "-d", "smartcourse",
+        def sql(statement, database="smartcourse"):
+            return compose("exec", "-T", "postgres", "psql", "-U", "smartcourse", "-d", database,
                            "-v", "ON_ERROR_STOP=1", "-Atq", input=statement, capture_output=True).stdout.strip()
+
+        def source_clients():
+            # The observing connection must not contribute to the source count.
+            return int(sql("""SELECT count(*) FROM pg_stat_activity
+                              WHERE datname='smartcourse' AND backend_type='client backend'""",
+                           database="postgres"))
 
         def http(url, method="GET", body=None, headers=None, expected=200):
             hdr = dict(headers or {})
@@ -116,6 +134,7 @@ def main():
 
         try:
             compose("up", "-d", "--build", "maintenance")
+            assert sql("SELECT 1 FROM pg_extension WHERE extname='timescaledb'") == "1"
             wait_until(lambda: independent())
             start_api()
             actor = sql("SELECT id FROM users WHERE username='admin'")
@@ -198,6 +217,25 @@ def main():
             print("PASS scheduled database backup, restart catch-up, no duplicate execution and disconnected API")
             plan = api("/backup", "POST", {"scope":"full"})
             stop_api()
+            wait_until(lambda: source_clients() == 0, timeout=15)
+            # An ordinary external client must still block exactly this plan.
+            client = subprocess.Popen(
+                [*command, "exec", "-T", "postgres", "psql", "-XwAt", "-U", "smartcourse",
+                 "-d", "smartcourse"],
+                env=env, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            try:
+                wait_until(lambda: source_clients() == 1, timeout=10)
+                blocked = independent("/api/plan/execute", "POST",
+                                      {"id":plan["id"],"confirm":"FULL_BACKUP"}, expected=400)
+                assert blocked.get("error") == "完整备份需要先停止 API 和所有 Worker；检测到数据库仍有其他连接。"
+                assert independent()["plan"]["id"] == plan["id"]
+            finally:
+                client.stdin.close()
+                client.wait(timeout=15)
+            assert client.returncode == 0
+            wait_until(lambda: source_clients() == 0, timeout=15)
+            print("PASS full backup refused an ordinary connected client and retained the same plan")
             executed = independent("/api/plan/execute", "POST", {"id":plan["id"],"confirm":"FULL_BACKUP"}, expected=202)
             assert executed["id"] == plan["id"]
             final = wait_job(plan["id"])
