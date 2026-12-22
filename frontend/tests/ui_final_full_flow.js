@@ -663,16 +663,29 @@ async (sourcePage, capture = async () => {}, captureDiagnostic = async () => {},
     let releaseEncode, markEncode;
     const authorGate=new Promise(resolve=>{releaseEncode=resolve;});
     const reachedEncode=new Promise(resolve=>{markEncode=resolve;});
-    const holdEncode=async route=>{
-      if(route.request().method()==='POST'){markEncode(new URL(route.request().url()).pathname);await authorGate;}
-      await route.continue();
+    const activeEncodeRoutes=new Set(), routeErrors=[];
+    let heldEncodePath=null;
+    const holdEncode=route=>{
+      const request=route.request(), method=request.method(), path=new URL(request.url()).pathname;
+      const task=(async()=>{
+        if(method==='POST'){
+          if(heldEncodePath===null){heldEncodePath=path;markEncode(path);}
+          await authorGate;
+        }
+        await route.continue();
+      })().catch(error=>{routeErrors.push({method,path,error:String(error)});});
+      activeEncodeRoutes.add(task);
+      return task.finally(()=>activeEncodeRoutes.delete(task));
+    };
+    const drainEncodeRoutes=async()=>{
+      while(activeEncodeRoutes.size)await Promise.all([...activeEncodeRoutes]);
     };
     await teacher.route(isEncode,holdEncode);
     const uploadPromise=teacher.waitForResponse(r=>r.request().method()==='POST'&&isUpload(new URL(r.url())),{timeout:40000});
     const encodePromise=teacher.waitForResponse(r=>r.request().method()==='POST'&&isEncode(new URL(r.url())),{timeout:90000});
     // Attach handlers now so an earlier assertion/timeout cannot leave a rejected promise unhandled.
     uploadPromise.catch(()=>{});encodePromise.catch(()=>{});
-    let original;
+    let original, primaryVideoError, busyDiagnostic;
     try{
       await uploadAction.click();
       const reply=await uploadPromise;
@@ -688,7 +701,30 @@ async (sourcePage, capture = async () => {}, captureDiagnostic = async () => {},
         await block.getByRole('button',{name:'处理中…',exact:true}).isDisabled() &&
         await teacher.getByRole('button',{name:'保存内容',exact:true}).isDisabled() &&
         await block.locator('.course-block-asset').count()===0);
-    }finally{releaseEncode();await teacher.unroute(isEncode,holdEncode);}
+    }catch(error){
+      primaryVideoError=error;
+      busyDiagnostic=await teacher.evaluate(()=>{
+        const video=document.querySelector('.course-block-card[data-block-kind="video"]');
+        return {
+          progress:[...(video?.querySelectorAll('progress')||[])].map(element=>element.getAttribute('value')),
+          videoButtons:[...(video?.querySelectorAll('button')||[])].map(button=>({text:button.textContent.trim(),disabled:button.disabled})),
+          saveDisabled:[...document.querySelectorAll('button')].find(button=>button.textContent.trim()==='保存内容')?.disabled,
+          readyVideoAssets:video?.querySelectorAll('.course-block-asset').length
+        };
+      }).catch(error=>({snapshotError:String(error)}));
+    }finally{
+      // Finish our continuations before removing interception or closing the browser.
+      releaseEncode();
+      await drainEncodeRoutes();
+      try{await teacher.unroute(isEncode,holdEncode);}
+      catch(error){routeErrors.push({phase:'unroute',error:String(error)});}
+      await drainEncodeRoutes();
+    }
+    if(primaryVideoError){
+      primaryVideoError.message+='; encode diagnostic: '+JSON.stringify({heldEncodePath,busyDiagnostic,routeErrors});
+      throw primaryVideoError;
+    }
+    check('the held encode routes complete without interception errors',routeErrors.length===0,{heldEncodePath,routeErrors});
     const encodeResponse=await encodePromise,job=await encodeResponse.json(),options=encodeResponse.request().postDataJSON();
     check('the original uploaded asset enters full real VP9 worker queue',
       encodeResponse.ok()&&new URL(encodeResponse.url()).pathname==='/api/v1/assets/'+original.id+'/encode' &&
