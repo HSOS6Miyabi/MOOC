@@ -44,6 +44,8 @@
 .course-block-body[hidden]{display:none}
 .course-block-title,.course-video-source{max-width:25rem}
 .course-block-video,.course-block-code,.course-block-file-field{display:grid;min-width:0;gap:9px}
+.course-block-code.java-editor-focus-mode{display:flex}
+.course-block-code.java-editor-focus-mode>.course-code-commands[data-editing]{display:flex;flex:none}
 .course-block-video>button{justify-self:start}
 .course-block-subtitle{padding:7px 0}
 .course-block-subtitle[open]>summary{margin-bottom:8px}
@@ -58,10 +60,26 @@
 .course-code-toolbar .course-code-file-tabs>div>button:first-child{display:flex;align-items:center;gap:6px;min-height:44px;max-inline-size:min(260px,37cqi)}
 .course-code-toolbar .course-code-file-tabs button svg{flex:none}
 .course-code-toolbar .course-code-file-tabs button span{min-inline-size:0;overflow:hidden;text-overflow:ellipsis}
-.course-code-toolbar .java-toolbar-actions{min-width:0;max-width:100%;flex-wrap:wrap;justify-content:flex-end}
+.course-code-toolbar .java-toolbar-actions{min-width:0;max-width:100%;justify-content:flex-end}
+.course-code-more{display:contents}
+.course-code-more-trigger{display:none}
 @container editor-toolbar (max-width:440px){
- .course-code-toolbar .course-code-file-tabs{flex-basis:calc(100% - 51px)}
- .course-code-toolbar>.java-toolbar-actions{flex-basis:100%}
+ .course-code-toolbar .course-code-file-tabs{flex:1 1 0}
+ .course-code-more{display:block;position:relative;flex:none;z-index:4}
+ .course-code-more .course-code-more-trigger{display:flex;inline-size:44px;block-size:44px;padding:0;border-radius:8px}
+ .course-code-toolbar .course-code-more>.java-toolbar-actions{
+  --java-action-width:100%;--java-action-padding:8px;--java-action-label:inline;
+  position:absolute;inset-block-start:calc(100% + 4px);inset-inline-end:0;
+  inline-size:max-content;min-inline-size:9rem;max-inline-size:calc(100cqi - 10px);
+  padding:6px;display:none;flex-direction:column;align-items:stretch;gap:4px;
+  border:1px solid var(--workspace-theme-border,#dce3ee);border-radius:10px;
+  background:var(--workspace-theme-raised,#fff);color:var(--workspace-theme-text,#182b43);box-shadow:0 8px 24px #15294026;
+ }
+ .course-code-more[data-open=true]>.java-toolbar-actions,.course-code-more:has(dialog[open])>.java-toolbar-actions{display:flex}
+ .course-code-more[data-above=true]>.java-toolbar-actions{inset-block:auto calc(100% + 4px)}
+ .course-code-more .java-toolbar-actions>.code-history-tools{flex-direction:column}
+ .course-code-more .java-toolbar-actions :is(.code-history-button,.editor-preferences-trigger){justify-content:flex-start}
+ .course-code-more .java-toolbar-actions .java-toolbar-button-text{display:inline}
 }
 .course-code-commands label{min-width:0;margin:0}
 .course-code-commands select{max-width:16rem}

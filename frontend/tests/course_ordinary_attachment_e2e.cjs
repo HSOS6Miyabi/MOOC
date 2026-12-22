@@ -59,7 +59,7 @@ const fixtureItem={id:'fixture-item',title:'旧版内容',chapter:'第一章',po
     await p.getByRole('heading',{name:'编辑课程'}).waitFor();
     await p.getByRole('button',{name:'添加附件',exact:true}).click();
     const block=p.locator('[data-block-kind="attachment"]');
-    await block.getByRole('button',{name:'选择文件',exact:true}).waitFor();
+    await block.getByRole('button',{name:'选择附件文件',exact:true}).waitFor();
     await block.locator('input[type="file"]').setInputFiles({name:'fixture.pdf',mimeType:'application/pdf',buffer:Buffer.from('not uploaded')});
     await block.getByText('普通附件支持 TXT、Java 源文件或 ZIP。').waitFor();
     assert.equal(seen.filter(x=>x.path==='/api/v1/assets'&&x.method==='POST').length,0);

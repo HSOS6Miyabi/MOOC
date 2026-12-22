@@ -1,10 +1,11 @@
-import {ArrowDown,ArrowUp,ChevronDown,ChevronRight,FileCode,FileText,GripVertical,MoreHorizontal,Paperclip,Plus,Trash2,Video,X} from 'lucide-react';
+import {ArrowDown,ArrowUp,ChevronDown,ChevronRight,FileCode,FileText,GripVertical,Maximize2,Minimize2,MoreHorizontal,Paperclip,Plus,Trash2,Video,X} from 'lucide-react';
 import {lazy,Suspense,useContext,useEffect,useId,useLayoutEffect,useRef,useState,type ComponentType,type ReactNode} from 'react';
 import {upload,type Asset} from '../lib/api';
 import type {CourseDraftAttachments} from '../lib/courseDraftAttachments';
 import {BLOCK_LABEL,COURSE_ATTACHMENT_ACCEPT,COURSE_BLOCK_KINDS,isCourseAttachmentMedia,isCourseAttachmentName,MAX_CODE_FILES,MAX_COURSE_BLOCKS,makeCourseBlock,moveCourseBlock,unusedCourseCodeName,validCourseCodeFilename,
  type AuthorCourseBlock,type CourseCodeFile} from '../lib/courseBlocks';
 import CodeEditor from './CodeEditor';
+import {enterEditorFocus,focusEditorText,hasEditorPopup} from './editorFocusMode';
 import CodeHistoryControls from './CodeHistoryControls';
 import EditorPreferencesButton from './EditorPreferencesButton';
 import {CurrentAvatarContext} from './UserAvatar';
@@ -90,7 +91,8 @@ function UploadBlockFile({label,accept,subtitle=false,ordinaryAttachment=false,o
   }}finally{if(control.current===ctrl){control.current=null;onBusy(false);}}
  }
  return <div className="course-block-file-field">
-  <UploadPicker label={label} buttonRef={pickerButton} accept={accept} disabled={disabled||!!control.current} drop
+  <UploadPicker label={label} buttonLabel={subtitle?'选择字幕文件':ordinaryAttachment?'选择附件文件':'选择文档文件'}
+   buttonRef={pickerButton} accept={accept} disabled={disabled||!!control.current} drop
    description={subtitle?'支持 WebVTT（.vtt）。选择或拖入单个字幕文件。':ordinaryAttachment?'支持 TXT、Java 源文件和 ZIP；学生只能下载，不会预览或运行。':'选择或拖入单个文档；文件大小与类型按系统限制校验。'}
    onFiles={files=>{if(files[0])void start(files[0]);}}/>
   {task&&<div className="upload-transfer">
@@ -102,6 +104,38 @@ function UploadBlockFile({label,accept,subtitle=false,ordinaryAttachment=false,o
    }}>{task.failed?<><button type="button" className="secondary" disabled={disabled} onClick={()=>void start(task.file)}>重试</button><button type="button" className="secondary" onClick={()=>{finishTask();setError('');}}>关闭提示</button></>:<button type="button" className="secondary" onClick={()=>control.current?.abort()}>取消上传</button>}</div>
   </div>}
   <ErrorMessage message={error}/>
+ </div>;
+}
+
+function CourseCodeToolbarMore({children}:{children:ReactNode}){
+ const id=useId(),host=useRef<HTMLDivElement>(null),opener=useRef<HTMLButtonElement>(null);
+ const [open,setOpen]=useState(false),[above,setAbove]=useState(false);
+ useEffect(()=>{
+  if(!open)return;
+  function outside(event:PointerEvent){
+   if(event.target instanceof Node&&!host.current?.contains(event.target))setOpen(false);
+  }
+  document.addEventListener('pointerdown',outside);
+  return()=>document.removeEventListener('pointerdown',outside);
+ },[open]);
+ return <div ref={host} className="course-code-more" data-open={open} data-above={above}
+  onBlur={event=>{
+   if(open&&event.relatedTarget instanceof Node&&!event.currentTarget.contains(event.relatedTarget))setOpen(false);
+  }} onKeyDown={event=>{
+   if(!open||event.key!=='Escape'||event.defaultPrevented||
+    (event.target instanceof Element&&event.target.closest('dialog[open]'))||!opener.current?.getClientRects().length)return;
+   event.preventDefault();event.stopPropagation();opener.current.focus({preventScroll:true});setOpen(false);
+  }}>
+  <button ref={opener} type="button" className="secondary course-code-more-trigger" aria-label="更多代码工具" title="更多代码工具"
+   aria-expanded={open} aria-controls={id} onClick={event=>{
+    if(!open){
+     const {top,bottom}=event.currentTarget.getBoundingClientRect();
+     const below=window.innerHeight-bottom;
+     setAbove(below<185&&top>below);
+    }
+    setOpen(!open);
+   }}><MoreHorizontal size={18} aria-hidden="true"/></button>
+  <div id={id} className="java-toolbar-actions" role="group" aria-label="代码工具">{children}</div>
  </div>;
 }
 
@@ -118,6 +152,20 @@ function SourceFiles({block,update,disabled,historyScope}:{block:Extract<AuthorC
  const editorId=useId(),opener=useRef<HTMLButtonElement|null>(null),tabs=useRef<HTMLDivElement>(null);
  const fileIds=useRef(new Map<string,string>());
  const index=Math.max(0,Math.min(selected,block.files.length-1)),file=block.files[index];
+ const shell=useRef<HTMLDivElement>(null),stage=useRef<HTMLDivElement>(null),focusButton=useRef<HTMLButtonElement>(null);
+ const focusScroll=useRef({x:0,y:0});
+ const [focused,setFocused]=useState(false),[focusHeight,setFocusHeight]=useState<number>();
+ useLayoutEffect(()=>{
+  const root=shell.current,editorStage=stage.current;
+  if(!focused||!root||!editorStage)return;
+  const release=enterEditorFocus(root,editorStage,focusScroll.current,setFocusHeight);
+  const focus=window.requestAnimationFrame(()=>focusEditorText(root));
+  return()=>{
+   window.cancelAnimationFrame(focus);release();
+   window.requestAnimationFrame(()=>focusButton.current?.focus({preventScroll:true}));
+  };
+ },[focused]);
+
  useLayoutEffect(()=>{
   const strip=tabs.current,active=strip?.querySelector('.selected');
   if(!strip||!active)return;
@@ -173,7 +221,15 @@ function SourceFiles({block,update,disabled,historyScope}:{block:Extract<AuthorC
  }
  const extension=file?.name.split('.').pop()?.toLowerCase();
  const language=extension==='java'?'java':extension==='kt'||extension==='kts'?'kotlin':extension==='py'?'python':'plaintext';
- return <div className="course-block-code">
+ return <div ref={shell} className={'course-block-code'+(focused?' java-file-workspace java-editor-focus-mode':'')}
+  role={focused?'dialog':undefined} aria-modal={focused||undefined} aria-label={focused?'代码编辑器全屏模式':undefined}
+  onKeyDownCapture={event=>{
+   if(!focused||event.key!=='Escape'||event.defaultPrevented||event.nativeEvent.isComposing||event.keyCode===229||
+    (event.target instanceof Element&&event.target.closest('dialog[open],.course-code-more[data-open="true"],.course-code-rename'))||
+    hasEditorPopup(shell.current))return;
+   const root=shell.current;
+   requestAnimationFrame(()=>{if(root?.isConnected&&!hasEditorPopup(root))setFocused(false);});
+  }}>
   <div className="java-files-toolbar course-code-toolbar">
    <div className="code-tabs course-code-file-tabs" ref={tabs} role="group" aria-label="代码文件">
     {block.files.map((f,i)=><div key={editorKey(f)} className={i===index?'selected':''}>
@@ -189,22 +245,31 @@ function SourceFiles({block,update,disabled,historyScope}:{block:Extract<AuthorC
       <X size={14} aria-hidden="true"/></button>}
     </div>)}
    </div>
+   {file&&<button ref={focusButton} type="button" className="secondary java-focus-toggle"
+    aria-label={focused?'退出全屏':'全屏编辑'} title={focused?'退出全屏':'全屏编辑'} aria-pressed={focused}
+    onClick={()=>{
+     if(!focused){focusScroll.current={x:window.scrollX,y:window.scrollY};setNameEdit(undefined);opener.current=null;}
+     setFocused(!focused);
+    }}>
+    {focused?<Minimize2 size={18} aria-hidden="true"/>:<Maximize2 size={18} aria-hidden="true"/>}
+    <span className="java-toolbar-button-text">{focused?'退出全屏':'全屏'}</span>
+   </button>}
    <button type="button" className="java-new-file" aria-label="新建文件" title="新建文件"
     aria-expanded={nameEdit?.index===-1} aria-controls={nameEdit?.index===-1?editorId:undefined}
     disabled={disabled||block.files.length>=MAX_CODE_FILES}
     onClick={e=>beginName({index:-1,value:unusedCourseCodeName(block.files)},e.currentTarget)}>
     <Plus size={18} aria-hidden="true"/><span className="java-toolbar-button-text">新建文件</span>
    </button>
-   <div className="java-toolbar-actions">
+   <CourseCodeToolbarMore>
     <CodeHistoryControls config={history} value={{files:block.files,entrypoint:block.entrypoint}} disabled={disabled}
      validate={next=>next.files.length>0&&next.files.length<=MAX_CODE_FILES&&next.files.every((item,i)=>validCourseCodeFilename(item.name)&&
       !next.files.slice(0,i).some(early=>early.name.toLowerCase()===item.name.toLowerCase()))}
      apply={next=>{if(!disabled){const same=next.files.findIndex(item=>item.name===file?.name);setSelected(Math.max(0,same));setNameEdit(undefined);setError('');
       update({...block,files:next.files.slice(),entrypoint:next.entrypoint});}}}/>
     {file&&<EditorPreferencesButton codeLanguage={language!=='plaintext'} canEdit={!disabled} canRename={!disabled}/>}
-   </div>
+   </CourseCodeToolbarMore>
   </div>
-  {file&&<div className="course-code-commands">
+  {file&&<div className="course-code-commands" data-editing={!!nameEdit||undefined}>
    {nameEdit&&<div id={editorId} className="course-code-rename">
     <label>文件名<input key={nameEdit.index} autoFocus value={nameEdit.value} disabled={disabled}
      aria-invalid={!!error} aria-describedby={error?editorId+'-error':undefined}
@@ -215,13 +280,15 @@ function SourceFiles({block,update,disabled,historyScope}:{block:Extract<AuthorC
     <button type="button" className="secondary" onClick={()=>finishName()}>取消</button>
     {error&&<small id={editorId+'-error'} className="error" role="alert">{error}</small>}
    </div>}
-   <label>入口文件（可选）<select value={block.entrypoint??''} disabled={disabled} onChange={e=>update({...block,entrypoint:e.currentTarget.value||undefined})}>
+   {!focused&&<label>入口文件（可选）<select value={block.entrypoint??''} disabled={disabled} onChange={e=>update({...block,entrypoint:e.currentTarget.value||undefined})}>
     <option value="">未指定</option>{block.files.map(f=><option key={editorKey(f)} value={f.name}>{f.name}</option>)}
-   </select></label>
+   </select></label>}
   </div>}
-  {file&&<CodeEditor value={file.content} documentKey={editorKey(file)} filename={file.name} readOnly={disabled}
-   language={language} label={`源码：${file.name}`}
-   onChange={content=>update({...block,files:block.files.map((f,i)=>i===index?{...f,content}:f)})}/>}
+  {file&&<div ref={stage} className="java-workspace-editor-stage">
+   <CodeEditor value={file.content} documentKey={editorKey(file)} filename={file.name} readOnly={disabled}
+    language={language} label={`源码：${file.name}`} fitHeight={focused?focusHeight:undefined}
+    onChange={content=>update({...block,files:block.files.map((f,i)=>i===index?{...f,content}:f)})}/>
+  </div>}
   <small className="muted">读者可查看这组文件，不会在课程页面自动执行代码。</small>
  </div>;
 }

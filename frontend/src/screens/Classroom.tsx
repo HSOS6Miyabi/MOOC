@@ -8,7 +8,7 @@ import {UserIdentity} from '../components/UserAvatar';
 import {useContext,useEffect,useRef,useState,lazy,useCallback} from 'react';
 import {NavigationGuardContext} from '../lib/navigationGuard';
 import {ArrowLeft,Link,Plus,Settings,Users} from 'lucide-react';
-import {request,type Collection,type Course} from '../lib/api';
+import {ApiError,request,type Collection,type Course} from '../lib/api';
 import {LatestRequest} from '../lib/latestRequest';
 import {PageHeading,Panel,Tabs,ErrorMessage,Empty} from '../components/ui';
 import Discussion from '../components/Discussion';
@@ -77,6 +77,7 @@ function MemberClassroom({classroom,userId,admin,onBack,initialTab,initialAssess
  function createExclusive(){const name=exclusiveForm.name.trim();if(!name)return;void classMutation(async()=>{await request(`/classes/${info.id}/collections`,'POST',{create_exclusive:true,name,kind:exclusiveForm.kind,description:exclusiveForm.description});setExclusiveForm({name:'',kind:'course',description:''});await load();setNotice('已创建课程专属集合，可在内容库编辑和发布。');});}
  useEffect(()=>{if(featureQuery.data)void load();},[classroom.id,featureQuery.data]);
  useEffect(()=>{if(tab==='members'&&manage)void loadMembers();if(tab==='content'&&manage&&featureEnabled('content'))void request('/collections').then(data=>setAvailable(data.items)).catch(e=>setError(e.message));},[tab,manage,featureQuery.data]);
+ const [autoCourseReadFailure,setAutoCourseReadFailure]=useState<string>();
  const collectionRequests=useRef(new LatestRequest()).current;
  const [coursesLoading,setCoursesLoading]=useState(false),[collectionsLoaded,setCollectionsLoaded]=useState(false),[integratedCollections,setIntegratedCollections]=useState(false);
  const defaultCollectionDecided=useRef(false);
@@ -91,13 +92,18 @@ function MemberClassroom({classroom,userId,admin,onBack,initialTab,initialAssess
  },[]);
  const initialCollectionRestored=useRef(!initialCollectionId),initialContent=useRef({collectionId:initialCollectionId,itemId:initialItemId}).current;
  useEffect(()=>()=>collectionRequests.cancel(),[collectionRequests]);
- function closeCollection(updateRoute=true){defaultCollectionDecided.current=true;if(updateRoute)onDestinationChange?.({tab:'content'});collectionRequests.cancel();setSelected(null);setCourse(null);setCourses([]);setCoursesLoading(false);}
- async function open(c:Collection,targetItem?:string,updateRoute=true){
+ function closeCollection(updateRoute=true){defaultCollectionDecided.current=true;if(updateRoute)onDestinationChange?.({tab:'content'});collectionRequests.cancel();setAutoCourseReadFailure(undefined);setSelected(null);setCourse(null);setCourses([]);setCoursesLoading(false);}
+ async function open(c:Collection,targetItem?:string,updateRoute=true,autoCourse=false){
+  if(!autoCourse)setAutoCourseReadFailure(undefined);
   initialCollectionRestored.current=true;defaultCollectionDecided.current=true;
   const token=collectionRequests.begin();
   setError('');setSelected(c);setCourse(null);setCourses([]);setCoursesLoading(true);if(updateRoute&&!targetItem)onDestinationChange?.({tab:'content',collectionId:c.id});
-  try{const value=await request(`/collections/${c.id}/items?class_id=${info.id}`,'GET',undefined,token.signal);if(collectionRequests.isCurrent(token)){setCourses(value.items);if(targetItem){const item=value.items.find((i:Course)=>i.id===targetItem);if(item){setCourse(item);if(updateRoute)onDestinationChange?.({tab:'content',collectionId:c.id,itemId:item.id});}else{setError('该课程内容已不可访问。');if(updateRoute)onDestinationChange?.({tab:'content',collectionId:c.id});}}}}
-  catch(e){if(collectionRequests.isCurrent(token))setError((e as Error).message);}
+  try{const value=await request(`/collections/${c.id}/items?class_id=${info.id}`,'GET',undefined,token.signal);if(collectionRequests.isCurrent(token)){setAutoCourseReadFailure(undefined);setCourses(value.items);if(targetItem){const item=value.items.find((i:Course)=>i.id===targetItem);if(item){setCourse(item);if(updateRoute)onDestinationChange?.({tab:'content',collectionId:c.id,itemId:item.id});}else{setError('该课程内容已不可访问。');if(updateRoute)onDestinationChange?.({tab:'content',collectionId:c.id});}}}}
+  catch(e){if(collectionRequests.isCurrent(token)){
+   const transient=e instanceof ApiError&&(e.status===0||e.status>=500&&e.status<600);
+   setAutoCourseReadFailure(autoCourse&&transient?c.id:undefined);
+   setError((e as Error).message);
+  }}
   finally{if(collectionRequests.isCurrent(token))setCoursesLoading(false);}
  }
  useEffect(()=>{if(initialCollectionRestored.current||!initialContent.collectionId||tab!=='content')return;const collection=collections.find(c=>c.id===initialContent.collectionId);if(collection)void open(collection,initialContent.itemId,false);else if(collectionsLoaded){initialCollectionRestored.current=true;setError('指定集合已不可访问。');}},[collections,collectionsLoaded,tab,initialContent]);
@@ -108,7 +114,7 @@ function MemberClassroom({classroom,userId,admin,onBack,initialTab,initialAssess
   // The existing class-scoped response is already visibility-filtered and ordered.
   const visibleCourses=collections.filter(c=>c.kind==='course');
   // A default is not an explicit navigation action; do not add a history entry.
-  if(visibleCourses.length===1)void open(visibleCourses[0],undefined,false);
+  if(visibleCourses.length===1)void open(visibleCourses[0],undefined,false,true);
  },[collections,collectionsLoaded,initialContent,tab,learningAsStudent,manage,selected]);
  async function openKnowledgeItem(collectionId:string,itemId:string){
   const collection=collections.find(c=>c.id===collectionId);if(!collection)throw new Error('资料集合已不再开放。');
@@ -117,12 +123,16 @@ function MemberClassroom({classroom,userId,admin,onBack,initialTab,initialAssess
    const result=await request<{items:Course[]}>(`/collections/${collectionId}/items?class_id=${info.id}`,'GET',undefined,token.signal);
    if(!collectionRequests.isCurrent(token))return;
    const item=result.items.find(i=>i.id===itemId);if(!item)throw new Error('资料已不再开放。');
-   setSelected(collection);setCourses(result.items);setCourse(item);setCoursesLoading(false);setTab('content');onDestinationChange?.({tab:'content',collectionId,itemId});
+   setAutoCourseReadFailure(undefined);setSelected(collection);setCourses(result.items);setCourse(item);setCoursesLoading(false);setTab('content');onDestinationChange?.({tab:'content',collectionId,itemId});
   }catch(e){if(collectionRequests.isCurrent(token))throw e;}
  }
  async function batchMembers(rows:{username:string;role?:string;status?:string;approve_only?:boolean}[]){if(memberBusy||!rows.length)return;setMemberBusy(true);setError('');try{await request(`/classes/${info.id}/members/bulk`,'POST',{rows});setSelectedMembers([]);setMemberName('');setNotice('成员操作已完成。');await loadMembers();}catch(e){setError((e as Error).message);}finally{setMemberBusy(false);}}
  async function changeMember(member:Member,change:Partial<Member>){await batchMembers([{username:member.username,role:member.role,status:member.status,...change,...(member.status==='pending'&&change.status==='active'?{approve_only:true}:{})}]);}
  return <><PageHeading eyebrow="CLASSROOM" title={info.name} description={info.description}>{info.owner_name&&<UserIdentity className="classroom-owner" name={info.owner_name} username={info.owner_username} assetId={info.owner_avatar_asset_id} prefix="负责人 · "/>}<button className="secondary" onClick={()=>{if(canNavigate())onBack();}}><ArrowLeft size={16}/>{backLabel}</button></PageHeading><Tabs wrap compact value={tab} onChange={value=>{if(value===tab)return;if(!canNavigate())return false;setChildDirty(false);setNotice('');if(coursesLoading)closeCollection(false);else collectionRequests.cancel();setTab(value);if(value!=='assessments')setAssessmentTarget('');onDestinationChange?.({tab:value,...(value==='content'&&!coursesLoading&&selected?{collectionId:selected.id,itemId:course?.id}:{})});setError('');}} tabs={tabs} disabled={settingsBusy||associationBusy||classMutationBusy||memberBusy}/><ErrorMessage message={error||featureQuery.error?.message||''}/>{featureQuery.isLoading&&<Panel><p role="status">正在读取课程功能设置…</p></Panel>}{featureQuery.data&&!tabs.length&&<Panel><Empty>本教学班暂未开放学习功能。</Empty></Panel>}{notice&&<p className="notice" role="status">{notice}</p>}
+ {tab==='content'&&selected&&selected.id===autoCourseReadFailure&&<div className="section-actions">
+  <button type="button" className="secondary" disabled={coursesLoading||associationBusy}
+   onClick={()=>{if(!coursesLoading&&navigation.check())void open(selected,undefined,false,true);}}>重新读取课程章节</button>
+ </div>}
  {tab==='content'&&<>
  {!selected?<ClassroomCollectionOverview classId={info.id} collections={collections} loaded={collectionsLoaded} overviewRef={restoreCollectionFocus}
   integrated={integratedCollections} onIntegratedChange={setIntegratedCollections}

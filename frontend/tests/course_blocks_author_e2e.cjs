@@ -41,7 +41,9 @@ async function checkAuthorExternalImages(browser,origin){
    const editor=page.locator('.markdown-editor');
    await editor.getByRole('button',{name:'预览',exact:true}).click();
    const preview=editor.getByLabel('Markdown 预览');
-   await preview.getByText('原有正文',{exact:true}).waitFor();
+   const previewParagraph=preview.locator('.mdxeditor-root-contenteditable p').filter({hasText:/^原有正文$/});
+   await previewParagraph.waitFor({state:'visible'});
+   assert.equal(await previewParagraph.count(),1,'the active Markdown preview renders exactly one original paragraph');
    if(resource){
     await preview.locator('img[alt="合成既有外图"][src^="data:"]').waitFor();
     assert.deepEqual(remote,[]);
@@ -121,17 +123,29 @@ async function main(){
    const body=label(cards,'markdown');
    const bodyId=await body.getAttribute('data-block-id');
    await body.locator('.markdown-editor').waitFor();
-   await body.getByRole('button',{name:/1\. 正文/}).click();
-   assert.equal(await body.locator('.course-block-body').isVisible(),false);
-   await body.getByRole('button',{name:/1\. 正文/}).click();
-   await body.getByText('原有正文',{exact:true}).waitFor();
+   const textBlock=body.locator('.course-block-body');
+   const toggleBody=body.getByRole('button',{name:/1\. 正文/});
+   // An inline Lexical span can have a zero-height typographic box for CJK
+   // glyphs even when Chromium paints them. Assert the active editor paragraph.
+   const originalParagraph=textBlock.locator('.mdxeditor-rich-text-editor [contenteditable="true"] p').filter({hasText:/^原有正文$/});
+   await originalParagraph.waitFor({state:'visible'});
+   assert.equal(await originalParagraph.count(),1);
+   assert.equal(await toggleBody.getAttribute('aria-expanded'),'true');
+   await toggleBody.click();
+   assert.equal(await toggleBody.getAttribute('aria-expanded'),'false');
+   assert.equal(await textBlock.isVisible(),false);
+   assert.equal(await originalParagraph.isVisible(),false);
+   await toggleBody.click();
+   assert.equal(await toggleBody.getAttribute('aria-expanded'),'true');
+   await originalParagraph.waitFor({state:'visible'});
+   assert.equal(await originalParagraph.count(),1);
    await page.getByRole('button',{name:'添加视频',exact:true}).click();
    const video=label(cards,'video');
    await video.getByLabel('视频来源').selectOption('link');
    await video.getByLabel('视频播放链接').fill('https://example.invalid/fixture.mp4');
    await page.getByRole('button',{name:'添加文档',exact:true}).click();
    const doc=label(cards,'document');
-   const picker=doc.getByRole('button',{name:'选择文件',exact:true});
+   const picker=doc.getByRole('button',{name:'选择文档文件',exact:true});
    await picker.focus();await page.waitForFunction(el=>document.activeElement===el&&!el.disabled,await picker.elementHandle());
    const chooser=page.waitForEvent('filechooser'),pendingUpload=page.waitForRequest(r=>r.method()==='POST'&&new URL(r.url()).pathname==='/api/v1/assets');
    await picker.press('Enter');
@@ -199,7 +213,21 @@ async function main(){
    await code.getByLabel('文件名',{exact:true}).fill('helper/Example.py');
    await code.getByRole('button',{name:'创建',exact:true}).click();
    const helperTab=code.getByRole('button',{name:'helper/Example.py',exact:true});
-   await code.getByRole('button',{name:'编辑器设置',exact:true}).waitFor();
+   const moreCode=code.getByRole('button',{name:'更多代码工具',exact:true});
+   const settings=code.getByRole('button',{name:'编辑器设置',exact:true});
+   assert.equal(await moreCode.isVisible(),width<600,'compact toolbar uses the explicit more button');
+   if(width<600){
+    assert.equal(await moreCode.getAttribute('aria-expanded'),'false');
+    await moreCode.press('Enter');
+    assert.equal(await moreCode.getAttribute('aria-expanded'),'true');
+   }
+   await settings.waitFor({state:'visible'});
+   if(width<600){
+    await moreCode.press('Escape');
+    await settings.waitFor({state:'hidden'});
+    assert.equal(await moreCode.getAttribute('aria-expanded'),'false');
+    assert(await moreCode.evaluate(el=>document.activeElement===el),'closing more tools restores keyboard focus');
+   }
    await helperTab.press('F2');
    await code.getByLabel('文件名',{exact:true}).press('Escape');
    await page.waitForFunction(()=>document.activeElement?.textContent?.trim()==='helper/Example.py');
