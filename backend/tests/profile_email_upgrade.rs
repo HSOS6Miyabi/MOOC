@@ -10,12 +10,13 @@ const HISTORICAL_FRESH: &str = "sc_ci_email_historical_fresh";
 const UPGRADE: &str = "sc_ci_email_upgrade";
 const CURRENT_UPGRADE: &str = "sc_ci_email_current_upgrade";
 const DEPLOYED_UPGRADE: &str = "sc_ci_email_deployed_upgrade";
+const ORDINARY_ATTACHMENT_VERSION: i64 = 20_261_222_070_100;
 const COMBINED_ADDITIONS: [i64; 5] = [
     20_261_221_032_200,
     20_261_221_032_300,
     20_261_221_043_301,
     20_261_221_220_400,
-    20_261_222_070_100,
+    ORDINARY_ATTACHMENT_VERSION,
 ];
 // Exact migration manifest from pre-product master 691502dbb2e6f70f50db45e738212bd7037747c4.
 const CURRENT_VERSIONS: &[i64] = &[
@@ -249,9 +250,24 @@ async fn profile_email_upgrade_and_fresh_timescale_parity() -> anyhow::Result<()
     final_expected.sort_unstable();
     let mut final_versions: Vec<_> = FINAL.iter().map(|migration| migration.version).collect();
     final_versions.sort_unstable();
+    let historical_combined_expected: Vec<_> = final_expected
+        .iter()
+        .copied()
+        .filter(|version| *version != ORDINARY_ATTACHMENT_VERSION)
+        .collect();
+    let historical_combined_versions: Vec<_> = final_versions
+        .iter()
+        .copied()
+        .filter(|version| *version != ORDINARY_ATTACHMENT_VERSION)
+        .collect();
     anyhow::ensure!(
-        final_expected.len() == 91 && final_versions == final_expected,
-        "combined 91-version manifest differs"
+        historical_combined_expected.len() == 91
+            && historical_combined_versions == historical_combined_expected,
+        "historical combined 91-version manifest differs"
+    );
+    anyhow::ensure!(
+        final_expected.len() == 92 && final_versions == final_expected,
+        "combined 92-version manifest differs"
     );
     let prior_dir = env::var("SMARTCOURSE_EMAIL_CI_PRIOR_DIR")?;
     let prior = Migrator::new(Path::new(&prior_dir)).await?;
