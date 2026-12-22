@@ -69,7 +69,10 @@ export function useCodeDiagnosticsPanel(state:StaticState,documentKey:string,ena
      {result.findings.map(item=>{const shown=staticDiagnosticPresentation(item.message);return <li key={item.key}><button type="button" onClick={()=>select(item)}>
       <span className={'java-static-diagnostic-level level-'+item.severity}>{levels[item.severity]}</span>
       <span className="java-static-diagnostic-location">{item.start.line+1}:{item.start.character+1}</span>
-      <span className="java-static-diagnostic-message"><span>{shown.text}</span>{shown.original&&<small className="java-static-diagnostic-original">原文：{shown.original}</small>}</span>
+      <span className="java-static-diagnostic-message"><span>{shown.text}</span>{(item.source||shown.original)&&<small className="java-static-diagnostic-original">
+       {item.source&&<span className="java-static-diagnostic-source">来源：{item.source}</span>}
+       {shown.original&&<span>{shown.original}</span>}
+      </small>}</span>
      </button></li>;})}
     </ul>}
    </div>

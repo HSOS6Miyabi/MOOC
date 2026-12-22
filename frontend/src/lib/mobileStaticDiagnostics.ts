@@ -9,7 +9,7 @@ class Boundary extends WidgetType {
  toDOM(){
   const el=document.createElement('span');
   el.className='sc-static-diagnostic sc-static-diagnostic-point level-'+this.item.severity;
-  el.title=staticDiagnosticTooltip(this.item.message);el.setAttribute('aria-hidden','true');return el;
+  el.title=staticDiagnosticTooltip(this.item.message,this.item.source);el.setAttribute('aria-hidden','true');return el;
  }
 }
 
@@ -27,7 +27,7 @@ export function useMobileStaticDiagnostics(ref:RefObject<EditorView|null>,docume
    this.decorations=Decoration.set(s.findings.map(item=>{
     const {offset:from}=item.start,{offset:to}=item.end;
     return from===to?Decoration.widget({widget:new Boundary(item),side:1}).range(from):
-     Decoration.mark({class:'sc-static-diagnostic level-'+item.severity,attributes:{title:staticDiagnosticTooltip(item.message)}}).range(from,to);
+     Decoration.mark({class:'sc-static-diagnostic level-'+item.severity,attributes:{title:staticDiagnosticTooltip(item.message,item.source)}}).range(from,to);
    }),true);
   }
  },{decorations:plugin=>plugin.decorations}),[]);

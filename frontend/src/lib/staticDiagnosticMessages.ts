@@ -35,7 +35,7 @@ export function staticDiagnosticPresentation(message:string):{text:string;origin
  }
  return translated?{text:translated,original:message}:{text:message};
 }
-export function staticDiagnosticTooltip(message:string){
+export function staticDiagnosticTooltip(message:string,source?:string){
  const {text,original}=staticDiagnosticPresentation(message);
- return original?text+'\n原文：'+original:text;
+ return [text,original,source&&'来源：'+source].filter(Boolean).join('\n');
 }

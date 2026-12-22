@@ -1185,7 +1185,56 @@ jobs:
           SMARTCOURSE_UI_RESULT: ${{ github.workspace }}/.local/ui-final-full-flow-ci.json
           SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual
         run: |
-          node frontend/tests/run_ui_final_full_flow.cjs
+          set -euo pipefail
+          # Same disposable database and local media directory as the API above.
+          node -e 'const u=new URL(process.env.DATABASE_URL); if(u.protocol!=="postgres:"||u.hostname!=="127.0.0.1"||u.port!=="5432"||u.pathname!=="/smartcourse"||u.username!=="smartcourse") process.exit(1)'
+          test -d "$GITHUB_WORKSPACE/.local/storage-browser"
+          curl -fsS --max-time 5 http://127.0.0.1:18314/api/v1/health >/dev/null
+          curl -fsS --max-time 5 http://localhost:5174/ >/dev/null
+          has_vp9_worker() {
+            timeout 5s psql "$DATABASE_URL" -X -At -v ON_ERROR_STOP=1 -c \
+              "SELECT EXISTS (SELECT 1 FROM worker_capabilities WHERE updated_at > now() - interval '60 seconds' AND capabilities->'encoders' ? 'libvpx-vp9')"
+          }
+          # The later all-role visual-audit worker is unchanged and is not running here.
+          test "$(has_vp9_worker)" = f
+          env -u REMOTE_ENCODER_URL -u REMOTE_ENCODER_TOKEN \
+            DATABASE_URL="$DATABASE_URL" ADMIN_TOKEN="$ADMIN_TOKEN" PUBLIC_URL=http://localhost:5174 \
+            STORAGE_PATH="$GITHUB_WORKSPACE/.local/storage-browser" WORKER_ROLE=media \
+            WORKER_CONCURRENCY=1 FFMPEG_PATH=ffmpeg FFPROBE_PATH=ffprobe RUST_LOG=warn \
+            target/debug/smartcourse worker >.local/browser-video-chain-worker.log 2>&1 &
+          media_pid=$!
+          stop_video_worker() {
+            local status=$? worker_status=0
+            trap - EXIT INT TERM
+            kill -TERM "$media_pid" 2>/dev/null || true
+            for _ in {1..10}; do
+              kill -0 "$media_pid" 2>/dev/null || break
+              sleep 1
+            done
+            if kill -0 "$media_pid" 2>/dev/null; then
+              kill -KILL "$media_pid" 2>/dev/null || true
+              echo "Isolated video worker did not exit after SIGTERM" >&2
+              worker_status=1
+            fi
+            wait "$media_pid" || worker_status=1
+            if [ "$status" -eq 0 ]; then status=$worker_status; fi
+            exit "$status"
+          }
+          trap stop_video_worker EXIT
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
+          deadline=$((SECONDS + 45))
+          until [ "$(has_vp9_worker)" = t ]; do
+            if ! kill -0 "$media_pid" 2>/dev/null || [ "$SECONDS" -ge "$deadline" ]; then
+              echo "Isolated media worker did not advertise libvpx-vp9 in the fixture database" >&2
+              exit 1
+            fi
+            sleep 1
+          done
+          kill -0 "$media_pid"
+          SMARTCOURSE_REAL_VIDEO_CHAIN=1 SMARTCOURSE_DISPOSABLE_MEDIA_WORKER=1 \
+            node frontend/tests/run_ui_final_full_flow.cjs
+          kill -0 "$media_pid"
           for width in 1440 390 320; do
             test -s "$SMARTCOURSE_VISUAL_DIR/workflow/roster-picker-$width.jpg"
           done

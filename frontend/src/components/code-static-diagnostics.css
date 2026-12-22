@@ -16,6 +16,7 @@
 :root[data-theme="dark"] .java-static-diagnostic-level.level-2{color:#f9c357}
 .java-static-diagnostic-message{min-width:0;overflow-wrap:anywhere;white-space:pre-wrap;font-weight:400}
 .java-static-diagnostic-original{display:block;margin-top:.15rem;font-size:.75rem;font-weight:400;color:var(--muted,#53617a)}
+.java-static-diagnostic-original>span+span{margin-inline-start:.6em}
 .java-files-toolbar .java-toolbar-actions .java-static-diagnostics-toggle>.java-static-diagnostic-count{display:inline}
 .java-static-diagnostic-count{font-variant-numeric:tabular-nums;font-weight:650;font-size:.75em}
 @media(max-width:767px){.java-static-diagnostics-heading button,.java-static-diagnostics-body li button{min-height:44px}.java-static-diagnostics-heading button{min-width:44px}}
