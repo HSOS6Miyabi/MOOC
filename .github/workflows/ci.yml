@@ -1258,7 +1258,9 @@ jobs:
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
         working-directory: frontend
-        run: node tests/run_request_recovery_e2e.cjs
+        run: |
+          node tests/run_request_recovery_e2e.cjs
+          node tests/quality_review_terminal_e2e.cjs
       - name: Verify staff integration management and student visibility
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright

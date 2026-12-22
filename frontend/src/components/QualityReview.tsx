@@ -44,7 +44,9 @@ export default function QualityReview({attemptId,questionId,onApplied}:{attemptI
     return {...current,jobs:current.jobs.map(item=>item.id===activeId?{...item,status:job.status}:item)};
    });
   }}).then(()=>{
-   if(!controller.signal.aborted)void client.invalidateQueries({queryKey:key,exact:true},{cancelRefetch:false});
+   // A fetch already in flight can contain a pre-completion snapshot.
+   // Replace it once on the terminal event instead of reusing its promise.
+   if(!controller.signal.aborted)void client.invalidateQueries({queryKey:key,exact:true},{cancelRefetch:true});
   }).catch(e=>{if(!controller.signal.aborted)setStreamError((e as Error).message);});
   return()=>controller.abort();
  },[open,history.isError,activeId,attemptId,questionId,client,streamRevision]);
