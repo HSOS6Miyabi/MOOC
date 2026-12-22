@@ -91,6 +91,14 @@ const DocumentToolbar = forwardRef<DocumentToolbarHandle,Props>(function Documen
   </div>
   <dialog ref={dialog} id={id} className="document-tool-dialog" aria-labelledby={id+'-title'}
    onCancel={event => { event.preventDefault(); close(); }}
+   onKeyDown={event => {
+    if (panel !== 'search' || event.key !== 'Escape' || event.nativeEvent.isComposing ||
+     !(event.target instanceof HTMLInputElement) || event.target.type !== 'search') return;
+    // Native search inputs consume Escape to clear their value before dialog cancellation.
+    event.preventDefault();
+    event.stopPropagation();
+    close();
+   }}
    onClick={event => {
     if (event.target !== event.currentTarget) return;
     const box = event.currentTarget.getBoundingClientRect();
