@@ -119,7 +119,22 @@ async function mobileSelectedDetails(browser,base,artifacts){
    const list=page.locator('.cm-tooltip-autocomplete').first();
    const row=list.locator('li[aria-selected="true"]');
    const info=page.locator('.cm-completionInfo').first();
-   await row.filter({hasText:items[0].label}).waitFor({timeout:10000});
+   const initialRow=row.filter({hasText:items[0].label});
+   await initialRow.waitFor({timeout:10000});
+   // CodeMirror 6.20.4 intentionally suppresses native selection keys for
+   // the first 75 ms of an open list (interactionDelay). The selected
+   // documentation request can arrive earlier; it is not a keyboard-ready
+   // signal. Wait from the visible popup, independently of provider progress.
+   const keyboardReady=mode==='auto'?initialRow.evaluate(element=>{
+    const readyAt=performance.now()+75;
+    return new Promise(resolve=>{
+     const frame=now=>{
+      if(!element.isConnected||now>=readyAt)resolve(element.isConnected);
+      else requestAnimationFrame(frame);
+     };
+     requestAnimationFrame(frame);
+    });
+   }):null;
    if(mode==='manual'){
     assert.equal(pending.length,0);
     await info.getByRole('button',{name:'显示文档',exact:true}).click();
@@ -133,6 +148,7 @@ async function mobileSelectedDetails(browser,base,artifacts){
    const first=await awaitPending(items[0].token);
    await info.filter({hasText:items[0].detail}).waitFor({timeout:3000});
    if(mode==='auto'){
+    assert(await keyboardReady,'initial completion list must remain open until native keyboard navigation is ready');
     await page.keyboard.press('ArrowDown');
     await row.filter({hasText:items[1].label}).waitFor();
     await info.filter({hasText:items[1].detail}).waitFor({timeout:3000});
