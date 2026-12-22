@@ -102,12 +102,13 @@ function ordinaryAttachmentDownloadName(name?:string){
  return name;
 }
 
-function UploadedAttachment({id}:{id:string}){
+function UploadedAttachment({id,position}:{id:string;position:number}){
  const {value,retry}=useAssetMetadata(id),url=assetPath(id);
  if(value.state==='loading')return <p className="muted" role="status">正在读取附件状态…</p>;
  if(!url||value.state!=='ready'||value.asset.state!=='ready'||!isCourseAttachmentMedia(value.asset.media_type))return <MediaUnavailable retry={retry}/>;
+ const safeName=ordinaryAttachmentDownloadName(value.asset.name);
  return <div className="published-media-state"><p>{value.asset.name||'普通附件'}</p>
-  <a className="text-button" href={url+'?proxy=1'} download={ordinaryAttachmentDownloadName(value.asset.name)}>下载附件</a>
+  <a className="text-button" href={url+'?proxy=1'} download={safeName} aria-label={'下载附件：'+(safeName||'未命名文件')+'（第 '+position+' 个内容块）'}>下载附件</a>
  </div>;
 }
 
@@ -151,7 +152,7 @@ export default function PublishedCourseReader({blocks,userId,courseId,contentRev
    case 'markdown': contents=<ResizableCourseText title={title} onReadingScroll={onReadingScroll}><PublishedMarkdown markdown={block.markdown} allowExternalImages={allowExternalImages}/></ResizableCourseText>;break;
    case 'video': contents=legacyVideo??(block.asset_id?<UploadedVideo key={block.asset_id} id={block.asset_id} subtitleId={block.subtitle_asset_id} title={title} allowDownload={allowDownload} allowCompatibility={allowCompatibility}/>:<LinkedVideo key={block.url} href={block.url} title={title}/>);break;
    case 'attachment': contents=allowDownload&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(block.asset_id)?
-    <UploadedAttachment key={block.asset_id} id={block.asset_id}/>:<p role="status">{allowDownload?'附件不可用。':'此集合不允许下载附件。'}</p>;break;
+    <UploadedAttachment key={block.asset_id} id={block.asset_id} position={seen.size}/>:<p role="status">{allowDownload?'附件不可用。':'此集合不允许下载附件。'}</p>;break;
    case 'document': contents=<UploadedDocument key={block.asset_id} id={block.asset_id} title={title} allowDownload={allowDownload}/>;break;
    case 'code': contents=Array.isArray(block.files)&&block.files.length>0?<PublishedCourseCodeBlock
     identity={{userId,courseId,contentRevision,blockId:block.id}} original={block.files} language={block.language} title={title}
