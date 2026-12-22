@@ -14,10 +14,58 @@ const EXPECT={
 const URL=process.env.SC_COLOR_FIXTURE_URL||'http://127.0.0.1:5278/tests/semantic_colors_mock.html';
 const out=process.env.SC_COLOR_OUTPUT||fs.mkdtempSync(path.join(os.tmpdir(),'sc-role-colors-'));
 const ratioMin=4.5;
+
+async function javaContextualVar(browser){
+ for(const mobile of [false,true]){
+  for(const scheme of ['light','dark']){
+   const page=await browser.newPage({viewport:{width:mobile?390:1150,height:890},colorScheme:scheme,hasTouch:mobile,isMobile:mobile});
+   const errors=[];page.on('pageerror',e=>errors.push(e.message));
+   try {
+    await page.route('**/*',r=>new globalThis.URL(r.request().url()).origin===new globalThis.URL(URL).origin?r.continue():r.abort());
+    await page.goto(URL+'?language=java&contextualVar=1');
+    const engine=page.locator('[data-code-editor-engine="'+(mobile?'codemirror':'monaco')+'"]');
+    await engine.locator('.sc-code-field').filter({hasText:'var'}).first().waitFor({timeout:10000});
+    const actual=await engine.evaluate(e=>{
+     const lines=e.querySelector('.cm-content,.view-lines');
+     const palette=e.querySelector('.sc-code-palette');
+     const color=window.getComputedStyle(palette).getPropertyValue('--sc-keyword').trim();
+     const walker=document.createTreeWalker(lines,NodeFilter.SHOW_TEXT);
+     const found=[];
+     for(let t=walker.nextNode();t;t=walker.nextNode()){
+      for(const _ of t.textContent.matchAll(/\bvar\b/g)){
+       const p=t.parentElement;
+       found.push({contextual:!!p.closest('.sc-code-contextual-keyword'),rgb:getComputedStyle(p).color});
+      }
+     }
+     return {found,color,scheme:palette.dataset.codeScheme};
+    });
+    const contextual=actual.found.filter(v=>v.contextual);
+    const identifier=actual.found.filter(v=>!v.contextual);
+    const rgb='rgb('+actual.color.slice(1).match(/../g).map(x=>parseInt(x,16)).join(', ')+')';
+    const label=[mobile?'codemirror':'monaco',scheme].join('/');
+    assert.equal(actual.scheme,scheme);
+    assert.equal(contextual.length,6,label+' must highlight the six type slots only');
+    assert(identifier.length>=9,label+' visible same-spelling controls must not be collapsed');
+    assert(contextual.every(v=>v.rgb===rgb),label+' actual keyword foreground');
+    assert(identifier.every(v=>v.rgb!==rgb),label+' ordinary identifiers, strings and comments must not get the keyword foreground');
+    const parser=await page.evaluate(()=>{
+     const s=window.roleChecks.syntax;
+     const count=(language,text)=>s(language,text).filter(([,role])=>role==='contextual-keyword').length;
+     return {python:count('python','var = "var" # var'),kotlin:count('kotlin','fun main() { var value = 1 }'),plain:count('plaintext','final var a = 1;')};
+    });
+    assert.deepEqual(parser,{python:0,kotlin:0,plain:0});
+    assert.deepEqual(errors,[]);
+    process.stdout.write('java-contextual-var '+label+' keyword='+contextual.length+' control='+identifier.length+' '+rgb+'\n');
+   } finally {await page.close();}
+  }
+ }
+}
 async function run(){
  const b=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH});
  const receipts=[],compiler=[],lightTypography=new Map();
  try{
+  await javaContextualVar(b);
+  if(process.env.SC_CONTEXTUAL_VAR_ONLY==='1')return;
   for(const [language,wanted] of Object.entries(EXPECT)){
    for(const profile of ['desktop','mobile']){
     for(const scheme of ['light','dark']){

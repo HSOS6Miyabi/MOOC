@@ -1073,6 +1073,7 @@ jobs:
           node tests/mail_preview_height_e2e.cjs
           node tests/video_upload_trial_height_contract.cjs
           node tests/video_upload_trial_height_e2e.cjs
+          node tests/pdf_search_height_e2e.cjs
       - name: Verify existing Markdown image upload encoding, retry and cancel
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
@@ -1162,7 +1163,9 @@ jobs:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
           SC_QUESTION_EVIDENCE: ${{ github.workspace }}/.local/ui-visual/question-uploads
         working-directory: frontend
-        run: node tests/question_workflow_e2e.cjs
+        run: |
+          node tests/question_workflow_e2e.cjs
+          node tests/runtime_data_roundtrip_e2e.cjs
       - name: Verify compact teacher starter source toolbar
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright

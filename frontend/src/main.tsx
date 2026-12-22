@@ -293,12 +293,15 @@ function App(){
   if(!user||mfaPending)return;const change=()=>void refresh();
   let subscribed=true;
   const userId=user.id;
-  const sessionEnded=async()=>{
+  const revalidateSession=async()=>{
    // An old-token stream can end before the local MFA response installs its replacement cookie.
    // Never treat the new session as valid here: re-read /me, including on rejection or timeout.
    await waitForPendingMfaSessionReply();
    if(!subscribed||activeUserId.current!==userId)return;
    await refresh();
+  };
+  const sessionEnded=async()=>{
+   await revalidateSession();
    if(subscribed&&activeUserId.current===userId)setAccessStreamRevision(value=>value+1);
   };
   const storage=(event:StorageEvent)=>{if(event.key==='smartcourse-access-mode-changed')change();};
@@ -328,7 +331,7 @@ function App(){
     }
    }catch{}
    change();
-  },()=>void sessionEnded(),()=>notifyAccess({connected:false}),notifySite);
+  },()=>void sessionEnded(),()=>notifyAccess({connected:false}),notifySite,()=>void revalidateSession());
   window.addEventListener('access-mode-changed',change);window.addEventListener('storage',storage);
   return()=>{subscribed=false;window.removeEventListener('access-mode-changed',change);window.removeEventListener('storage',storage);unsubscribe();channel?.close();};
  },[user?.id,mfaPending,accessStreamRevision]);

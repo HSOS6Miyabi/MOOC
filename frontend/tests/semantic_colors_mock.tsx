@@ -65,7 +65,27 @@ const query=new URLSearchParams(location.search);
 const language=(query.get('language')??'java') as 'java'|'kotlin'|'python';
 const compiled=query.get('jdk')==='1'?
  await fetch('/tests/semantic-java-compiler-fixture.json').then(r=>r.json()):null;
-const source=compiled?.text??snippets[language].join('\n');
+const javaVarFixture=[
+ 'class Counter {',
+ ' int var = 1; // var in comment',
+ ' void var() {}',
+ ' void run(int[] items) {',
+ '   final var a = 1;',
+ '   for (final',
+ '        var item : items) {}',
+ '   for (var i = 0; i < 3; i++) {}',
+ '   java.util.function.IntUnaryOperator f = (final var x) -> x;',
+ '   java.util.function.IntUnaryOperator g = (var) -> var;',
+ '   try (var r = new java.io.StringReader("var")) {}',
+ '   var /* var in block comment */',
+ '       var = 2;',
+ '   int size = var + this.var;',
+ '   this.var();',
+ ' }',
+ '}',
+].join('\n');
+const isVarFixture=language==='java'&&query.get('contextualVar')==='1';
+const source=compiled?.text??(isVarFixture?javaVarFixture:snippets[language].join('\n'));
 const filename=language==='java'?'Counter.java':language==='kotlin'?'Counter.kt':'counter.py';
 const checkRemote=query.get('resolved')==='1'||!!compiled;
 const requests:string[]=[];

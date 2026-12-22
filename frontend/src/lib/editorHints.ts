@@ -4,6 +4,11 @@ export type EditorParameter={label:string|[number,number];documentation?:string}
 export type EditorSignature={label:string;documentation?:string;parameters:EditorParameter[];activeParameter?:number};
 export type EditorSignatureHelp={activeSignature:number;activeParameter:number;signatures:EditorSignature[]};
 
+// Blank placeholders must not suppress the selected completion's real documentation request.
+export function completionDocumentation(value:unknown):string|undefined{
+ return typeof value==='string'&&value.trim()?value:undefined;
+}
+
 export function parameterSpan(signature:EditorSignature,index:number):[number,number]|undefined{
  const param=signature.parameters[index]?.label;
  if(Array.isArray(param)&&Number.isInteger(param[0])&&Number.isInteger(param[1])&&param[0]>=0&&param[1]>param[0]&&param[1]<=signature.label.length)return param;

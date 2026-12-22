@@ -19,6 +19,7 @@ const details=(page)=>page.locator('.suggest-details-container .suggest-details'
 const preference='smartcourse.editor.display.v1';
 
 async function immediateSelectedDetails(browser,base,artifacts){
+ await mobileSelectedDetails(browser,base,artifacts);
  for(const mode of ['auto','manual']){
   const context=await browser.newContext({viewport:{width:1440,height:900},colorScheme:'light'}),page=await context.newPage();
   let current=variants.java.source,revision=0;
@@ -30,7 +31,7 @@ async function immediateSelectedDetails(browser,base,artifacts){
     if(!m.op){send({type:'ready',role:'writer'});ready.push(true);}
     else if(m.op==='read')send({type:'state',name:m.name,rev:revision,text:current});
     else if(m.op==='update'){current=m.text;send({type:'ack',name:m.name,rev:++revision});}
-    else if(m.op==='completion'&&m.id)send({type:'result',id:m.id,rev:revision,data:current.slice(0,m.offset).endsWith('System.')?items.map(({documentation,...row})=>row):[]});
+    else if(m.op==='completion'&&m.id)send({type:'result',id:m.id,rev:revision,data:current.slice(0,m.offset).endsWith('System.')?items.map(({documentation,...row},index)=>index===0?{...row,documentation:' \n\t '}:row):[]});
     else if(m.op==='resolve'&&m.id){
      const found=items.find(i=>i.token===m.token);assert.ok(found,'only selected provider token can resolve');
      pending.push({token:m.token,reply:()=>send({type:'result',id:m.id,rev:revision,data:{detail:found.detail,documentation:found.documentation}})});
@@ -91,6 +92,65 @@ async function immediateSelectedDetails(browser,base,artifacts){
    assert.equal(await details(page).count(),0);
    assert.deepEqual(errors,[]);
    console.log('PASS selected completion details '+mode+': initial real provider signature before resolve, actual selected doc after reply, native dismissal');
+  }finally{await context.close();}
+ }
+}
+async function mobileSelectedDetails(browser,base,artifacts){
+ for(const [mode,width] of [['auto',390],['manual',320]]){
+  const context=await browser.newContext({viewport:{width,height:844},isMobile:true,hasTouch:true,colorScheme:'light'});
+  const page=await context.newPage();
+  let current=variants.java.source,revision=0;
+  const pending=[];
+  try{
+   if(mode==='manual')await page.addInitScript(key=>localStorage.setItem(key,JSON.stringify({autoDocumentation:false})),preference);
+   await page.routeWebSocket(url=>url.pathname.startsWith('/editor-ws/'),route=>route.onMessage(payload=>{
+    const m=JSON.parse(payload.toString()),send=value=>route.send(JSON.stringify(value));
+    if(!m.op)send({type:'ready',role:'writer'});
+    else if(m.op==='read')send({type:'state',name:m.name,rev:revision,text:current});
+    else if(m.op==='update'){current=m.text;send({type:'ack',name:m.name,rev:++revision});}
+    else if(m.op==='completion'&&m.id)send({type:'result',id:m.id,rev:revision,data:current.slice(0,m.offset).endsWith('System.')?items.map(({documentation,...row},index)=>index===0?{...row,documentation:' \n\t '}:row):[]});
+    else if(m.op==='resolve'&&m.id){
+     const found=items.find(i=>i.token===m.token);assert.ok(found,'only selected provider token can resolve');
+     pending.push({token:m.token,reply:()=>send({type:'result',id:m.id,rev:revision,data:{detail:found.detail,documentation:found.documentation}})});
+    }else if(m.id)send({type:'result',id:m.id,rev:revision,data:null});
+   }));
+   const {input,errors}=await actualAttempt(page,base,variants.java,current,'light',0,true,true);
+   await goToEntry(page,input);await page.keyboard.type('System.');
+   const list=page.locator('.cm-tooltip-autocomplete').first();
+   const row=list.locator('li[aria-selected="true"]');
+   const info=page.locator('.cm-completionInfo').first();
+   await row.filter({hasText:items[0].label}).waitFor({timeout:10000});
+   if(mode==='manual'){
+    assert.equal(pending.length,0);
+    await info.getByRole('button',{name:'显示文档',exact:true}).click();
+   }
+   const awaitPending=async token=>{
+    for(let i=0;i<100&&!pending.some(p=>p.token===token);i++)await page.waitForTimeout(25);
+    const request=pending.find(p=>p.token===token);
+    assert(request,'mobile selected blank documentation must still resolve '+token);
+    return request;
+   };
+   const first=await awaitPending(items[0].token);
+   await info.filter({hasText:items[0].detail}).waitFor({timeout:3000});
+   if(mode==='auto'){
+    await page.keyboard.press('ArrowDown');
+    await row.filter({hasText:items[1].label}).waitFor();
+    await info.filter({hasText:items[1].detail}).waitFor({timeout:3000});
+    const second=await awaitPending(items[1].token);
+    second.reply();await info.filter({hasText:items[1].documentation}).waitFor({timeout:5000});
+    first.reply();await page.waitForTimeout(150);
+    assert((await info.innerText()).includes(items[1].documentation));
+    assert(!(await info.innerText()).includes(items[0].documentation));
+    assert.equal(pending.filter(p=>p.token===items[1].token).length,1);
+   }else{
+    first.reply();await info.filter({hasText:items[0].documentation}).waitFor({timeout:5000});
+   }
+   const bounds=await info.boundingBox();
+   assert(bounds&&bounds.x>=0&&bounds.x+bounds.width<=width+1);
+   if(artifacts)await page.screenshot({path:path.join(artifacts,'mobile-selected-document-'+width+'.png'),animations:'disabled'});
+   await page.keyboard.press('Escape');await list.waitFor({state:'hidden'});
+   assert.deepEqual(errors,[]);
+   console.log('PASS mobile selected blank documentation '+mode+' '+width+': resolve and provider text, no stale details or overflow');
   }finally{await context.close();}
  }
 }

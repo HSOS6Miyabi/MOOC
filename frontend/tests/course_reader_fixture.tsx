@@ -13,10 +13,13 @@ import '../src/workspace-theme.css';
 const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
 function Fixture(){
  const [userId,setUserId]=useState('reader-a');
+ const view=new URLSearchParams(location.search).get('completion-context');
+ const classroom={id:view?'completion-'+view:'class-a',name:'本地测试教学班',description:'',archived:false,
+  owner_id:view==='owner'?userId:'teacher',my_role:view==='owner'||view==='staff'?'teacher':'student'};
  return <QueryClientProvider client={client}><CurrentAvatarContext.Provider key={userId} value={{userId}}>
   <button type="button" onClick={()=>setUserId(id=>id==='reader-a'?'reader-b':'reader-a')}>切换测试账号</button>
-  <main className="workspace"><Classroom classroom={{id:'class-a',name:'本地测试教学班',description:'',archived:false,owner_id:'teacher',my_role:'student'}}
-   userId={userId} admin={false} onBack={()=>{}} initialTab="content"/></main>
+  <main className="workspace"><Classroom classroom={classroom}
+   userId={userId} admin={view==='student-admin'} onBack={()=>{}} initialTab="content"/></main>
  </CurrentAvatarContext.Provider></QueryClientProvider>;
 }
 const linkedImages:PublishedCourseBlock[]=[{id:'images',kind:'markdown',title:'图片限制',markdown:

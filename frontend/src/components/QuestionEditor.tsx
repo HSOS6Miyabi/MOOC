@@ -57,6 +57,8 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
  useEffect(()=>{setJunitText((q.junit_classes||[]).join('\n'));},[q.id,q.type]);
  const [uploading,setUploading]=useState(false),[attachmentStatus,setAttachmentStatus]=useState(''),[attachmentError,setAttachmentError]=useState('');
  const [dataBusy,setDataBusy]=useState(false),[dataError,setDataError]=useState(''),[dataStatus,setDataStatus]=useState('');
+ const [dataRetryFiles,setDataRetryFiles]=useState<File[]>([]);
+ useEffect(()=>{setDataRetryFiles([]);},[q.id,q.type]);
  const [remaining,setRemaining]=useState<File[]>([]);
  const remainingRef=useRef<File[]>([]);
  const setPendingAttachments=(files:File[])=>{remainingRef.current=files;setRemaining(files);};
@@ -89,6 +91,7 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
     names.add(key);
    }
   }catch(e){setDataError((e as Error).message);return;}
+  setDataRetryFiles([]);
   const controller=new AbortController();dataController.current=controller;
   reportUploadState();setDataBusy(true);
   let index=0;
@@ -108,7 +111,13 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
    if(dataController.current!==controller)return;
    const saved=index?('已保存 '+index+' 项，'):'';
    if(controller.signal.aborted)setDataStatus('已取消运行资料上传。'+saved+'未完成文件请重新选择。');
-   else{setDataStatus((files[index]?.name||'运行资料')+' 未完成。'+saved+'可重新选择未完成文件。');setDataError((e as Error).message);}
+   else{
+    // Only an explicit retry resends the unfinished suffix. The server
+    // returns the original file for the same class, name and byte digest.
+    setDataRetryFiles(files.slice(index));
+    setDataStatus((files[index]?.name||'运行资料')+' 未完成。'+saved+'可重试未完成的文件，或重新选择。');
+    setDataError((e as Error).message);
+   }
   }finally{
    if(dataController.current===controller){dataController.current=null;setDataBusy(false);reportUploadState();}
   }
@@ -311,7 +320,9 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
     <UploadPicker label="添加 TXT / 图片" buttonLabel="添加 TXT / 图片" multiple accept=".txt,.png,.jpg,.jpeg,.gif,.webp,.bmp" drop={false} disabled={dataBlocked||((q.runtime_files||[]).length>=8)} onFiles={files=>void addData(files)} description={dataFileLimit===null?'正在读取资料大小限制…':`单个资料最多 ${dataFileLimit} MiB，同题合计 4 MiB，最多 8 个。不压缩原始文件。`}/>
     {policy.error&&<div className="actions"><small className="error" role="alert">无法读取资料限制</small><button type="button" className="text-button" onClick={()=>void policy.refetch()}>重试</button></div>}
     {!!q.runtime_files?.length&&<ul className="question-runtime-files">{q.runtime_files.map((a:any)=><li key={a.id} className="question-runtime-file"><div><a download={a.name} href={`/api/v1/classes/${classId}/question-data/${a.id}`}>{a.name}</a><small>{a.size} B</small></div><button type="button" className="text-button" disabled={disabled||dataBusy||uploading||!!remaining.length} onClick={()=>change('runtime_files',q.runtime_files.filter((v:any)=>v.id!==a.id))}>移除 {a.name}</button></li>)}</ul>}
-    {dataError&&panel==='student'&&<small ref={runtimeDataError} role="alert" tabIndex={-1}>{dataError}</small>}{dataStatus&&<p ref={runtimeDataStatus} className="muted" role="status" tabIndex={-1}>{dataStatus}</p>}{dataBusy&&<button type="button" className="text-button" onClick={()=>dataController.current?.abort()}>取消运行资料上传</button>}</section>}
+    {dataError&&panel==='student'&&<small ref={runtimeDataError} role="alert" tabIndex={-1}>{dataError}</small>}{dataStatus&&<p ref={runtimeDataStatus} className="muted" role="status" tabIndex={-1}>{dataStatus}</p>}
+    {dataRetryFiles.length>0&&<button type="button" className="text-button question-runtime-retry" disabled={dataBlocked} onClick={()=>void addData(dataRetryFiles)}>重试未完成的运行资料</button>}
+    {dataBusy&&<button type="button" className="text-button" onClick={()=>dataController.current?.abort()}>取消运行资料上传</button>}</section>}
    </>)}
    {renderPanel('judge',<>
     <p className="muted">仅教师可见；这些设置用于正式判题。</p>

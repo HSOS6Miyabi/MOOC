@@ -1,12 +1,12 @@
 export type SiteChange='notifications'|'admin_alerts'|'branding'|'features'|'admin_scheduler'|'encoders'|'admin_knowledge';
 
 /** Subscribe to authenticated access changes without polling /me. */
-export function subscribeAccessEvents(onAccess:(data:string,reconnected:boolean)=>void,onSessionEnd:()=>void,onDisconnected?:()=>void,onSite?:(topic:SiteChange)=>void) {
+export function subscribeAccessEvents(onAccess:(data:string,reconnected:boolean)=>void,onSessionEnd:()=>void,onDisconnected?:()=>void,onSite?:(topic:SiteChange)=>void,onInterrupted?:()=>void) {
   if(typeof EventSource==='undefined')return ()=>{};
   const delays=[350,1000,2500,5000,8000];
   const stableMs=30000;
   let source:EventSource|undefined,retry:number|undefined,handshake:number|undefined;
-  let failures=0,stopped=false,suspended=false,notifiedDisconnected=false,seenSnapshot=false;
+  let failures=0,stopped=false,suspended=false,notifiedDisconnected=false,seenSnapshot=false,interruptionChecked=false;
   const drop=()=>{
     window.clearTimeout(retry);retry=undefined;
     window.clearTimeout(handshake);handshake=undefined;
@@ -44,7 +44,7 @@ export function subscribeAccessEvents(onAccess:(data:string,reconnected:boolean)
       if(source!==current||stopped)return;
       window.clearTimeout(handshake);handshake=undefined;
       if(readyAt===undefined)readyAt=Date.now();
-      notifiedDisconnected=false;
+      notifiedDisconnected=false;interruptionChecked=false;
       const reconnected=first&&seenSnapshot;first=false;seenSnapshot=true;
       onAccess((event as MessageEvent<string>).data,reconnected);
     };
@@ -62,7 +62,14 @@ export function subscribeAccessEvents(onAccess:(data:string,reconnected:boolean)
       notifyDisconnected();stop();onSessionEnd();
     });
     current.addEventListener('error',()=>{
-      if(source===current&&!stopped)reconnect(readyAt!==undefined&&Date.now()-readyAt>=stableMs);
+      if(source!==current||stopped)return;
+      // A healthy reconnect already supplies a snapshot. If a replacement for
+      // an established stream fails before its snapshot, EventSource cannot tell
+      // us why. Recheck with /me at most once per outage, never on every retry.
+      const needsValidation=seenSnapshot&&first&&!interruptionChecked&&navigator.onLine!==false;
+      if(needsValidation)interruptionChecked=true;
+      reconnect(readyAt!==undefined&&Date.now()-readyAt>=stableMs);
+      if(needsValidation)onInterrupted?.();
     });
   }
   function online(){if(stopped||suspended||source)return;drop();failures=0;connect();}

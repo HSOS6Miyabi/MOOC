@@ -4,7 +4,7 @@ import {kotlinLanguage} from '@codincod/codemirror-lang-kotlin';
 
 export type CodeLanguage='java'|'kotlin'|'python'|'plaintext';
 export const codeRoles=[
- 'class','interface','enum','record','type','primitive','type-parameter','annotation','namespace',
+ 'class','interface','enum','record','type','primitive','type-parameter','annotation','namespace','contextual-keyword',
  'function','method','static-method','constructor','variable','parameter','field',
  'property','constant','overloaded-operator','type-alias','named-parameter','label','entity','predefined','global-variable','lambda-delimiter',
 ] as const;
@@ -45,8 +45,21 @@ function kthScope(n:SyntaxNode):'property'|'local'|'top'{
  }
  return 'local';
 }
-function javaRole(n:SyntaxNode,emit:Emit){
- if(n.name==='PrimitiveType'||(n.name==='void'&&n.parent?.name==='MethodDeclaration')){
+function isJavaInferredType(n:SyntaxNode,source:string){
+ // Lezer gives local declarations a var node, but emits TypeName for the
+ // same restricted word in enhanced for, resources and typed lambdas.
+ if(n.name!=='var'&&n.name!=='TypeName')return false;
+ if(textAt(source,n)!=='var')return false;
+ const owner=n.parent;
+ if(n.name==='var')return owner?.name==='LocalVariableDeclaration';
+ if(owner?.name==='ForSpec')return owner.parent?.name==='EnhancedForStatement'&&!!owner.getChild('Definition');
+ if(owner?.name==='Resource')return owner.parent?.name==='ResourceSpecification'&&!!owner.getChild('Definition');
+ return owner?.name==='FormalParameter'&&owner.parent?.name==='FormalParameters'&&owner.parent.parent?.name==='LambdaExpression';
+}
+function javaRole(n:SyntaxNode,source:string,emit:Emit){
+ if(isJavaInferredType(n,source)){
+  emit(n,'contextual-keyword');
+ }else if(n.name==='PrimitiveType'||(n.name==='void'&&n.parent?.name==='MethodDeclaration')){
   // A Java array still has separate element-type, bracket and name nodes.
   emit(n,'primitive');
  }else if(n.name==='TypeParameter'){
@@ -157,7 +170,7 @@ export function syntaxCodeTokens(language:CodeLanguage,text:string):CodeToken[]{
  }):null;
  root.cursor().iterate(c=>{
   if(c.type.isError||tokens.length>=MAX_TOKENS)return false;
-  if(language==='java')javaRole(c.node,emit);
+  if(language==='java')javaRole(c.node,text,emit);
   else if(language==='python')pythonRole(c.node,text,finalImport?.to??-1,emit);
   else kotlinRole(c.node,text,emit);
   return;
@@ -242,6 +255,12 @@ export function mergeCodeTokens(syntax:CodeToken[],resolved:CodeToken[]):CodeTok
   if(i===resolved.length||resolved[i].from>=t.to)return true;
   const token=resolved[i];
   if(token.from===t.from&&token.to===t.to){
+   // The compiler can describe an inferred type without changing the
+   // spelling of the Java contextual keyword at this exact source span.
+   if(t.role==='contextual-keyword'){
+    enriched[i]=t;
+    return false;
+   }
    // Exact syntax can refine a coarse compiler kind, not contradict one.
    const alias=t.role==='type-alias'?'type':t.role==='named-parameter'?'parameter':t.role==='global-variable'?'variable':undefined;
    const role=alias===token.role?t.role:token.role;

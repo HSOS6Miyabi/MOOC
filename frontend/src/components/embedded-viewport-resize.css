@@ -5,6 +5,9 @@
 @media(pointer:coarse),(max-width:760px){.embedded-height-grip{min-height:44px}}
 :root[data-theme-surface=workspace][data-theme=dark] .embedded-height-grip{--embedded-grip-surface:var(--workspace-theme-raised,#252c38);--embedded-grip-mark:#879ab1}
 .pdf-viewer .pdf-page,.worksheet-preview .table-scroll{box-sizing:border-box}
+.embedded-text-viewport{display:flow-root;box-sizing:border-box;min-width:0}
+.embedded-text-custom{overflow:auto}
+.embedded-text-custom:focus-visible{outline:2px solid var(--workspace-theme-accent,#2563eb);outline-offset:-2px}
 .embedded-video-frame{margin-block:20px;min-width:0;width:100%}
 .embedded-video-viewport{min-width:0;width:100%;display:flow-root}
 .embedded-video-viewport .course-video{display:block;margin-block:0;object-fit:contain}

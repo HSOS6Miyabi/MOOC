@@ -101,7 +101,22 @@ const server = http.createServer(async (request, response) => {
     content = systemText.includes("生成 JSON 对象") ? JSON.stringify({questions:[{type:"single",prompt:"Java 的基本类型是什么？",options:[{id:"A",text:"int"},{id:"B",text:"String"}],answer:"A",topics:["Java"],explanation:"int 是基本类型。"}]}) : "## 教学目标\n理解 Java 类型。\n## 教学活动\n通过实例练习并评价。";
   } else if (systemText.includes("教学数据分析助手")) {
     const input = JSON.parse(String(messages[1]?.content ?? "{}"));
-    content = JSON.stringify({plan: input.candidates.map(c=>({kind:c.kind,choice:"B"}))});
+    const plan = input.candidates.map(c=>({kind:c.kind,choice:"B"}));
+    content = JSON.stringify({plan});
+    // The browser CI already collects this loopback fixture's log. Leave a
+    // bounded receipt of the provider response, never the input or output text.
+    response.once("finish", () => {
+      const expected = new Set(input.candidates.map(c=>c.kind));
+      const actual = new Set(plan.map(p=>p.kind));
+      const planShapeValid = plan.length>0 && expected.size===input.candidates.length &&
+        actual.size===plan.length && plan.length===input.candidates.length &&
+        plan.every(p=>expected.has(p.kind) && typeof p.kind==="string" && (p.choice==="A" || p.choice==="B"));
+      process.stdout.write(JSON.stringify({
+        event: "insight_fixture_response", status: response.statusCode,
+        completion_threshold_100: input.candidates.some(c=>c.kind==="completion" && c.threshold===100),
+        plan_shape_valid: planShapeValid,
+      }) + "\n");
+    });
   } else if (systemText.includes("academic integrity classifier")) {
     stats.classifications += 1;
     let input = {};
