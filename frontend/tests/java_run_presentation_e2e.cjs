@@ -163,6 +163,70 @@ async function teacher(browser,base,width,mode,artifactDir){
   assert.deepEqual(errors,[]);
  }finally{await page.close();}
 }
+const junitVerdict='测试样例未通过',sampleFailed='有测试样例未通过。';
+const legacyJUnitReason='有测试断言未通过。隐藏测试的断言内容不会显示。';
+const privateCanary='SYNTHETIC_PRIVATE_TEST_DETAIL';
+const wrongAnswer=message=>({code:'wrong_answer',message});
+async function junitFailurePresentation(browser,base,width,artifactDir){
+ const mobile=width<500,page=await browser.newPage({viewport:{width,height:780},hasTouch:mobile,isMobile:mobile});
+ const historical={status:'completed',result:{status:'graded',verdict:'wrong_answer',score:0,max_score:3,
+  details:{started:3,passed:0},diagnostics:[wrongAnswer(legacyJUnitReason)]}};
+ const current={status:'completed',result:{...historical.result,stdout:privateCanary,stderr:privateCanary,
+  diagnostics:[wrongAnswer(sampleFailed)]}};
+ let runs=0;
+ try{
+  await page.addInitScript(()=>sessionStorage.setItem('sc-trial-ticket:layout-assessment:q1',JSON.stringify({job:'old-sample',at:Date.now()})));
+  await page.route('**/api/v1/**',route=>{
+   const req=route.request(),url=new URL(req.url()).pathname;
+   if(req.method()==='POST'&&url.endsWith('/trial')){runs++;return route.fulfill({json:{job_id:'latest-sample'}});}
+   const result=url.endsWith('/jobs/old-sample/events')?historical:url.endsWith('/jobs/latest-sample/events')?current:null;
+   if(result)return route.fulfill({contentType:'text/event-stream',body:'event: job\ndata: '+JSON.stringify(result)+'\n\n'});
+   return route.fulfill({status:404,json:{}});
+  });
+  await page.goto(base+'/tests/java_run_layout_mock.html?mode=junit');
+  const result=page.locator('.java-answer > .run-output');
+  await page.getByRole('button',{name:'查看上次试运行结果',exact:true}).click();
+  await result.getByText(sampleFailed,{exact:true}).waitFor();
+  assert.match(await result.locator('.run-result-heading').innerText(),/测试样例未通过 · 0 \/ 3 分/);
+  assert(!/测试断言|隐藏测试/.test(await result.innerText()));
+  assert.equal(runs,0,'opening stored results must not launch a job');
+  await page.locator('.java-toolbar-run').click();
+  const feedback=page.getByRole('region',{name:'运行结果提示'});
+  await feedback.getByText(junitVerdict,{exact:true}).waitFor();
+  await feedback.getByText(sampleFailed,{exact:true}).waitFor();
+  await result.getByText(sampleFailed,{exact:true}).waitFor();
+  assert(!/测试断言|隐藏测试/.test((await result.innerText())+(await feedback.innerText())));
+  assert.equal(await page.getByText(privateCanary,{exact:true}).count(),0);
+  assert.equal(runs,1);
+  await page.screenshot({path:path.join(artifactDir,'junit-sample-failure-'+width+'.png'),animations:'disabled'});
+  console.log('PASS live and stored JUnit verdicts',width);
+ }finally{await page.close();}
+}
+async function studentGradeFailureCopy(browser,base){
+ const page=await browser.newPage({viewport:{width:390,height:780},hasTouch:true,isMobile:true});
+ const diagnostic=(code,message)=>({code,message});
+ const timeoutReason='程序达到时间或内存限制。请检查循环、递归及内存使用。';
+ const grade={
+  q1:{status:'graded',verdict:'wrong_answer',score:0,diagnostics:[wrongAnswer(legacyJUnitReason)],details:{privateExpected:privateCanary}},
+  q2:{status:'graded',verdict:'compile_error',score:0,diagnostics:[diagnostic('compile_error','编译器原文（合成）'),diagnostic('compile_error',legacyJUnitReason)]},
+  q3:{status:'graded',verdict:'time_or_memory_limit',score:0,diagnostics:[diagnostic('time_or_memory_limit',timeoutReason)]},
+ };
+ try{
+  await page.route('**/api/v1/**',route=>route.fulfill({json:{id:'mock-attempt',title:'Synthetic grade result',mode:'lab',
+   status:'submitted',can_manage:false,deadline:new Date(Date.now()+3600000).toISOString(),config:{single_session:false,require_fullscreen:false},
+   questions:Object.keys(grade).map(id=>({id,type:'java',prompt:id,points:3,judge_mode:'junit'})),answers:{},grading:grade,score:0}}));
+  await page.goto(base+'/tests/code_editor_mock.html?attempt=1');
+  const item=id=>page.locator('[data-question-id="'+id+'"] .grade-feedback');
+  await item('q1').getByText(junitVerdict,{exact:true}).waitFor();
+  await item('q1').getByText(sampleFailed,{exact:true}).waitFor();
+  assert(!/测试断言|隐藏测试/.test(await item('q1').innerText()));
+  for(const text of ['编译错误','编译器原文（合成）',legacyJUnitReason])await item('q2').getByText(text,{exact:true}).waitFor();
+  for(const text of ['达到时间或内存限制',timeoutReason])await item('q3').getByText(text,{exact:true}).waitFor();
+  assert.equal(await page.getByText(privateCanary,{exact:true}).count(),0);
+  assert.equal(await page.getByText('查看判题详情',{exact:true}).count(),0);
+  console.log('PASS student grade: JUnit history, unchanged compiler/limit, private details absent');
+ }finally{await page.close();}
+}
 // The floating lab question navigator must never cover save/submit, including pending imports.
 async function assertImportFooter(page,width,artifactDir,tag){
  const submit=page.getByRole('button',{name:'提交作答',exact:true});await submit.scrollIntoViewIfNeeded();
@@ -354,6 +418,8 @@ async function main(){
   const base='http://127.0.0.1:'+vite.httpServer.address().port;
   browser=await chromium.launch({headless:true,...(process.env.SMARTCOURSE_CHROMIUM_EXECUTABLE?
                                                {executablePath:process.env.SMARTCOURSE_CHROMIUM_EXECUTABLE}:{})});
+  for(const width of [1440,390])await junitFailurePresentation(browser,base,width,artifactDir);
+  await studentGradeFailureCopy(browser,base);
   await student(browser,base,1440,artifactDir);console.log('PASS student desktop ordering and sample');
   await student(browser,base,390,artifactDir);console.log('PASS student mobile ordering and sample');
   for(const width of [1440,320,390]){await studentImport(browser,base,width,artifactDir);await studentImport(browser,base,width,artifactDir,true);}

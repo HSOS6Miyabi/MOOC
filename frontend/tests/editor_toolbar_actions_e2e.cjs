@@ -127,7 +127,7 @@ async function checkTeacher(browser,base,w,teacherStreams){
   stream.write(jobEvent({status:'running'}));await currentPhase(page,'worker_claimed');assert(!/正在编译/.test(await inside.getAttribute('title')));
   stream.end(jobEvent({status:'completed',result:{verdict:'wrong_answer',score:4,max_score:5,
    details:{started:2,passed:1},diagnostics:[{message:'公开测试未通过'}]}}));
-  const panel=page.getByRole('region',{name:'运行结果提示'});await panel.getByText('部分测试未通过').waitFor();
+  const panel=page.getByRole('region',{name:'运行结果提示'});await panel.getByText('测试样例未通过',{exact:true}).waitFor();
   assert.equal(reads,0,'healthy teacher job stream must not read a job snapshot');
   assert.equal(posts.length,1);assert.equal(posts[0].run_question,'q1');assert(posts[0].async_id);
   await bar.getByRole('button',{name:'退出全屏',exact:true}).click();
