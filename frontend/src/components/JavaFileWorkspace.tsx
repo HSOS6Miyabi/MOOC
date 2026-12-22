@@ -238,11 +238,12 @@ export default memo(function JavaFileWorkspace({navigationView,history,historyDi
   {(active||!readOnly||compactCollapsed&&files.length>0)&&<div className={compactCollapsed?'java-files-toolbar java-starter-collapsed':'java-files-toolbar'}>
    {((active&&files.length>0)||!localReadOnly)&&<div className="code-tabs" ref={tabStrip} role="group" aria-label={courseFiles?'代码文件':language==='java'?'Java 文件':runtimes[language].name+' 文件'}>
     {active&&files.map((item,i)=><div key={docId(item.name)} ref={index===i?selectedTab:undefined} className={index===i?'selected':''}>
-     <button type="button" aria-pressed={index===i} title={item.name} onClick={()=>{setPrompt(null);setError('');setSelected(i);}}
+     <button type="button" aria-pressed={index===i} aria-keyshortcuts={!localReadOnly&&allowRename?'F2':undefined} title={item.name} onClick={()=>{setPrompt(null);setError('');setSelected(i);}}
       onContextMenu={e=>{if(!readOnly&&allowRename&&!e.defaultPrevented){e.preventDefault();startRename(item.name,e.currentTarget);}}}
       onKeyDown={e=>{if(e.key==='F2'&&!readOnly&&allowRename){e.preventDefault();startRename(item.name,e.currentTarget);}}}>
       <FileCode size={14} className="java-file-type-icon" aria-hidden="true"/><span>{item.name||('未命名'+runtimes[language].ext)}</span></button>
-     {!localReadOnly&&allowRename&&index===i&&<button type="button" aria-label={'重命名 '+item.name} title="重命名 (F2)" onClick={e=>startRename(item.name,e.currentTarget)}><MoreHorizontal size={15}/></button>}
+     {!localReadOnly&&allowRename&&index===i&&<button type="button" aria-label={'重命名 '+item.name} title="重命名 (F2)" aria-keyshortcuts="F2" onClick={e=>startRename(item.name,e.currentTarget)}
+      onKeyDown={e=>{if(e.key==='F2'&&!e.defaultPrevented&&!e.nativeEvent.isComposing){e.preventDefault();startRename(item.name,e.currentTarget);}}}><MoreHorizontal size={15}/></button>}
      {!readOnly&&(allowEmpty||files.length>1)&&<button type="button" aria-label={'移除'+item.name} onClick={()=>remove(i)}><X size={13}/></button>}
     </div>)}
     {!localReadOnly&&<button ref={addButton} type="button" className="java-new-file" aria-label={addLabel} title={addLabel}
