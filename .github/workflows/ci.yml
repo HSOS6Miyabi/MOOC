@@ -1064,6 +1064,7 @@ jobs:
           ffmpeg -nostdin -hide_banner -loglevel error -f lavfi -i color=c=navy:s=160x90:r=12 -t 2 -an -c:v libvpx-vp9 -pix_fmt yuv420p "$SMARTCOURSE_READER_VIDEO"
           test -s "$SMARTCOURSE_READER_VIDEO"
           node frontend/tests/course_reader_e2e.cjs
+          node frontend/tests/classroom_items_retry_e2e.cjs
       - name: Verify existing course author document upload and save
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
