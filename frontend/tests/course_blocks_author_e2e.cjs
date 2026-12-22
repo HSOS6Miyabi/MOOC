@@ -88,7 +88,7 @@ async function main(){
    const page=await ctx.newPage(),panics=[],writes=[],uploads=[],unexpected=[];
    page.setDefaultTimeout(30000);page.on('pageerror',e=>panics.push(e.message));
    let listing=[{...legacyItem}],allowSave=false,uploadMode='hold',releaseUpload;
-   const uploadGate=new Promise(resolve=>releaseUpload=resolve);
+   let uploadGate=new Promise(resolve=>releaseUpload=resolve);
    const file={id:assetId,name:'附件说明.txt',url:'/api/v1/assets/'+assetId,media_type:'text/plain',state:'ready',size:5,metadata:{}};
    await page.route('**/api/v1/**',async route=>{
     const req=route.request(),method=req.method(),pathname=new URL(req.url()).pathname;
@@ -153,13 +153,46 @@ async function main(){
    }
    await page.keyboard.press('Space');
    await doc.getByText('已取消上传，原文件未改变。',{exact:true}).waitFor();
+   const retryDoc=doc.getByRole('button',{name:'重试',exact:true});
+   const ownsFocus=el=>document.activeElement===el;
+   assert(await retryDoc.evaluate(ownsFocus),'cancelled document upload returns keyboard focus to retry, width='+width);
    uploadMode='fail';releaseUpload();
-   await doc.getByRole('button',{name:'重试',exact:true}).click();
+   await page.keyboard.press('Enter');
    await doc.getByText('fixture doc failure',{exact:true}).waitFor();
-   uploadMode='ok';await doc.getByRole('button',{name:'重试',exact:true}).click();
+   assert(await retryDoc.evaluate(ownsFocus),'failed retry preserves the keyboard continuation, width='+width);
+   uploadMode='ok';await page.keyboard.press('Space');
    await doc.getByText('附件说明.txt',{exact:true}).waitFor();
+   assert(await picker.evaluate(ownsFocus),'completed retry returns focus to its enabled document picker, width='+width);
    assert.equal(uploads.length,3);for(const bytes of uploads)assert.match(bytes,/hello fixture/);
-   console.log('PASS course document cancel focused-hit, failure, retry and same bytes',width,focusHit);
+   async function selectAgain(text){
+    const nativePromise=page.waitForEvent('filechooser');
+    const posting=page.waitForRequest(r=>r.method()==='POST'&&new URL(r.url()).pathname==='/api/v1/assets');
+    await picker.press('Enter');
+    const choice=await nativePromise;
+    assert(await choice.element().evaluate((el,expected)=>el===expected,await input.elementHandle()));
+    await choice.setFiles({name:'notes-again.txt',mimeType:'text/plain',buffer:Buffer.from(text)});
+    await posting;
+   }
+   uploadMode='fail';await selectAgain('dismiss fixture');
+   await doc.getByText('fixture doc failure',{exact:true}).waitFor();
+   const dismiss=doc.getByRole('button',{name:'关闭提示',exact:true});
+   await dismiss.focus();await page.keyboard.press('Enter');
+   await dismiss.waitFor({state:'hidden'});
+   assert(await picker.evaluate(ownsFocus),'closing the transfer notice returns focus to its source picker, width='+width);
+   const restoredHit=await picker.evaluate(el=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>{
+    const r=el.getBoundingClientRect();
+    resolve(el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)));
+   }))));
+   assert(restoredHit,'restored picker must not be obscured by the sticky save bar, width='+width);
+   uploadMode='hold';uploadGate=new Promise(resolve=>releaseUpload=resolve);
+   await selectAgain('background fixture');
+   await cancelDoc.waitFor();
+   const independent=page.getByRole('button',{name:'问 AI',exact:true});
+   assert(await independent.isEnabled());await independent.focus();assert(await independent.evaluate(ownsFocus));
+   releaseUpload();await cancelDoc.waitFor({state:'hidden'});
+   assert(await independent.evaluate(ownsFocus),'background upload completion never steals moved focus, width='+width);
+   assert.equal(uploads.length,5);assert.match(uploads[3],/dismiss fixture/);assert.match(uploads[4],/background fixture/);
+   console.log('PASS course document cancel focused-hit, keyboard retry/completion/dismissal, background focus and same bytes',width,focusHit);
    await page.getByRole('button',{name:'添加代码',exact:true}).click();
    const code=label(cards,'code');
    await code.getByRole('button',{name:'新建文件',exact:true}).click();

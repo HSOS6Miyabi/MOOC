@@ -37,9 +37,36 @@ function AssetReady({id,label,onRemove,disabled,attachments}:{id:string;label:st
 
 function UploadBlockFile({label,accept,subtitle=false,onAsset,onBusy,disabled}:{label:string;accept?:string;subtitle?:boolean;onAsset:(asset:Asset)=>void;onBusy:(busy:boolean)=>void;disabled:boolean}){
  const control=useRef<AbortController|null>(null);
+ const pickerButton=useRef<HTMLButtonElement>(null),transferActions=useRef<HTMLDivElement>(null);
+ const restorePicker=useRef(false);
  const [task,setTask]=useState<{file:File;percent:number;phase:string;failed:boolean}>();
  const [error,setError]=useState('');
  useEffect(()=>()=>{control.current?.abort();control.current=null;},[]);
+ useLayoutEffect(()=>{
+  if(task||!restorePicker.current)return;
+  restorePicker.current=false;
+  const button=pickerButton.current;
+  if(!button||button.disabled||document.activeElement!==document.body)return;
+  button.focus();revealIfCovered(button);
+ },[task]);
+ function finishTask(){
+  // The removed transfer action must not leave keyboard focus on the page body.
+  // An upload completing in the background must never move another control's focus.
+  restorePicker.current=!!transferActions.current?.contains(document.activeElement);
+  setTask(undefined);
+ }
+ function revealIfCovered(button:HTMLButtonElement){
+  requestAnimationFrame(()=>{
+   if(!button.isConnected||document.activeElement!==button)return;
+   const save=button.closest('.course-author-page')?.querySelector('.course-author-save');
+   if(!save)return;
+   const r=button.getBoundingClientRect(),b=save.getBoundingClientRect();
+   // A fixed save bar is not visible to native focus scrolling. Reveal only the
+   // focused upload button if this actual local bar overlaps it.
+   if(r.bottom>b.top&&r.top<b.bottom&&r.right>b.left&&r.left<b.right)
+    button.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
+  });
+ }
  async function start(file:File){
   if(control.current||disabled)return;
   if(subtitle&&!file.name.toLowerCase().endsWith('.vtt')){setError('请选择 WebVTT（.vtt）字幕文件。');return;}
@@ -54,33 +81,23 @@ function UploadBlockFile({label,accept,subtitle=false,onAsset,onBusy,disabled}:{
    });
    if(control.current!==ctrl||ctrl.signal.aborted)return;
    if(subtitle&&result.media_type!=='text/vtt')throw new Error('字幕格式无效。');
-   onAsset(result);setTask(undefined);
+   finishTask();onAsset(result);
   }catch(e){if(control.current===ctrl){
    setError(ctrl.signal.aborted?'已取消上传，原文件未改变。':(e as Error).message||'上传失败。');
    setTask({file,phase,percent:0,failed:true});
   }}finally{if(control.current===ctrl){control.current=null;onBusy(false);}}
  }
  return <div className="course-block-file-field">
-  <UploadPicker label={label} accept={accept} disabled={disabled||!!control.current} drop
+  <UploadPicker label={label} buttonRef={pickerButton} accept={accept} disabled={disabled||!!control.current} drop
    description={subtitle?'支持 WebVTT（.vtt）。选择或拖入单个字幕文件。':'选择或拖入单个文档；文件大小与类型按系统限制校验。'}
    onFiles={files=>{if(files[0])void start(files[0]);}}/>
   {task&&<div className="upload-transfer">
    <div className="upload-transfer-meta"><span role="status">{task.file.name} · {task.failed?'未完成':task.phase+' '+task.percent+'%'}</span>
     {!task.failed&&<progress max={100} value={task.percent} aria-label={task.phase+'进度'}/>}
    </div>
-   <div className="upload-transfer-actions" onFocus={event=>{
-    const button=event.target;if(!(button instanceof HTMLButtonElement))return;
-    requestAnimationFrame(()=>{
-     if(!button.isConnected||document.activeElement!==button)return;
-     const save=button.closest('.course-author-page')?.querySelector('.course-author-save');
-     if(!save)return;
-     const r=button.getBoundingClientRect(),b=save.getBoundingClientRect();
-     // A fixed save bar is not visible to native focus scrolling. Reveal only the
-     // focused transfer button if this actual local bar overlaps it.
-     if(r.bottom>b.top&&r.top<b.bottom&&r.right>b.left&&r.left<b.right)
-      button.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
-    });
-   }}>{task.failed?<><button type="button" className="secondary" disabled={disabled} onClick={()=>void start(task.file)}>重试</button><button type="button" className="secondary" onClick={()=>{setTask(undefined);setError('');}}>关闭提示</button></>:<button type="button" className="secondary" onClick={()=>control.current?.abort()}>取消上传</button>}</div>
+   <div ref={transferActions} className="upload-transfer-actions" onFocus={event=>{
+    if(event.target instanceof HTMLButtonElement)revealIfCovered(event.target);
+   }}>{task.failed?<><button type="button" className="secondary" disabled={disabled} onClick={()=>void start(task.file)}>重试</button><button type="button" className="secondary" onClick={()=>{finishTask();setError('');}}>关闭提示</button></>:<button type="button" className="secondary" onClick={()=>control.current?.abort()}>取消上传</button>}</div>
   </div>}
   <ErrorMessage message={error}/>
  </div>;
