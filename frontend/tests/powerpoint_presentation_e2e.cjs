@@ -236,6 +236,17 @@ async function testSize(browser,origin,width,plain){
    await until(async()=>await trigger.evaluate(e=>e===document.activeElement),'focus did not return after rotation');
    assert.equal(await input.inputValue(),'2');
    assert(Math.abs(await scrollTop()-before)<=2,'returning to the same slide preserves the reading offset');
+   if(plain&&width===390){
+    // Native fullscreen exit may report another reader width after restoring focus.
+    // Deliver a real late ResizeObserver update even on runners that never race.
+    const oldWidth=await reader.evaluate(el=>el.clientWidth);
+    await view.evaluate(el=>{el.style.width=(el.clientWidth-24)+'px';});
+    await until(()=>reader.evaluate((el,old)=>el.clientWidth<old,oldWidth),'reader did not remeasure after late fullscreen layout');
+    await reader.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))));
+    assert(Math.abs(await scrollTop()-before)<=2,'late fullscreen layout must preserve the resumed reading offset');
+    assert.equal(await input.inputValue(),'2');
+    await view.evaluate(el=>el.style.removeProperty('width'));
+   }
   }
   assert.deepEqual(errors,[]);assert.deepEqual(foreign,[]);
   console.log('PASS',plain?'direct PDF':'Office conversion',width,fallback?'viewport fallback':'native fullscreen',JSON.stringify(start));
