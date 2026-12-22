@@ -1055,6 +1055,15 @@ jobs:
               test -s "$SMARTCOURSE_EDITOR_ARTIFACT_DIR/$theme-$width.png"
             done
           done
+      - name: Verify classroom collection return and published course reading
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_READER_ORIGIN: http://127.0.0.1:5174
+          SMARTCOURSE_READER_VIDEO: ${{ github.workspace }}/.local/classroom-reader.webm
+        run: |
+          ffmpeg -nostdin -hide_banner -loglevel error -f lavfi -i color=c=navy:s=160x90:r=12 -t 2 -an -c:v libvpx-vp9 -pix_fmt yuv420p "$SMARTCOURSE_READER_VIDEO"
+          test -s "$SMARTCOURSE_READER_VIDEO"
+          node frontend/tests/course_reader_e2e.cjs
       - name: Verify existing course author document upload and save
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
