@@ -315,7 +315,76 @@ async function checkLegacyImageAuthorization(browser){
  }
  console.log('Legacy images: managed-only unscoped/restricted, no pending image, fresh resource denied, fresh course allowed, rejection fails closed.');
 }
+async function checkCompletionByClassroomRole(browser){
+ const ctx=await browser.newContext({viewport:{width:390,height:829},isMobile:true,hasTouch:true,serviceWorkers:'block'});
+ const sameViewer='reader-a',collection={id:'completion-collection',name:'合成完成课程',kind:'course',published:true,allow_download:false,description:'',owner_id:'teacher'};
+ const item={...lesson('completion-item','合成讲义',[{id:'pdf',kind:'document',title:'合成讲义 PDF',asset_id:ids.pdf}]),reading_seconds:8};
+ try{
+  for(const view of ['owner','staff','learner','student-admin','completed']){
+   const page=await ctx.newPage(),classId='completion-'+view,api='/api/v1',prefix=api+'/classes/'+classId;
+   const progressReads=[],writes=[],external=[],errors=[];
+   const teacher=view==='owner'||view==='staff';
+   let completed=view==='completed';
+   const old=()=>({completed,active_seconds:8,watched_ratio:0,last_position:0});
+   page.on('pageerror',error=>errors.push(error.message));
+   try{
+    await page.route('**/*',route=>{
+     const req=route.request(),url=new URL(req.url());
+     if(url.origin!==origin){external.push(url.origin);return route.abort();}
+     const p=url.pathname,j=json=>route.fulfill({json});
+     if(p===prefix+'/features')return j({modules:[{id:'content',enabled:true}]});
+     if(p===prefix)return j({id:classId,name:'合成课堂',description:'',archived:false,
+      owner_id:view==='owner'?sameViewer:'fixture-owner',my_role:teacher?'teacher':'student'});
+     if(p===prefix+'/collections'||p===api+'/collections')return j({items:[collection]});
+     if(p===api+'/collections/'+collection.id+'/items'){
+      assert.equal(url.searchParams.get('class_id'),classId);
+      return j({items:[item]});
+     }
+     if(p===api+'/assets/'+ids.pdf+'/metadata')return j({id:ids.pdf,media_type:'application/pdf',state:'ready',preview_ready:true,metadata:{}});
+     if(p===api+'/assets/'+ids.pdf+'/preview')return route.fulfill({body:tinyPdf(),contentType:'application/pdf'});
+     if(p===prefix+'/progress'){
+      progressReads.push(req.method());assert.equal(url.searchParams.get('item_id'),item.id);
+      return j({items:[{...old(),item_id:item.id,revision:item.revision}]});
+     }
+     if(p===prefix+'/items/'+item.id+'/learning'){
+      assert.equal(req.method(),'POST');const body=req.postDataJSON();writes.push(body);
+      assert.equal(body.revision,item.revision);
+      if(body.confirm){assert.equal(completed,false);completed=true;}
+      return j(old());
+     }
+     if(p.startsWith('/api/'))return route.fulfill({status:404,json:{message:'synthetic unused endpoint'}});
+     return route.continue();
+    });
+    await page.goto(origin+'/tests/course_reader_fixture.html?completion-context='+view);
+    await page.getByRole('button',{name:/合成完成课程/}).click();
+    await page.getByRole('navigation',{name:'课程章节'}).getByRole('button',{name:/合成讲义/}).click();
+    const doc=page.getByRole('region',{name:'合成讲义 PDF'});
+    await doc.getByLabel('第 1 页',{exact:true}).waitFor();
+    await doc.locator('canvas').first().waitFor({state:'visible'});
+    const button=page.getByRole('button',{name:'确认完成',exact:true});
+    if(teacher){
+     assert.equal(await button.count(),0,'this classroom teacher preview cannot confirm completion: '+view);
+     assert.equal(await page.locator('.learning-status').count(),0);
+     await page.getByRole('button',{name:/全部集合/}).click();
+     assert.deepEqual(progressReads,[]);
+     assert.deepEqual(writes,[]);
+    }else if(completed){
+     await page.locator('.learning-status').getByText('已完成',{exact:true}).waitFor();
+     assert.equal(await button.count(),0);
+     assert.equal(writes.filter(w=>w.confirm).length,0);
+    }else{
+     await button.click();
+     await page.locator('.learning-status').getByText('已完成',{exact:true}).waitFor();
+     assert.equal(await button.count(),0);
+     assert.equal(writes.filter(w=>w.confirm).length,1);
+    }
+    assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
+    console.log('PASS classroom completion role',view);
+   }finally{await page.close();}
+  }
+ }finally{await ctx.close();}
+}
 (async()=>{
  const browser=await chromium.launch({headless:true,executablePath:process.env.SMARTCOURSE_CHROMIUM||undefined});
- try{await run(browser,false);await run(browser,true);await checkImages(browser);await checkLegacyImageAuthorization(browser);}finally{await browser.close();}
+ try{await checkCompletionByClassroomRole(browser);if(process.env.SMARTCOURSE_READER_COMPLETION_ONLY!=='1'){await run(browser,false);await run(browser,true);await checkImages(browser);await checkLegacyImageAuthorization(browser);}}finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});
