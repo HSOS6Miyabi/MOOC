@@ -80,7 +80,7 @@ async function main(){
     const draftVideo=draftPanel.locator('video.discussion-video'),publishedVideo=publishedPanel.locator('video.discussion-video');await draftVideo.waitFor();await publishedVideo.waitFor();
     await checkPreview(page,draftPanel,{width,name:'\u89c6\u9891\u9644\u4ef6\u9ad8\u5ea6\uff1adraft-fixture.webm',other:publishedVideo});
     await checkPreview(page,publishedPanel,{width,name:'\u89c6\u9891\u9644\u4ef6\u9ad8\u5ea6\uff1apublished-fixture.webm',other:draftVideo});
-    await draftPanel.getByRole('button',{name:'\u79fb\u9664\u9644\u4ef6',exact:true}).click();await draftVideo.waitFor({state:'hidden'});await publishedVideo.waitFor();
+    await draftPanel.getByRole('button',{name:'\u79fb\u9664\u9644\u4ef6\uff1a'+draft.name,exact:true}).click();await draftVideo.waitFor({state:'hidden'});await publishedVideo.waitFor();
     assert.equal(mutations,0);assert.deepEqual(foreign,[]);assert.deepEqual(errors,[]);console.log('PASS discussion video height '+width+' '+theme+': draft and published independently resize/reset, native node/time retained, remove unchanged, no mutations');
    }finally{await context.close();}
   }
