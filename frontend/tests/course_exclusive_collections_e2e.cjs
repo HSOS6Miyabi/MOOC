@@ -31,8 +31,15 @@ async function main(){
   const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));
   await page.goto(origin);await page.locator('.shell').waitFor();await page.locator('.class-card').filter({hasText:className}).click();
   const form=page.getByRole('heading',{name:'创建课程专属集合',exact:true});await form.waitFor();
+  const linkForm=page.getByRole('heading',{name:'关联共享集合',exact:true});
+  const sharedCard=page.locator('.class-card').filter({hasText:sharedName});await sharedCard.waitFor();
+  const assertBelowCard=async card=>{
+   const [tile,create,link]=await Promise.all([card.boundingBox(),form.boundingBox(),linkForm.boundingBox()]);
+   assert.ok(tile&&create&&link&&tile.y+tile.height<=create.y&&create.y<link.y,'course and resource cards must appear before both management forms');
+  };
   for(const width of [1440,390,320]){
    await page.setViewportSize({width,height:900});
+   await assertBelowCard(sharedCard);
    await form.scrollIntoViewIfNeeded();
    await capture(page,'create-'+width);
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));
@@ -46,6 +53,7 @@ async function main(){
   await page.getByRole('status').filter({hasText:'已创建课程专属集合'}).waitFor();
   const card=page.locator('.class-card').filter({hasText:tag+' 专属课程集'});
   await card.waitFor();assert.match(await card.innerText(),/课程专属/);
+  await assertBelowCard(card);
   const rows=(await api('teacher','/classes/'+id.class+'/collections')).items;
   const dedicated=rows.find(c=>c.name===tag+' 专属课程集');
   assert.ok(dedicated);assert.equal(dedicated.exclusive_class_id,id.class);assert.equal(dedicated.published,false);

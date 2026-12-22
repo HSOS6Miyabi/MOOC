@@ -127,8 +127,10 @@ async function main(){
   await api('a','/assistant/conversations','POST',{class_id:classId},400);
   await api('teacher',classPath+'/assistant','PATCH',settings);
   const a=await classroom('a');
-  await a.locator('.class-card').filter({hasText:'Java 学习资源'}).click();
-  await a.getByRole('button',{name:/循环终止条件/}).click();
+  // Students enter the only visible course collection without first clicking its card.
+  const allCollections=a.getByRole('button',{name:'← 全部集合',exact:true});
+  await a.locator('.section-actions').filter({has:allCollections}).getByText('Java 学习资源',{exact:true}).waitFor();
+  await a.getByRole('navigation',{name:'课程章节'}).getByRole('button',{name:/循环终止条件/}).click();
   await a.getByRole('button',{name:'问 AI',exact:true}).click();
   const region=a.locator('.ai-window[aria-label="问 AI"]');
   await region.getByText('Java 学习助教',{exact:true}).waitFor();

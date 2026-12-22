@@ -127,6 +127,11 @@ async function main(){
   await page.locator('.class-card').filter({hasText:names.className}).click();
   await page.getByRole('heading',{name:names.className,exact:true}).waitFor();
  }
+ async function expectDefaultStudentCollection(page){
+  // The only visible course collection auto-opens, even when a resource collection is also linked.
+  const allCollections=page.getByRole('button',{name:'← 全部集合',exact:true});
+  await page.locator('.section-actions').filter({has:allCollections}).getByText(names.collectionName,{exact:true}).waitFor();
+ }
  async function tab(page,name){await page.getByRole('tab',{name,exact:true}).click();}
  try{
   await section('short-workspace-navigation',async()=>{
@@ -547,7 +552,7 @@ async function main(){
   check('video course saves',savedVideo.ok()&&savedVideoBlocks.some(block=>block.kind==='video'&&block.asset_id&&block.subtitle_asset_id)&&
    savedVideoBlocks.some(block=>block.kind==='markdown'&&block.markdown.includes('Java 视频课程')));
   await openClass(student);
-  await student.locator('.class-card').filter({hasText:names.collectionName}).click();
+  await expectDefaultStudentCollection(student);
   await student.getByRole('navigation',{name:'课程章节',exact:true}).getByRole('button').filter({has:student.getByText('Java 基础：视频课程',{exact:true})}).click();
   const studentVideoBlock=student.locator('[data-course-block="video"]');
   const player=studentVideoBlock.locator('video.course-video');
@@ -667,7 +672,7 @@ async function main(){
      spreadsheetMetadataUrl=new URL('/api/v1/assets/'+asset_id+'/metadata',config.origin).href;
     }
    }
-   await openClass(student);await student.locator('.class-card').filter({hasText:names.collectionName}).click();
+   await openClass(student);await expectDefaultStudentCollection(student);
    for(const [ext,title] of docs){
     if(ext==='xlsx')await student.route(spreadsheetMetadataUrl,route=>route.fulfill({
      json:{id:spreadsheetAssetId,state:'processing',preview_ready:false,metadata:{worksheet_previews:[]}}

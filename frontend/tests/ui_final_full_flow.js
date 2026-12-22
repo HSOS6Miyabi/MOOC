@@ -949,7 +949,10 @@ async (sourcePage, capture = async () => {}, captureDiagnostic = async () => {},
   await homeAi.getByRole('button', {name:'关闭 AI'}).click();
   await student.getByRole('button', { name: new RegExp(className) }).click();
   await student.getByRole('tab', { name: '课程与资料' }).click();
-  await student.getByRole('button', { name: new RegExp(`进入课程集|${collectionName}`) }).click();
+  await student.getByRole('navigation', { name: '课程章节', exact: true }).waitFor();
+  check('the only visible course collection opens directly without adding a collection history entry',
+    !new URL(student.url()).searchParams.has('collection') &&
+    await student.getByRole('button', { name: '← 全部集合', exact: true }).isVisible());
   await student.getByRole('button', { name: lessonName }).click();
   await student.waitForFunction(title => document.body.innerText.includes(title), lessonName);
   const lessonRoute = student.url();
