@@ -23,7 +23,7 @@ function discussionFixture({busy=false,uploading=false,attachmentLimit=1024,imag
 }
 function avatarFixture({busy=false}={}){
  let nextId=0;
- const files=new Map(),revoked=[],state={error:'',loading:false,filename:'',image:null,crop:null};
+ const files=new Map(),revoked=[],state={error:'',selectionError:'',loading:false,filename:'',image:null,crop:null};
  const url={current:null},generation={current:0};
  class FakeImage {
   async decode(){const f=files.get(this.src);if(f.bad)throw Error('解码失败');this.naturalWidth=f.width;this.naturalHeight=f.height;}
@@ -33,7 +33,8 @@ function avatarFixture({busy=false}={}){
   busy,generation,imageUrl:url,alive:{current:true},
   drag:{current:null},points:{current:new Map()},pinch:{current:null},
   URL:{createObjectURL:file=>{const key='blob:fixture-'+(++nextId);files.set(key,file);return key;},revokeObjectURL:key=>revoked.push(key)},
-  Image:FakeImage,setError:v=>state.error=v,setLoading:v=>state.loading=v,
+  Image:FakeImage,setError:v=>state.error=v,setSelectionError:v=>state.selectionError=v,
+  setLoading:v=>state.loading=v,
   setFilename:v=>state.filename=v,setImage:v=>state.image=v,setCrop:v=>state.crop=v,
   initialCrop:{zoom:1,x:50,y:50},
  });
@@ -67,13 +68,26 @@ test('avatar shared picker retains exact accepted types, busy guard and uses the
  const f=avatarFixture();
  const image={name:'fixture.png',type:'image/png',size:12,width:100,height:80};
  await f.select(image);assert.equal(f.state.filename,image.name);assert.equal(f.state.image.naturalWidth,100);
- const prior=f.state.image;
- await f.select();assert.equal(f.state.image,prior);assert.equal(f.state.error,'');
- await f.select({...image,name:'fixture.gif',type:'image/gif'});assert.match(f.state.error,/请选择/);assert.equal(f.state.image,prior);
- await f.select({...image,size:0});assert.match(f.state.error,/不能为空/);assert.equal(f.state.image,prior);
- await f.select({...image,width:8001,height:4000});assert.match(f.state.error,/像素数量/);assert.equal(f.state.image,prior);
- await f.select({...image,bad:true});assert.match(f.state.error,/解码失败/);assert.equal(f.state.image,prior);
+ const prior=f.state.image,priorURL=f.url.current;
+ const crop={zoom:2.35,x:72,y:18};f.state.crop=crop;
+ await f.select();assert.equal(f.state.image,prior);assert.equal(f.state.error,'');assert.equal(f.state.selectionError,'');
+ for(const [file,message] of [
+  [{...image,name:'fixture.gif',type:'image/gif'},/请选择/],
+  [{...image,size:0},/不能为空/],
+  [{...image,width:8001,height:4000},/像素数量/],
+  [{...image,bad:true},/^无法读取这张图片。请确认文件未损坏，再重新选择。$/],
+ ]){
+  await f.select(file);
+  assert.match(f.state.selectionError,message);
+  assert.equal(f.state.error,'');
+  assert.equal(f.state.image,prior);
+  assert.equal(f.state.crop,crop);
+  assert.equal(f.state.filename,image.name);
+  assert.equal(f.url.current,priorURL);
+  assert.equal(f.state.loading,false);
+ }
  await f.select(image);assert.notEqual(f.state.image,prior);assert.equal(f.state.crop.zoom,1);assert.equal(f.state.loading,false);
+ assert.equal(f.state.selectionError,'');assert.equal(f.state.error,'');
  const busy=avatarFixture({busy:true});await busy.select(image);assert.equal(busy.state.image,null);assert.equal(busy.url.current,null);
 });
 

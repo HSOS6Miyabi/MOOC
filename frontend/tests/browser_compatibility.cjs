@@ -136,7 +136,9 @@ async function main() {
       await layout(student, 'student home tutoring');
       await ai.getByRole('button', { name: '关闭 AI' }).click();
       await openClass(student);
-      await student.locator('.class-card').filter({ hasText: names.collectionName }).click();
+      await student.getByRole('navigation', { name: '课程章节', exact: true }).waitFor({ state: 'visible' });
+      assert.equal(await student.locator('.class-card').filter({ hasText: names.collectionName }).count(), 0,
+        'the sole course collection opens directly for a student');
       const lessonButton = student.getByRole('navigation', { name: '课程章节', exact: true })
         .getByRole('button').filter({ has: student.getByText(names.lessonName, { exact: true }) });
       await lessonButton.waitFor({ state: 'visible' });
