@@ -112,6 +112,56 @@ pub(crate) fn required_runtime(question: &Value) -> crate::domain::Result<&'stat
         .ok_or_else(|| crate::domain::bad("Unsupported programming runtime"))
 }
 
+#[derive(Debug)]
+pub(crate) struct AnswerRuntime {
+    pub language: Language,
+    pub mixed: bool,
+    pub key: &'static str,
+}
+
+fn execution_key(lang: Language, target: i64, mixed: bool) -> Option<&'static str> {
+    if !mixed {
+        return runtime_key(lang, target);
+    }
+    match (lang, target) {
+        (Language::Java | Language::Kotlin, 21) => Some("jvm-mixed:21"),
+        (Language::Java | Language::Kotlin, 25) => Some("jvm-mixed:25"),
+        _ => None,
+    }
+}
+
+fn has_other_language(value: &Value, selected: Language) -> bool {
+    value.as_array().into_iter().flatten().any(|file| {
+        file["name"]
+            .as_str()
+            .is_some_and(|name| !name.ends_with(selected.ext()))
+    })
+}
+
+pub(crate) fn answer_runtime(
+    question: &Value,
+    answer: &Value,
+    include_junit: bool,
+) -> crate::domain::Result<AnswerRuntime> {
+    let language = assessment::answer_language(question, answer)?;
+    let target = assessment::jdk_target(question)?;
+    let original = Language::of(question)?;
+    // An explicitly different answer must not be executable on an old JVM
+    // worker, even when only one source suffix is present.
+    let mixed = language != Language::Python
+        && (language != original
+            || has_other_language(&answer["files"], language)
+            || has_other_language(&question["dependencies"], language)
+            || (include_junit && has_other_language(&question["junit"], language)));
+    let key = execution_key(language, target, mixed)
+        .ok_or_else(|| crate::domain::bad("不支持的编程运行环境"))?;
+    Ok(AnswerRuntime {
+        language,
+        mixed,
+        key,
+    })
+}
+
 fn advertised_runtimes(response: &Value, java_21_version: &str) -> Vec<&'static str> {
     let Some(rows) = response.as_array() else {
         return Vec::new();
@@ -125,11 +175,14 @@ fn advertised_runtimes(response: &Value, java_21_version: &str) -> Vec<&'static 
     let java_21 = includes("java", java_21_version);
     let java_25 = includes("java", JAVA_25);
     let kotlin = includes("kotlin", KOTLIN);
+    let mixed = includes("jvm-mixed", "1");
     [
         (LEGACY_JAVA, java_21),
         ("java:25", java_25),
         ("kotlin:21", kotlin && java_21),
         ("kotlin:25", kotlin && java_25),
+        ("jvm-mixed:21", mixed && kotlin && java_21),
+        ("jvm-mixed:25", mixed && kotlin && java_25),
         ("python:21", includes("python", PYTHON)),
     ]
     .into_iter()
@@ -194,6 +247,27 @@ pub(crate) async fn authoring_options<'e>(
     .await
 }
 
+pub(crate) async fn jvm_workspace_options(
+    pool: &sqlx::PgPool,
+    teacher: bool,
+) -> sqlx::Result<Vec<String>> {
+    sqlx::query_scalar(
+        "SELECT v.runtime FROM (VALUES ('jvm-mixed:21'), ('jvm-mixed:25')) AS v(runtime)
+         WHERE EXISTS (
+             SELECT 1 FROM worker_capabilities
+             WHERE updated_at > now() - interval '60 seconds'
+               AND (NOT $1 OR capabilities @> '{\"teacher_trial\":true}'::jsonb)
+               AND capabilities->'judge_runtimes' @> jsonb_build_array(v.runtime)
+         ) AND NOT EXISTS (
+             SELECT 1 FROM job_scheduling WHERE paused
+               AND (kind IN ('*','java_run') OR ($1 AND kind='teacher_trial') OR (NOT $1 AND kind='judge'))
+         )",
+    )
+    .bind(teacher)
+    .fetch_all(pool)
+    .await
+}
+
 pub(crate) async fn compatible_worker(
     connection: &mut sqlx::PgConnection,
     kind: &str,
@@ -233,8 +307,18 @@ fn exact_runtime_receipt(runtime: &Value, lang: Language, target: i64, version: 
         }
 }
 
-fn files(value: &Value, prefix: &str, lang: Language) -> anyhow::Result<Vec<Value>> {
-    assessment::validate_language_files(value, lang).map_err(|e| anyhow::anyhow!(e.1))?;
+fn files(
+    value: &Value,
+    prefix: &str,
+    lang: Language,
+    workspace: bool,
+) -> anyhow::Result<Vec<Value>> {
+    (if workspace {
+        assessment::validate_workspace_files(value, lang)
+    } else {
+        assessment::validate_language_files(value, lang)
+    })
+    .map_err(|e| anyhow::anyhow!(e.1))?;
     Ok(value.as_array().unwrap().iter().map(|file|json!({"name":format!("{prefix}/{}",file["name"].as_str().unwrap()),"content":file["content"].as_str().unwrap().trim_start_matches('\u{feff}')})).collect())
 }
 
@@ -242,7 +326,7 @@ fn optional_files(value: &Value, prefix: &str, lang: Language) -> anyhow::Result
     if value.as_array().is_some_and(Vec::is_empty) || value.is_null() {
         Ok(Vec::new())
     } else {
-        files(value, prefix, lang)
+        files(value, prefix, lang, false)
     }
 }
 
@@ -355,6 +439,7 @@ async fn execute(
     app: &App,
     lang: Language,
     jdk_target: i64,
+    mixed: bool,
     source: Vec<Value>,
     data: &[Value],
     args: Vec<String>,
@@ -369,7 +454,7 @@ async fn execute(
     let base = config.text("PISTON_URL");
     anyhow::ensure!(!base.is_empty(), "尚未配置判题服务");
     let java_version = config.text("JAVA_RUNTIME_VERSION");
-    let key = runtime_key(lang, jdk_target)
+    let key = execution_key(lang, jdk_target, mixed)
         .ok_or_else(|| anyhow::anyhow!("Unsupported programming runtime"))
         .map_err(|error| error.context(InfrastructureFailure::UnsupportedRuntime))?;
     let advanced = key != LEGACY_JAVA;
@@ -389,7 +474,10 @@ async fn execute(
         Language::Kotlin => KOTLIN,
         Language::Python => PYTHON,
     };
-    let request = json!({"language":lang.id(),"jdk_target":jdk_target,"version":version,"files":source,"runtime_files":data,"args":args,"stdin":stdin,"compile_timeout":60000,"compile_cpu_time":30000,"compile_memory_limit":1024_i64*1024*1024,"run_timeout":time+2000,"run_cpu_time":time,"run_memory_limit":memory*1024*1024});
+    let mut request = json!({"language":lang.id(),"jdk_target":jdk_target,"version":version,"files":source,"runtime_files":data,"args":args,"stdin":stdin,"compile_timeout":60000,"compile_cpu_time":30000,"compile_memory_limit":1024_i64*1024*1024,"run_timeout":time+2000,"run_cpu_time":time,"run_memory_limit":memory*1024*1024});
+    if mixed {
+        request["jvm_mixed"] = json!(true);
+    }
     if let Some(lifecycle) = lifecycle {
         lifecycle.provider_requested(app).await;
     }
@@ -407,7 +495,14 @@ async fn execute(
     let response_elapsed = dispatch_started.elapsed();
     let mut result = decode_response(&bytes).map_err(response_protocol_error)?;
     if advanced {
-        if !exact_runtime_receipt(&result["runtime"], lang, jdk_target, version) {
+        let receipt_version = if mixed && lang == Language::Java && jdk_target == 21 {
+            JAVA_21_JDK
+        } else {
+            version
+        };
+        if !exact_runtime_receipt(&result["runtime"], lang, jdk_target, receipt_version)
+            || (mixed && result["runtime"]["jvm_mixed"] != 1)
+        {
             return Err(response_protocol_error(anyhow::anyhow!(
                 "Judge did not attest the exact runtime: {key}"
             )));
@@ -430,6 +525,9 @@ async fn execute(
             "判题环境回执无效"
         );
         result["runtime"] = json!({"language":r["language"],"version":r["version"],"jdk_target":r["jdk_target"],"jdk_version":r["jdk_version"]});
+        if mixed {
+            result["runtime"]["jvm_mixed"] = json!(1);
+        }
     }
     if !data.is_empty() {
         let expected = Value::Array(
@@ -532,11 +630,22 @@ fn compiler_diagnostics(
         .filter(|s| !s.is_empty())
         .or_else(|| result["compile"]["stdout"].as_str())
         .unwrap_or("");
-    if teacher_preview {
-        diagnostics::compile_teacher(lang, text, student, manifest)
-    } else {
-        diagnostics::compile(lang, text, student, manifest)
+    let parse = |language| {
+        if teacher_preview {
+            diagnostics::compile_teacher(language, text, student, manifest)
+        } else {
+            diagnostics::compile(language, text, student, manifest)
+        }
+    };
+    let mut visible = parse(lang);
+    if visible.is_empty() && result["runtime"]["jvm_mixed"] == 1 {
+        visible = parse(if lang == Language::Java {
+            Language::Kotlin
+        } else {
+            Language::Java
+        });
     }
+    visible
 }
 
 pub(crate) fn archived_teacher_run_output(job: &mut Value) {
@@ -593,12 +702,18 @@ async fn run_for(
 ) -> anyhow::Result<Value> {
     let lang = Language::of(payload).map_err(|e| anyhow::anyhow!(e.1))?;
     let target = assessment::jdk_target(payload).map_err(|e| anyhow::anyhow!(e.1))?;
-    let mut source = files(&payload["files"], "student", lang)?;
+    let mixed = payload["jvm_mixed"].as_bool().unwrap_or(false);
+    let dependencies_lang = if let Some(source_lang) = payload.get("dependency_language") {
+        Language::of(&json!({"language": source_lang})).map_err(|e| anyhow::anyhow!(e.1))?
+    } else {
+        lang
+    };
+    let mut source = files(&payload["files"], "student", lang, true)?;
     let student_files = source.len();
     source.extend(optional_files(
         &payload["dependencies"],
         "student/__smartcourse_dependencies",
-        lang,
+        dependencies_lang,
     )?);
     let entry = payload["entrypoint"].as_str().unwrap_or(lang.entry());
     anyhow::ensure!(lang.valid_entry(entry), "invalid entrypoint");
@@ -618,6 +733,7 @@ async fn run_for(
         app,
         lang,
         target,
+        mixed,
         source,
         &data,
         vec![
@@ -697,13 +813,17 @@ async fn grade_for(
     teacher_preview: bool,
     lifecycle: Option<&JudgeLifecycle>,
 ) -> anyhow::Result<Value> {
-    let lang = Language::of(question).map_err(|e| anyhow::anyhow!(e.1))?;
+    let spec = answer_runtime(question, answer, question["judge_mode"] == "junit")
+        .map_err(|e| anyhow::anyhow!(e.1))?;
+    let lang = spec.language;
+    let mixed = spec.mixed;
+    let authored = Language::of(question).map_err(|e| anyhow::anyhow!(e.1))?;
     let target = assessment::jdk_target(question).map_err(|e| anyhow::anyhow!(e.1))?;
-    let mut sources = files(&answer["files"], "student", lang)?;
+    let mut sources = files(&answer["files"], "student", lang, true)?;
     sources.extend(optional_files(
         &question["dependencies"],
         "student/__smartcourse_dependencies",
-        lang,
+        authored,
     )?);
     let time = question["time_limit_ms"].as_i64().unwrap_or(3000);
     let memory = question["memory_limit_mb"].as_i64().unwrap_or(512);
@@ -716,7 +836,7 @@ async fn grade_for(
     let junit = question["judge_mode"] == "junit";
     let (earned, status, details) = if junit {
         let mut junit_sources = sources;
-        junit_sources.extend(files(&question["junit"], "tests", lang)?);
+        junit_sources.extend(files(&question["junit"], "tests", authored, false)?);
         let manifest = diagnostic_manifest(&junit_sources);
         let classes = question["junit_classes"]
             .as_array()
@@ -746,6 +866,7 @@ async fn grade_for(
                         app,
                         lang,
                         target,
+                        mixed,
                         junit_sources.clone(),
                         &data,
                         vec!["junit".into(), heap.clone(), (*name).into()],
@@ -805,6 +926,7 @@ async fn grade_for(
                 app,
                 lang,
                 target,
+                mixed,
                 junit_sources,
                 &data,
                 args,
@@ -864,14 +986,14 @@ async fn grade_for(
                 app,
                 lang,
                 target,
+                mixed,
                 sources.clone(),
                 &data,
                 vec![
                     "stdin".into(),
                     heap.clone(),
-                    question["entrypoint"]
-                        .as_str()
-                        .unwrap_or(lang.entry())
+                    assessment::answer_entrypoint(question, lang)
+                        .map_err(|e| anyhow::anyhow!(e.1))?
                         .into(),
                 ],
                 test["input"].as_str().unwrap_or(""),
@@ -1203,5 +1325,78 @@ mod tests {
         let error = decode_response(br#"{"status":"ok"}"#)
             .expect_err("unexpected judge response shape must fail");
         assert!(error.to_string().contains("判题服务响应格式无效"));
+    }
+}
+
+#[cfg(test)]
+mod jvm_answer_tests {
+    use super::*;
+
+    #[test]
+    fn opposite_answers_preserve_question_and_select_runtime() {
+        let java = json!({"type":"java","language":"java","entrypoint":"Main"});
+        let kotlin = json!({"type":"java","language":"kotlin","entrypoint":"MainKt"});
+        let kt_answer =
+            json!({"language":"kotlin","files":[{"name":"Main.kt","content":"fun main() {}"}]});
+        let java_answer =
+            json!({"language":"java","files":[{"name":"Main.java","content":"class Main {}"}]});
+        assert_eq!(
+            answer_runtime(&java, &kt_answer, false).unwrap().key,
+            "jvm-mixed:21"
+        );
+        assert_eq!(
+            answer_runtime(&kotlin, &java_answer, false).unwrap().key,
+            "jvm-mixed:21"
+        );
+        assert_eq!(
+            assessment::answer_entrypoint(&java, Language::Kotlin).unwrap(),
+            "MainKt"
+        );
+        assert_eq!(
+            assessment::answer_entrypoint(&kotlin, Language::Java).unwrap(),
+            "Main"
+        );
+        let custom = json!({"language":"java","entrypoint":"demo.App"});
+        assert_eq!(
+            assessment::answer_entrypoint(&custom, Language::Kotlin).unwrap(),
+            "demo.App"
+        );
+        let archived = json!({"files":[{"name":"Solution.java","content":"class Solution {}"}]});
+        assert_eq!(
+            answer_runtime(&java, &archived, false).unwrap().key,
+            "java:21"
+        );
+        assert!(assessment::answer_language(&java, &json!({"language":"python"})).is_err());
+        assert!(assessment::answer_language(&json!({"language":"python"}), &kt_answer).is_err());
+        assert!(assessment::answer_language(&java, &json!({"language":false})).is_err());
+    }
+
+    #[test]
+    fn mixed_sources_and_fixed_junit_route_only_to_new_capability() {
+        let question = json!({"type":"java","language":"java", "judge_mode":"junit",
+            "junit":[{"name":"FixedTest.java","content":"class FixedTest {}"}]});
+        let answer =
+            json!({"language":"kotlin", "files":[{"name":"Main.kt","content":"class Main"}]});
+        assert_eq!(
+            answer_runtime(&question, &answer, false).unwrap().key,
+            "jvm-mixed:21"
+        );
+        assert_eq!(
+            answer_runtime(&question, &answer, true).unwrap().key,
+            "jvm-mixed:21"
+        );
+        let mixed = json!([{"name":"Main.kt","content":"class Main"},
+            {"name":"java/Support.java","content":"class Support {}"}]);
+        assert!(assessment::validate_workspace_files(&mixed, Language::Java).is_ok());
+        assert!(assessment::validate_workspace_files(&mixed, Language::Python).is_err());
+        assert!(assessment::validate_language_files(&mixed, Language::Java).is_err());
+        let outside = json!([{"name":"Note.txt","content":"no"}]);
+        assert!(assessment::validate_workspace_files(&outside, Language::Kotlin).is_err());
+        let supported = json!([{"language":"java","version":"21.0.0"},
+            {"language":"kotlin","version":"2.5.0"},{"language":"jvm-mixed","version":"1"}]);
+        assert_eq!(
+            advertised_runtimes(&supported, "21.0.0"),
+            ["java:21", "kotlin:21", "jvm-mixed:21"]
+        );
     }
 }

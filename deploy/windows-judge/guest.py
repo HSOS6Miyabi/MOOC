@@ -140,6 +140,9 @@ def setup():
     system("icacls", str(work), "/grant", "ScStudent:(OI)(CI)RX", sid+":(OI)(CI)RX", compiler+":(OI)(CI)RX")
     if request["language"] in ("kotlin","python") or request.get("jdk_target")==25:
         system("icacls", str(runtime_root), "/grant", sid+":(OI)(CI)RX",compiler+":(OI)(CI)RX")
+    elif request.get("jvm_mixed") is True:
+        system("icacls", str(runtime_root), "/grant", sid+":RX", compiler+":RX")
+        system("icacls", str(kthome), "/grant", sid+":(OI)(CI)RX", compiler+":(OI)(CI)RX")
     for exe in (selected_jdk()/"bin/java.exe",selected_jdk()/"bin/javac.exe",pyexe):
         system("netsh", "advfirewall", "firewall", "add", "rule", "name=SmartCourse-"+exe.stem,
                "dir=out", "action=block", "profile=any", "program="+str(exe))
@@ -154,9 +157,14 @@ def setup():
     manifest=request.pop("runtime_files",[])
     request["public_data_names"]=install_public_data(work,manifest)
     request["public_data_receipt"]=[{"name":x["name"],"sha256":x["sha256"]} for x in manifest]
+    language = request["language"]
+    mixed = request.get("jvm_mixed", False)
+    if type(mixed) is not bool or (mixed and language not in ("java", "kotlin")):
+        raise ValueError("Unsupported source workspace")
+    extensions = (".java", ".kt") if mixed else ({"java":".java","kotlin":".kt","python":".py"}[language],)
     for item in request["files"]:
         parts = item["name"].split("/")
-        if (len(parts) < 2 or parts[0] not in groups or not parts[-1].endswith({"java":".java","kotlin":".kt","python":".py"}[request["language"]])
+        if (len(parts) < 2 or parts[0] not in groups or not parts[-1].endswith(extensions)
                 or any(not re.fullmatch(r"[\w.$-]+", s) or s.endswith(".") or reserved_name(s) for s in parts)):
             raise ValueError("Invalid source path")
         source = Path(*parts)
@@ -166,9 +174,9 @@ def setup():
         groups[parts[0]].append(str(source))
 
 
-def execute(cmd, data, timeout, compiler=False):
+def execute(cmd, data, timeout, compiler=False, compile_cpu=30000):
     compile_stage = compiler or cmd[0] == "javac"
-    cpu = 30000 if compile_stage else min(30000, max(1, int(request.get("run_cpu_time", timeout*1000))))
+    cpu = compile_cpu if compile_stage else min(30000, max(1, int(request.get("run_cpu_time", timeout*1000))))
     memory = 1024**3 if compile_stage else min(2*1024**3, max(1, int(request["run_memory_limit"])))
     cmd[0] = str(pyexe if cmd[0]=="python" else selected_jdk() / "bin" / (cmd[0]+".exe"))
     wrapped = [sandbox, cmd[0], str(cpu), str(memory), subprocess.list2cmdline(cmd)] + (["compile"] if compiler else [])
@@ -208,8 +216,44 @@ def execute(cmd, data, timeout, compiler=False):
                 stderr=buffers[1].decode("utf8", "replace"))
 
 
+def compile_mixed_group(sources, target, cp):
+    java_files = [s for s in sources if s.endswith(".java")]
+    kotlin_files = [s for s in sources if s.endswith(".kt")]
+    if len(java_files) + len(kotlin_files) != len(sources):
+        raise ValueError("Unsupported mixed source")
+    steps = []
+    if kotlin_files:
+        # K2 sees Java source declarations for resolution but emits Kotlin classes only.
+        steps.append((["java", "-Xmx384m", "-Dfile.encoding=UTF-8",
+                       "-Djava.io.tmpdir="+str(work/"temp"), "-cp", str(kthome/"lib/*"),
+                       "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler", "-kotlin-home", str(kthome),
+                       "-jvm-target", str(request.get("jdk_target",21)), "-no-reflect",
+                       "-cp", cp+";"+KT_LIB, "-d", str(target), *kotlin_files, *java_files],
+                      True))
+    if java_files:
+        steps.append((["javac", "-J-Xmx256m", "-J-Dfile.encoding=UTF-8", "-proc:none",
+                       "--release", str(request.get("jdk_target",21)), "-encoding", "UTF-8",
+                       "-cp", cp+";"+str(target)+";"+KT_LIB, "-d", str(target), *java_files],
+                      False))
+    if not steps:
+        raise ValueError("Empty mixed group")
+    # Keep one existing wall/CPU budget per source group; no extra permission
+    # or alternate process launcher. Each compiler uses the same AppContainer.
+    deadline = time.monotonic() + 28
+    cpu_per_step = 30000 // len(steps)
+    for command, compiler in steps:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return dict(code=1, signal="SIGKILL", stdout="", stderr="")
+        report = execute(command, "", remaining, compiler=compiler, compile_cpu=cpu_per_step)
+        if report["code"] or report["signal"]:
+            return report
+    return report
+
+
 def judge():
-    result = {}
+    mixed = request.get("jvm_mixed") is True
+    result = {"jvm_mixed_receipt":1} if mixed else {}
     language=request["language"]
     if language=="python":
         mode,_,entry=request["args"]
@@ -223,7 +267,9 @@ def judge():
         if not sources:
             continue
         cp = "junit.jar" if group == "student" else "classes/student;junit.jar"
-        if language=="kotlin":
+        if mixed:
+            stage = compile_mixed_group(sources, target, cp)
+        elif language=="kotlin":
             stage=execute(["java","-Xmx384m","-Dfile.encoding=UTF-8","-Djava.io.tmpdir="+str(work/"temp"),"-cp",str(kthome/"lib/*"),"org.jetbrains.kotlin.cli.jvm.K2JVMCompiler","-kotlin-home",str(kthome),"-jvm-target",str(request.get("jdk_target",21)),"-no-reflect","-cp",cp+";"+KT_LIB,"-d",str(target),*sources],"",28,compiler=True)
         else:
             stage = execute(["javac", "-J-Xmx256m", "-J-Dfile.encoding=UTF-8", "-proc:none",
@@ -243,9 +289,9 @@ def judge():
            "-Xmx%dm" % min(1536, max(16, int(heap))), "-XX:-UsePerfData"]
     if mode == "junit":
         cmd += ["-Dsc.public.data."+str(i)+"="+n for i,n in enumerate(request.get("public_data_names",[]))]
-        cmd += ["-Djava.security.manager=allow", "-cp", "runner.jar;junit.jar"+(";"+KT_LIB if language=="kotlin" else ""), "WindowsJUnit"]
+        cmd += ["-Djava.security.manager=allow", "-cp", "runner.jar;junit.jar"+(";"+KT_LIB if language=="kotlin" or mixed else ""), "WindowsJUnit"]
     else:
-        cmd += ["-cp", "classes/student;junit.jar"+(";"+KT_LIB if language=="kotlin" else "")]
+        cmd += ["-cp", "classes/student;junit.jar"+(";"+KT_LIB if language=="kotlin" or mixed else "")]
     result["run"] = execute(cmd + names, request.get("stdin", ""), min(32, request["run_timeout"]/1000))
     png = Path("capture.png")
     if png.is_file() and 0 < png.stat().st_size <= 12 * 1024 * 1024:

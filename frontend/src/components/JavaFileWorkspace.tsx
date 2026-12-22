@@ -1,5 +1,6 @@
 import {runtimes,type Language} from './programming';
-import {memo,useCallback,useEffect,useId,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
+import {jvmSourceLanguage,jvmSourceExtensions,type JvmAnswerLanguage} from '../lib/jvmAnswerLanguage';
+import {memo,useCallback,useEffect,useId,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {FileCode,Maximize2,Minimize2,MoreHorizontal,Plus,X} from 'lucide-react';
 import CodeEditor,{type CodeEditorProps} from './CodeEditor';
 import EditorPreferencesButton from './EditorPreferencesButton';
@@ -19,6 +20,9 @@ type Props={
  courseFiles?:{editorLanguage:(file:JavaFile)=>NonNullable<CodeEditorProps['language']>;defaultExtension:string};
  scope?:EditorScope;
  language?:Language;
+ jvmAnswerLanguage?:JvmAnswerLanguage;
+ jvmFileEditing?:boolean;
+ workspaceHeader?:(readOnly:boolean)=>ReactNode;
  files:JavaFile[];
  onChange:(files:JavaFile[])=>void;
  readOnly?:boolean;
@@ -49,7 +53,7 @@ export function uniqueJavaFile(files:JavaFile[],preferred:string,makeContent:(na
  while(files.some(file=>file.name===name)){name=stem+suffix+'.java';suffix++;}
  return {name,content:makeContent(name)};
 }
-export default memo(function JavaFileWorkspace({navigationView,history,historyDisabled=false,courseFiles,scope,language="java",files,onChange,readOnly=false,allowRename=true,allowEmpty=false,limit=50,active=true,onActivate,onDeactivate,editorLabel=runtimes[language].name+' 源代码编辑器',filenameLabel='文件名',addLabel='新建',compactCollapsedToolbar=false,createFile,extraActions,focusDisabled=false,toolbarActions,editorFeedback,editorFeedbackRequireVisible=false}:Props){
+export default memo(function JavaFileWorkspace({navigationView,history,historyDisabled=false,courseFiles,scope,language="java",jvmAnswerLanguage,jvmFileEditing=false,workspaceHeader,files,onChange,readOnly=false,allowRename=true,allowEmpty=false,limit=50,active=true,onActivate,onDeactivate,editorLabel=runtimes[language].name+' 源代码编辑器',filenameLabel='文件名',addLabel='新建',compactCollapsedToolbar=false,createFile,extraActions,focusDisabled=false,toolbarActions,editorFeedback,editorFeedbackRequireVisible=false}:Props){
  const [selected,setSelected]=useState(()=>Math.max(0,files.findIndex(f=>f.name===navigationView?.selected))),[prompt,setPrompt]=useState<{kind:'new'|'rename';original:string;name:string}|null>(null),[error,setError]=useState(''),[removed,setRemoved]=useState<{file:JavaFile;index:number}[]>([]);
  const index=Math.min(selected,Math.max(0,files.length-1)),file=files[index];
  const compactCollapsed=compactCollapsedToolbar&&!active;
@@ -82,26 +86,35 @@ export default memo(function JavaFileWorkspace({navigationView,history,historyDi
  useLayoutEffect(()=>{if(navigationView&&file)navigationView.selected=file.name},[file?.name,navigationView]);
  const [remote,setRemote]=useState<EditorSession>(),[,refresh]=useState(0);
  useEffect(()=>{if(!scope||!active||readOnly)return;const sess=new EditorSession(scope,()=>refresh(v=>v+1));setRemote(sess);return()=>{sess.close();setRemote(undefined);};},[scope?.kind,scope?.id,scope?.question,active,readOnly]);
- useLayoutEffect(()=>{remote?.context(files)},[remote,files]);
- useEffect(()=>{if(file&&remote)remote.set(file.name,file.content)},[file?.name,file?.content,remote]);
- const state=file&&remote?.state(file.name);
- const syntaxLanguage=file?(courseFiles?.editorLanguage(file)??language):language;
- const diagnosticsEnabled=!!scope&&active&&!!file&&syntaxLanguage!=='plaintext';
+ const syntaxLanguage=file?(courseFiles?.editorLanguage(file)??(jvmAnswerLanguage?jvmSourceLanguage(file.name):undefined)??language):language;
+ // The existing analysis endpoint admits the question's original language. Keep
+ // one writer session for the whole question; don't send unsupported sources to
+ // that session (which would close it and lose original-language analysis too).
+ const jvmWorkspace=!!jvmAnswerLanguage;
+ const analysisFiles=useMemo(()=>jvmWorkspace?files.filter(item=>jvmSourceLanguage(item.name)===language):files,
+  [files,jvmWorkspace,language]);
+ const analysis=(!jvmAnswerLanguage||syntaxLanguage===language)?remote:undefined;
+ useLayoutEffect(()=>{remote?.context(analysisFiles)},[remote,analysisFiles]);
+ useEffect(()=>{if(file&&analysis)analysis.set(file.name,file.content)},[file?.name,file?.content,analysis]);
+ const state=file&&analysis?.state(file.name);
+ const diagnosticsEnabled=!!scope&&active&&!!file&&syntaxLanguage!=='plaintext'&&(!jvmAnswerLanguage||syntaxLanguage===language);
  const diagnosticsState=useStaticCodeDiagnostics({host:stage,active:diagnosticsEnabled,filename:file?.name,source:file?.content??'',
-  language:syntaxLanguage,documentKey:file?.name??'',context:files,session:remote});
+  language:syntaxLanguage,documentKey:file?.name??'',context:analysisFiles,session:analysis});
  const diagnostics=useCodeDiagnosticsPanel(diagnosticsState,file?.name??'',diagnosticsEnabled);
- const nameExtension=courseFiles?.defaultExtension??runtimes[language].ext;
+ const nameExtension=courseFiles?.defaultExtension??runtimes[(jvmFileEditing?jvmAnswerLanguage:undefined)??language].ext;
+ const validWorkspaceName=(name:string)=>courseFiles?validName(name,''):jvmFileEditing?
+  jvmSourceExtensions.some(ext=>validName(name,ext)):validName(name,nameExtension);
  const fileNameKey=(name:string)=>courseFiles?name.toLowerCase():name;
  const conflicts=(first:string,second:string)=>{
   const a=fileNameKey(first),b=fileNameKey(second);
-  return a===b||!!courseFiles&&(a.startsWith(b+'/')||b.startsWith(a+'/'));
+  return a===b||!!(courseFiles||jvmFileEditing)&&(a.startsWith(b+'/')||b.startsWith(a+'/'));
  };
  const localReadOnly=readOnly||remote?.role==='reader'||!!state?.conflict;
  const groupReadOnly=historyWorkspaceLocked({readOnly,active,busy:historyDisabled,role:remote?.role,
   connecting:!!scope&&!remote,conflict:!!state?.conflict||files.some(item=>remote?.state(item.name)?.conflict)});
  function canRestore(next:HistorySnapshot){
   return (allowEmpty||next.files.length>0)&&next.files.length<=limit&&
-   next.files.every((item,i)=>validName(item.name,courseFiles?'':nameExtension)&&
+   next.files.every((item,i)=>validWorkspaceName(item.name)&&
     !next.files.slice(0,i).some(prev=>conflicts(prev.name,item.name)));
  }
  function restoreFiles(next:HistorySnapshot){
@@ -157,7 +170,7 @@ export default memo(function JavaFileWorkspace({navigationView,history,historyDi
  function confirmName(){
   if(!prompt||localReadOnly)return;
   const name=prompt.name.trim();
-  if(!validName(name,courseFiles?'':nameExtension)){setError(courseFiles?'请输入有效的相对文件路径。':'请输入有效的 '+nameExtension+' 文件路径。');input.current?.focus();return;}
+  if(!validWorkspaceName(name)){setError(courseFiles?'请输入有效的相对文件路径。':jvmFileEditing?'请输入有效的 .java 或 .kt 文件路径。':'请输入有效的 '+nameExtension+' 文件路径。');input.current?.focus();return;}
   if(files.some(f=>conflicts(f.name,name)&&(prompt.kind==='new'||f.name!==prompt.original))){setError('同名文件已存在，请换一个名称。');input.current?.focus();return;}
   if(prompt.kind==='rename'){
    if(!allowRename||!files.some(f=>f.name===prompt.original)){dismiss();return;}
@@ -213,7 +226,7 @@ export default memo(function JavaFileWorkspace({navigationView,history,historyDi
  }
  function undoRemovedFile(){
   const item=removed.at(-1);
-  if(groupReadOnly||!item||files.length>=limit||files.some(file=>conflicts(file.name,item.file.name)))return;
+  if(groupReadOnly||!item||!validWorkspaceName(item.file.name)||files.length>=limit||files.some(file=>conflicts(file.name,item.file.name)))return;
   const next=[...files];next.splice(Math.min(item.index,next.length),0,item.file);onChange(next);
   setSelected(Math.min(item.index,files.length));setRemoved(previous=>previous.slice(0,-1));
  }
@@ -227,13 +240,14 @@ export default memo(function JavaFileWorkspace({navigationView,history,historyDi
    const root=workspace.current;
    requestAnimationFrame(()=>{if(root?.isConnected&&!hasEditorPopup(root))setFocusMode(false);});
   }}>
+  {workspaceHeader?.(localReadOnly)}
   {error&&!prompt&&<div className="java-navigation-error"><ErrorMessage message={error}/></div>}
   {scope&&remote&&(remote.role==='offline'||remote.analysisUnavailable)&&<small className="muted" role="status">语义分析暂不可用；仍可编辑并使用基础补全。</small>}
   {remote?.role==='reader'&&<div role="status">该实验正在另一标签页编辑。本页只读。 <button type="button" onClick={()=>remote.take()}>接管编辑</button></div>}
   {file&&remote&&state?.conflict&&remote.role==='writer'&&<div role="alert">已保留本页草稿，另一个标签页有不同版本。 <button type="button" onClick={()=>remote.choose(file.name,true)}>保留本页草稿</button> <button type="button" onClick={()=>{const text=state.canonical;remote.choose(file.name,false);if(text!==null)updateContent(text)}}>采用已确认版本</button></div>}
 {removed.length>0&&!groupReadOnly&&<div className="notice section-actions" role="status"><span>已移除 {removed.at(-1)!.file.name}</span><button type="button" className="text-button" disabled={files.length>=limit||files.some(file=>conflicts(file.name,removed.at(-1)!.file.name))} onClick={undoRemovedFile}>撤销移除</button></div>}
   {(active||!readOnly||compactCollapsed&&files.length>0)&&<div className={compactCollapsed?'java-files-toolbar java-starter-collapsed':'java-files-toolbar'}>
-   {((active&&files.length>0)||!localReadOnly)&&<div className="code-tabs" ref={tabStrip} role="group" aria-label={courseFiles?'代码文件':language==='java'?'Java 文件':runtimes[language].name+' 文件'}>
+   {((active&&files.length>0)||!localReadOnly)&&<div className="code-tabs" ref={tabStrip} role="group" aria-label={courseFiles||jvmAnswerLanguage?'代码文件':language==='java'?'Java 文件':runtimes[language].name+' 文件'}>
     {active&&files.map((item,i)=><div key={docId(item.name)} ref={index===i?selectedTab:undefined} className={index===i?'selected':''}>
      <button type="button" aria-pressed={index===i} title={item.name} onClick={()=>{setPrompt(null);setError('');setSelected(i);}}
       onContextMenu={e=>{if(!readOnly&&allowRename&&!e.defaultPrevented){e.preventDefault();startRename(item.name,e.currentTarget);}}}
@@ -263,7 +277,7 @@ export default memo(function JavaFileWorkspace({navigationView,history,historyDi
   </div>}
   {diagnostics.panel}
    {!localReadOnly&&active&&prompt&&<div ref={namePanel} id={promptId} className="java-name-prompt" role="dialog"
-   aria-label={(prompt.kind==='new'?'创建 ':'重命名 ')+(language==='java'?'Java':runtimes[language].name)+' 文件'}
+   aria-label={(prompt.kind==='new'?'创建 ':'重命名 ')+(jvmAnswerLanguage?'源码':language==='java'?'Java':runtimes[language].name)+' 文件'}
    style={anchorPosition??{left:0,top:0,visibility:'hidden'}} onKeyDown={e=>{
     if(e.nativeEvent.isComposing||e.keyCode===229)return;
     if(e.key==='Escape'){e.preventDefault();e.stopPropagation();dismiss();}
@@ -281,7 +295,7 @@ export default memo(function JavaFileWorkspace({navigationView,history,historyDi
     {!files.some(item=>conflicts(item.name,suggestedName))&&<button type="button" className="text-button" onClick={()=>rename(file.name,suggestedName)}>修正文件名</button>}
    </div>}
    <div ref={stage} className="java-workspace-editor-stage">
-    <CodeEditor diagnostics={diagnosticsState.phase==='ready'?diagnosticsState.snapshot:undefined} diagnosticJump={diagnostics.jump} positions={navigationView?.positions} semantic={remote} filename={file.name} language={syntaxLanguage} documentKey={docId(file.name)} value={remote?.role==='reader'&&state?.canonical!=null?state.canonical:file.content} onChange={updateContent} readOnly={localReadOnly} label={editorLabel} fitHeight={focused?focusHeight:undefined}/>
+    <CodeEditor diagnostics={diagnosticsState.phase==='ready'?diagnosticsState.snapshot:undefined} diagnosticJump={diagnostics.jump} positions={navigationView?.positions} semantic={analysis} filename={file.name} language={syntaxLanguage} documentKey={docId(file.name)} value={remote?.role==='reader'&&state?.canonical!=null?state.canonical:file.content} onChange={updateContent} readOnly={localReadOnly} label={jvmAnswerLanguage&&syntaxLanguage==='kotlin'?'Kotlin 源代码编辑器':jvmAnswerLanguage?'Java 源代码编辑器':editorLabel} fitHeight={focused?focusHeight:undefined}/>
     {(focused||!editorFeedbackRequireVisible||feedbackVisible)&&editorFeedback}
    </div>
    {onDeactivate&&<button type="button" className="text-button java-close-editor" onClick={onDeactivate}>收起代码编辑器</button>}
