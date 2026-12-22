@@ -269,6 +269,30 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 }
 .shared-code-editor .monaco-editor textarea,.shared-code-editor .monaco-editor input{margin:0;padding:0;min-width:0;border:0;border-radius:0;background:transparent}
 .shared-code-editor .monaco-editor .find-widget input{background:transparent;color:inherit}
+/* The mobile editor's native find panel must not inherit stacked form labels. */
+.shared-code-editor .mobile-code-editor-frame .cm-panel.cm-search{
+ display:grid;grid-template-columns:repeat(5,minmax(0,1fr)) minmax(44px,1fr);gap:4px;padding:6px
+}
+.shared-code-editor .cm-panel.cm-search>br{display:none}
+.shared-code-editor .cm-panel.cm-search>:is(.cm-textfield,button,label){
+ box-sizing:border-box;min-width:0;min-height:44px;max-width:100%;margin:0
+}
+.shared-code-editor .cm-panel.cm-search>.cm-textfield{width:100%;grid-column:span 2}
+.shared-code-editor .cm-panel.cm-search>[name=search]{grid-column:1/-2;grid-row:1}
+.shared-code-editor .cm-panel.cm-search>button:not([name=close]){
+ grid-column:span 2;padding:3px;white-space:normal;line-height:1.2
+}
+.shared-code-editor .cm-panel.cm-search>label{
+ grid-column:span 2;display:flex;align-items:center;gap:4px;padding:2px;
+ font-weight:400;line-height:1.2;white-space:normal
+}
+.shared-code-editor .cm-panel.cm-search>label>input{
+ width:auto;height:auto;flex:none;margin:0
+}
+.shared-code-editor .cm-panel.cm-search>button[name=close]{
+ position:static;grid-row:1;grid-column:-2/-1;min-width:44px;justify-self:end;
+ padding:0;font-size:1.25em
+}
 .java-file-workspace,.java-source-group{min-width:0;max-width:100%}
 .run-result-heading,.run-result-context{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
 .run-result-context{font-size:.75rem;font-weight:600}
