@@ -215,12 +215,21 @@ async function testSize(browser,origin,width,plain){
    const before=await scrollTop();
    await trigger.tap();await sheet(page,show,2,plain);
    const portrait=page.viewportSize(),landscape={width:844,height:390};
-   await page.setViewportSize(landscape);
-   await until(()=>show.evaluate(el=>Math.abs(el.getBoundingClientRect().width-844)<2),'slideshow did not rotate to landscape');
-   await sheet(page,show,2,plain);
-   await page.setViewportSize(portrait);
-   await until(()=>show.evaluate((el,w)=>Math.abs(el.getBoundingClientRect().width-w)<2,portrait.width),'slideshow did not rotate to portrait');
-   await sheet(page,show,2,plain);
+    // Keep Chromium's native fullscreen window intact; rotate the emulated
+    // mobile device, not the OS window that owns document.fullscreenElement.
+    const cdp=await ctx.newCDPSession(page);
+    const rotate=async({width,height},type,angle)=>{
+     await cdp.send('Emulation.setDeviceMetricsOverride',{
+      width,height,screenWidth:width,screenHeight:height,deviceScaleFactor:2,mobile:true,
+      screenOrientation:{type,angle},
+     });
+     await until(()=>show.evaluate((el,w)=>Math.abs(el.getBoundingClientRect().width-w)<2,width),'slideshow did not rotate to '+type);
+     assert.equal(await fullscreenState(),!fallback,'rotation changed fullscreen ownership');
+     await sheet(page,show,2,plain);
+    };
+    await rotate(landscape,'landscapePrimary',90);
+    await rotate(portrait,'portraitPrimary',0);
+    await cdp.detach();
    if(fallback)await show.getByRole('button',{name:'退出放映',exact:true}).tap();
    else await page.evaluate(()=>document.exitFullscreen());
    await show.waitFor({state:'hidden'});
