@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {carryCodeTokens,codeTokensForDocument} from '../src/lib/codeTokenCarry.ts';
+import {mergeCodeTokens,syntaxCodeTokens} from '../src/lib/codeTokenRoles.ts';
 
 const token=(from,to,role='variable',source='resolved')=>({from,to,role,source});
 const byText=(text,words)=>words.map((word,i)=>{
@@ -52,4 +53,17 @@ test('carries only within the same live file and language and bounds large snaps
   assert.deepEqual(codeTokensForDocument(snapshot,{...key,...other}),[]);
  }
  assert.deepEqual(codeTokensForDocument(snapshot,{...key,text:'a'.repeat(40_000)}),[]);
+});
+
+test('only the Java type slot gets var keyword color and it is not carried to an edited context',()=>{
+ const previous='class C { void f(){ var var = 1; } }';
+ const from=previous.indexOf('var');
+ const local=syntaxCodeTokens('java',previous);
+ const [keyword]=local.filter(t=>t.role==='contextual-keyword');
+ assert.deepEqual(keyword,token(from,from+3,'contextual-keyword','syntax'));
+ assert.deepEqual(local.find(t=>t.from===from+4),token(from+4,from+7,'variable','syntax'));
+ assert.deepEqual(mergeCodeTokens(local,[token(from,from+3,'type')]).find(t=>t.from===from),keyword);
+ const edited=previous.replace('var = 1','(1)');
+ assert(!carryCodeTokens(local,previous,edited).some(t=>t.role==='contextual-keyword'));
+ assert(!syntaxCodeTokens('java',edited).some(t=>t.role==='contextual-keyword'));
 });
