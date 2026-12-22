@@ -4,7 +4,7 @@ import type {EditorSession} from './editorSession';
 
 export type StaticSeverity=1|2|3|4;
 type StaticPosition={line:number;character:number;offset:number};
-export type StaticFinding={key:string;start:StaticPosition;end:StaticPosition;severity:StaticSeverity;message:string};
+export type StaticFinding={key:string;start:StaticPosition;end:StaticPosition;severity:StaticSeverity;message:string;source?:string};
 export type StaticSnapshot={text:string;findings:StaticFinding[];incomplete:boolean};
 export type StaticJump={snapshot:StaticSnapshot;finding:StaticFinding};
 export type StaticState={phase:'checking'|'unavailable'|'hidden'}|{phase:'ready';snapshot:StaticSnapshot};
@@ -33,9 +33,10 @@ export function decodeStaticDiagnostics(payload:unknown,source:string):StaticSna
   const start=position(range?.start,text,starts),end=position(range?.end,text,starts);
   const message=typeof d?.message==='string'?d.message.slice(0,800).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g,' ').trim():'';
   if(!start||!end||end.offset<start.offset||(level!==1&&level!==2&&level!==3&&level!==4)||!message){incomplete=true;continue;}
-  const key=[start.offset,end.offset,level,message].join(':');
+  const provider=typeof d?.source==='string'?d.source.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g,' ').trim().slice(0,80):'';
+  const key=JSON.stringify([start.offset,end.offset,level,message,provider]);
   if(seen.has(key))continue;
-  seen.add(key);findings.push({key,start,end,severity:level,message});
+  seen.add(key);findings.push({key,start,end,severity:level,message,...(provider?{source:provider}:{})});
  }
  // Malformed-only output is not a successful "no errors" analysis.
  if(incomplete&&!findings.length)return;
