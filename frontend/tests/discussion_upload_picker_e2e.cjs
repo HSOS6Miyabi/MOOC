@@ -107,14 +107,14 @@ async function main(){
    });
    await page.getByRole('link',{name:'drop.txt'}).waitFor();
    assert.equal(posts,1);assert.equal(direct,1);
-   await page.getByRole('button',{name:'移除附件'}).click();
+   await page.getByRole('button',{name:'移除附件：drop.txt',exact:true}).click();
    mode='fail';
    await input.setInputFiles(fixture('retry.txt'));
    await page.getByRole('button',{name:'重试',exact:true}).waitFor();
    await page.getByRole('button',{name:'重试',exact:true}).click();
    await page.getByRole('link',{name:'retry.txt'}).waitFor();
    assert.equal(posts,3);assert.equal(direct,3);
-   await page.getByRole('button',{name:'移除附件'}).click();
+   await page.getByRole('button',{name:'移除附件：retry.txt',exact:true}).click();
    mode='hold';
    await input.setInputFiles(fixture('cancel.txt'));
    await page.waitForFunction(()=>document.querySelector('.comment-compose input[type=file]')?.disabled);
@@ -196,7 +196,7 @@ async function main(){
     await page.locator('.discussion-image img[alt="待发布图片"]').evaluate(img=>img.decode());
     const dimensions=await page.locator('.discussion-image img[alt="待发布图片"]').evaluate(img=>[img.naturalWidth,img.naturalHeight]);assert.deepEqual(dimensions,[8,8]);
     const posted=qualityMultipart.at(-1);assert.equal(posted.name,name);assert.equal(posted.lossless,preserve);assert.equal(posted.size,initialization.size);
-    await page.locator('.discussion-image').getByRole('button',{name:'移除附件',exact:true}).click();
+    await page.locator('.discussion-image').getByRole('button',{name:'移除附件：'+name,exact:true}).click();
     assert.equal(await quality.isEnabled(),true);assert.equal(await quality.isChecked(),preserve);
    }
    assert.equal(posts,12);assert.equal(direct,12);assert.equal(mutations,0);assert(scopes.every(scope=>scope==='fixture-class'));

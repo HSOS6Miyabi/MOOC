@@ -273,8 +273,9 @@ function App(){
    else {
     if(authenticated)setUser(authenticated);
     const transient=error instanceof ApiError&&(error.status>=500||[0,200,401,408].includes(error.status));
-    setRefreshError(transient?'正在重新连接教学平台…':(error as Error).message||'暂时无法连接服务，请稍后重试。');
-    if(transient&&reconnectAttempts.current<5){
+    const willRetry=transient&&reconnectAttempts.current<5;
+    setRefreshError(willRetry?'正在重新连接教学平台…':transient?'暂时无法连接教学平台，请手动重试。':(error as Error).message||'暂时无法连接服务，请稍后重试。');
+    if(willRetry){
      const delay=Math.min(1000*2**reconnectAttempts.current++,10000);
      reconnectTimer.current=window.setTimeout(()=>{if(generation===refreshGeneration.current)void refresh();},delay);
     }

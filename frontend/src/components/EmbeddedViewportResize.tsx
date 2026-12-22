@@ -16,7 +16,8 @@ function clamp(height:number,max:number){
 export function useEmbeddedViewportHeight(){
  const [custom,setCustom]=useState<number|null>(null),[max,setMax]=useState(maxHeight);
  useEffect(()=>{
-  const measure=()=>{const next=maxHeight();setMax(next);setCustom(value=>value===null?null:clamp(value,next));};
+  // A temporarily short viewport only limits display; it isn't a new user choice.
+  const measure=()=>setMax(maxHeight());
   window.addEventListener('resize',measure);measure();
   return()=>window.removeEventListener('resize',measure);
  },[]);

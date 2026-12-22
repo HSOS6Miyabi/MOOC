@@ -65,6 +65,11 @@
  .workspace .link,.workspace .card-action,.workspace .summary strong
 ){color:var(--workspace-theme-accent)}
 
+/* Avatar-policy feedback uses the same dark-surface error color as the file picker. */
+:root[data-theme-surface=workspace][data-theme=dark] .avatar-policy-modal .avatar-editor>p.error{
+ color:#fca5a5;
+}
+
 /* Named, observed workspace surfaces; do not recolor the editor's token area or public login. */
 :root[data-theme-surface=workspace][data-theme=dark] .workspace :is(
  .question-attachment,.question-attachment .attachment-icon,
@@ -124,3 +129,6 @@
 :root[data-theme-surface=workspace][data-theme=dark] .workspace .tabs[aria-label="教学班功能"] {
  background:var(--workspace-theme-surface);
 }
+
+/* Preserve accessible inline feedback when editing an existing avatar in the dark workspace. */
+:root[data-theme-surface=workspace][data-theme=dark] .avatar-editor-modal:not(.avatar-policy-modal) .avatar-editor>p.error{color:#fca5a5;}
