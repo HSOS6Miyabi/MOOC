@@ -9,6 +9,35 @@ import {EmbeddedHeightGrip,useEmbeddedViewportHeight} from './EmbeddedViewportRe
 import './pdf-viewer.css';
 
 type SearchMatch={page:number;excerpt:string};
+function PdfSearchResults({searched,matches,navigate}:{searched:boolean;matches:readonly SearchMatch[];navigate:(page:number)=>void}){
+ const viewport=useRef<HTMLDivElement>(null),height=useEmbeddedViewportHeight();
+ const [long,setLong]=useState(false);
+ useLayoutEffect(()=>{
+  const box=viewport.current;
+  if(!box||matches.length<2){setLong(false);return;}
+  // Ignore the additional grip clearance when measuring the original 220px surface.
+  const measure=()=>setLong(box.scrollHeight-Math.max(0,parseFloat(getComputedStyle(box).paddingBottom)-12)>220);
+  measure();
+  if(typeof ResizeObserver==='undefined')return;
+  const observer=new ResizeObserver(measure);
+  observer.observe(box);return()=>observer.disconnect();
+ },[searched,matches]);
+ if(!searched)return null;
+ const adjustable=matches.length>1&&(long||height.height!==null);
+ return <div className="pdf-search-results-frame">
+  <div ref={viewport} className={'pdf-search-results'+(adjustable?' pdf-search-results-adjustable':'')}
+   role="region" aria-label="文档搜索结果" aria-live="polite" tabIndex={matches.length?0:undefined} style={adjustable?height.style:undefined}>
+   {matches.length===0?<p className="muted">未找到匹配内容。</p>:<>
+    <p className="muted">找到 {matches.length} 个包含该关键词的页面。</p>
+    {matches.map(match=><button type="button" className="text-button" key={match.page} onClick={()=>navigate(match.page)}>第 {match.page} 页 · {match.excerpt}</button>)}
+   </>}
+  </div>
+  {adjustable&&<div className="pdf-search-results-grip">
+   <EmbeddedHeightGrip target={viewport} state={height} label="调整搜索结果区高度"/>
+  </div>}
+ </div>;
+}
+
 type PageSize={width:number;height:number};
 const pageTexts=new WeakMap<PDFDocumentProxy,PdfTextCache>();
 function readPageText(pdf:PDFDocumentProxy,page:number){
@@ -249,7 +278,7 @@ export default function PdfViewer({url,title}:{url:string;title:string}){
    {searching&&<span className="muted" role="status">已搜索 {Math.ceil(searchProgress)}%</span>}
   </form>
   <ErrorMessage message={searchError}/>
-  {searched&&<div className="pdf-search-results" aria-live="polite">{matches.length===0?<p className="muted">未找到匹配内容。</p>:<><p className="muted">找到 {matches.length} 个包含该关键词的页面。</p>{matches.map(match=><button type="button" className="text-button" key={match.page} onClick={()=>navigatePage(match.page)}>第 {match.page} 页 · {match.excerpt}</button>)}</>}</div>}
+  <PdfSearchResults key={url} searched={searched} matches={matches} navigate={navigatePage}/>
   <ErrorMessage message={error}/>
   {error&&<button type="button" className="secondary" onClick={()=>{if(pdf){setError('');setPageRetry(n=>n+1);}else setDocumentRetry(n=>n+1);}}>重新加载{pdf?'页面':'文档'}</button>}
   {loading&&<p className="muted" role="status">正在加载文档页面…</p>}

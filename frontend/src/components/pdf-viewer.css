@@ -13,6 +13,12 @@
 .pdf-reader-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);border:0;white-space:nowrap}
 .pdf-viewer .pdf-search label,.pdf-viewer .pdf-search input{min-width:0}
 .pdf-viewer .pdf-search-results .text-button,.pdf-viewer .pdf-text p{min-width:0;overflow-wrap:anywhere}
+.pdf-search-results-frame{position:relative;--pdf-result-grip-height:24px}
+.pdf-viewer .pdf-search-results-adjustable{box-sizing:border-box;align-content:start;padding-bottom:calc(12px + var(--pdf-result-grip-height))}
+.pdf-viewer .pdf-search-results:focus-visible{outline:2px solid var(--workspace-theme-accent,#2563eb);outline-offset:-2px}
+.pdf-search-results-grip{position:absolute;inset-inline:0;bottom:0}
+@media(pointer:coarse),(max-width:760px){.pdf-search-results-frame{--pdf-result-grip-height:44px}}
+
 @container (max-width:420px){
  .pdf-viewer .pdf-pagination{width:100%;justify-content:space-between}
  .pdf-viewer .pdf-pagination label{white-space:normal;justify-content:center;flex:1 1 auto}
