@@ -1083,11 +1083,32 @@ async (sourcePage, capture = async () => {}, captureDiagnostic = async () => {},
     result.viewports.pdfDesktop);
   const pdfCanvas = student.locator('.pdf-viewer canvas[aria-label="第 1 页"]');
   const pdfPageInput = student.getByLabel('文档页码');
+  const pdfBar=student.getByRole('group',{name:'文档阅读工具',exact:true});
+  const morePdf=pdfBar.getByRole('button',{name:'更多文档工具',exact:true});
+  const closePdf=student.getByRole('button',{name:'关闭文档工具',exact:true});
+  const pdfZoom=student.getByRole('combobox',{name:'文档缩放',exact:true});
+  const closePdfIfOpen=async()=>{if(await closePdf.isVisible())await closePdf.click();};
+  const openPdfTool=async name=>{
+    if(await morePdf.isVisible())await morePdf.click();
+    await student.getByRole('button',{name,exact:true}).click();
+  };
+  const readPdfText=async expected=>{
+    await openPdfTool('查看本页文本');
+    const text=student.locator('.pdf-text p').filter({hasText:expected});
+    await text.waitFor();
+    const value=await text.textContent();
+    await closePdf.click();
+    return value;
+  };
+  const selectPdfZoom=async value=>{
+    if(!await pdfZoom.isVisible())await morePdf.click();
+    await pdfZoom.selectOption(value);await closePdfIfOpen();
+  };
   check('PDF.js reports the two-page fixture to the page navigation controls',
     await pdfPageInput.getAttribute('max') === '2' && await pdfPageInput.inputValue() === '1',
     { max: await pdfPageInput.getAttribute('max'), value: await pdfPageInput.inputValue() });
   const fitWidthCanvas = await pdfCanvas.evaluate(canvas => canvas.getBoundingClientRect().width);
-  await student.getByLabel('文档缩放').selectOption('1.5');
+  await selectPdfZoom('1.5');
   await student.waitForFunction(width => {
     const canvas = document.querySelector('.pdf-viewer canvas[aria-label="第 1 页"]');
     return !!canvas && canvas.getBoundingClientRect().width > width * 1.4;
@@ -1097,11 +1118,10 @@ async (sourcePage, capture = async () => {}, captureDiagnostic = async () => {},
   check('PDF.js 150% zoom enlarges the rendered page',
     zoomedCanvas > fitWidthCanvas * 1.4,
     { fitWidthCanvas, zoomedCanvas });
-  await student.getByLabel('文档缩放').selectOption('1');
+  await selectPdfZoom('1');
   await student.getByRole('button', { name: '下一页' }).click();
   await student.waitForFunction(() => document.querySelector('input[aria-label="文档页码"]')?.value === '2');
-  await student.waitForFunction(() => document.querySelector('.pdf-text p')?.textContent?.includes('SmartCourse PDF.js Second Page Check'));
-  const secondPageText = await student.locator('.pdf-text p').textContent();
+  const secondPageText = await readPdfText('SmartCourse PDF.js Second Page Check');
   check('PDF.js next-page navigation renders page 2 text',
     (secondPageText || '').includes('SmartCourse PDF.js Second Page Check'),
     { secondPageText });
@@ -1109,19 +1129,21 @@ async (sourcePage, capture = async () => {}, captureDiagnostic = async () => {},
   await student.waitForFunction(() => document.querySelector('input[aria-label="文档页码"]')?.value === '1');
   await pdfPageInput.fill('2');
   await pdfPageInput.press('Enter');
-  await student.waitForFunction(() => document.querySelector('.pdf-text p')?.textContent?.includes('SmartCourse PDF.js Second Page Check'));
+  await readPdfText('SmartCourse PDF.js Second Page Check');
   check('PDF.js direct page-number navigation selects page 2',
     await pdfPageInput.inputValue() === '2');
   await pdfPageInput.fill('1');
   await pdfPageInput.press('Tab');
-  await student.waitForFunction(() => document.querySelector('.pdf-text p')?.textContent?.includes('SmartCourse PDF.js Preview Check'));
+  await readPdfText('SmartCourse PDF.js Preview Check');
   await pdfPageInput.fill('1.5');
   await pdfPageInput.press('Enter');
   check('PDF page navigation rejects fractional page numbers without replacing the current page',
     await pdfPageInput.inputValue() === '1' &&
-    (await student.locator('.pdf-text p').textContent()).includes('SmartCourse PDF.js Preview Check'));
+    (await readPdfText('SmartCourse PDF.js Preview Check')).includes('SmartCourse PDF.js Preview Check'));
   await student.setViewportSize({ width: 390, height: 844 });
+  await morePdf.click();
   await student.getByRole('button', { name: '适应宽度', exact: true }).click();
+  await closePdf.click();
   await student.waitForFunction(() => {
     const pages = [...document.querySelectorAll('.pdf-viewer canvas')];
     return pages.length > 0 && pages.every(canvas => canvas.getBoundingClientRect().right <= innerWidth + 1);
@@ -1148,27 +1170,30 @@ async (sourcePage, capture = async () => {}, captureDiagnostic = async () => {},
     (await student.evaluate(() => document.documentElement.scrollWidth)) <= 390);
   await student.locator('.mobile-nav-close').click();
   await student.waitForFunction(() => !document.querySelector('aside')?.classList.contains('mobile-open'));
-  await student.getByText('查看本页文本', { exact: true }).click();
+  await openPdfTool('查看本页文本');
   const pdfBodyText = await student.locator('body').innerText();
   check('PDF.js exposes selectable page text and honors the disabled original-file download setting',
     pdfBodyText.includes('SmartCourse PDF.js Preview Check') &&
     await student.getByRole('link', { name: /^(查看|打开)原文件$/ }).count() === 0,
     { hasExpectedText: pdfBodyText.includes('SmartCourse PDF.js Preview Check') });
-  await student.getByLabel('全文搜索').fill('SmartCourse PDF.js Preview Check');
+  await closePdf.click();
+  await openPdfTool('全文搜索');
+  const pdfSearch=student.getByRole('searchbox',{name:'全文搜索',exact:true});
+  await pdfSearch.fill('SmartCourse PDF.js Preview Check');
   await student.getByRole('button', { name: '搜索', exact: true }).click();
   await student.locator('.pdf-search-results .text-button').first().waitFor({ state: 'visible', timeout: 10000 });
   const searchResultText = await student.locator('.pdf-search-results').innerText();
   check('PDF.js searches the full document asynchronously and exposes matching pages',
     searchResultText.includes('SmartCourse PDF.js Preview Check') && searchResultText.includes('第 1 页'),
     { searchResultText });
-  await student.getByLabel('全文搜索').fill('SmartCourse PDF.js Missing Fixture Phrase');
+  await pdfSearch.fill('SmartCourse PDF.js Missing Fixture Phrase');
   check('Editing the PDF search input clears results for the previous term',
     await student.locator('.pdf-search-results').count() === 0);
   await student.getByRole('button', { name: '搜索', exact: true }).click();
   await student.locator('.pdf-search-results').getByText('未找到匹配内容。', { exact: true }).waitFor();
   check('PDF.js reports an empty search result without retaining previous matches',
     await student.locator('.pdf-search-results .text-button').count() === 0);
-  await student.getByLabel('全文搜索').fill('SmartCourse PDF.js Second Page Check');
+  await pdfSearch.fill('SmartCourse PDF.js Second Page Check');
   await student.getByRole('button', { name: '搜索', exact: true }).click();
   await student.waitForFunction(() => document.querySelector('.pdf-search-results')?.textContent?.includes('第 2 页'));
   const secondPageSearchText = await student.locator('.pdf-search-results').innerText();
@@ -1176,6 +1201,7 @@ async (sourcePage, capture = async () => {}, captureDiagnostic = async () => {},
   check('PDF.js full-document search finds text on page 2',
     secondPageSearchText.includes('SmartCourse PDF.js Second Page Check') && secondPageSearchText.includes('第 2 页'),
     { secondPageSearchText });
+  await closePdf.click();
   await student.setViewportSize({ width: 1440, height: 900 });
 
   await student.getByRole('button', { name: resourceItemName }).click();
