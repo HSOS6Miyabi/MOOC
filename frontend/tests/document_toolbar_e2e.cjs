@@ -106,6 +106,24 @@ createRoot(document.getElementById('root')).render(<main className="workspace" s
     await searchAction.click();
     const search=page.getByRole('searchbox',{name:'全文搜索',exact:true});
     assert(await search.evaluate(e=>document.activeElement===e));
+    if(width===390&&!ppt){
+     await search.fill('用于关闭前的查询');
+     const acceptedDuringComposition=await search.evaluate(el=>{
+      el.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true,data:'中'}));
+      const accepted=el.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true,isComposing:true}));
+      el.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:'中'}));
+      return accepted;
+     });
+     assert(acceptedDuringComposition,'search toolbar must not consume Escape during IME composition');
+     assert(await search.evaluate(el=>el===document.activeElement));
+     assert.equal(await search.inputValue(),'用于关闭前的查询');
+     await search.press('Escape');
+     await page.getByRole('dialog').waitFor({state:'hidden'});
+     assert(await more.evaluate(el=>el===document.activeElement),'non-empty search closes once and restores the compact toolbar opener');
+     await more.press('Enter');
+     await searchAction.press('Enter');
+     assert(await search.evaluate(el=>el===document.activeElement));
+    }
     await search.fill(ppt&&realSlides?'Second slide':searchPhrase);
     await search.press('Enter');
     const hit=page.locator('.pdf-search-results').getByRole('button',{name:/第 2 页/});
