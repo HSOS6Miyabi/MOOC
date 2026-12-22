@@ -1,12 +1,15 @@
-import {useId,useRef,useState} from 'react';
+import {createContext,useContext,useId,useRef,useState} from 'react';
 import {Settings} from 'lucide-react';
 import {DEFAULT_EDITOR_PREFERENCES,EDITOR_FONTS,EDITOR_THEMES,FONT_MAX,FONT_MIN,
  saveEditorPreferences,useEditorPreferences,type EditorPreferences} from '../lib/editorPreferences';
 import './editor-preferences.css';
 
+// The host supplies this display hint only where its existing draft shortcut is active.
+export const EditorDraftSaveHint=createContext<'answer'|'course'|null>(null);
+
 export default function EditorPreferencesButton({codeLanguage,canEdit,canRename}:{codeLanguage:boolean;canEdit:boolean;canRename:boolean}){
  const id=useId(),trigger=useRef<HTMLButtonElement>(null),dialog=useRef<HTMLDialogElement>(null);
- const settings=useEditorPreferences();
+ const settings=useEditorPreferences(),draftSaveHint=useContext(EditorDraftSaveHint);
  const [open,setOpen]=useState(false),[message,setMessage]=useState('');
  const [sizeDraft,setSizeDraft]=useState<string|null>(null);
  const sizeDraftRef=useRef<string|null>(null);
@@ -97,7 +100,8 @@ export default function EditorPreferencesButton({codeLanguage,canEdit,canRename}
      {canRename&&<><dt>重命名文件</dt><dd><kbd>F2</kbd>（焦点在文件标签上）</dd></>}
      <dt>关闭提示或退出全屏</dt><dd><kbd>Esc</kbd>（先关闭当前弹层）</dd>
     </dl>
-    {codeLanguage&&<p>参数提示只在 Java、Kotlin 或 Python 的语言服务可用、光标位于函数调用内时显示。Ctrl + S 或 Command + S 会立即保存代码草稿，不会提交，也不会打开浏览器保存。</p>}
+    {codeLanguage&&<p>参数提示只在 Java、Kotlin 或 Python 的语言服务可用、光标位于函数调用内时显示。</p>}
+    {codeLanguage&&canEdit&&draftSaveHint&&<p>Ctrl + S 或 Command + S 会保存{draftSaveHint==='answer'?'作答草稿，不会提交':'本机课程草稿，不会发布'}。</p>}
    </details>
    <p className="editor-preferences-status" role="status">{message}</p>
    </div>

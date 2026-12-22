@@ -16,6 +16,7 @@ import {archivedDraftKey,draftChanged,draftHistory} from '../lib/courseDraft';
 import {compileCourseBlocks,courseDraftBlocks,type AuthorCourseBlock} from '../lib/courseBlocks';
 import {useCourseDraftAttachments} from '../lib/courseDraftAttachments';
 import {registerCodeEditorSave} from '../lib/editorPageShortcuts';
+import {EditorDraftSaveHint} from '../components/EditorPreferencesButton';
 import './course-author.css';
 
 type AuthorDraft=Omit<Partial<Course>,'blocks'>&{blocks?:AuthorCourseBlock[]|null};
@@ -289,9 +290,11 @@ export default function Library({initialCollection,onReturn,routeCollectionId,on
     </details>
    </div>
   </div>
+  <EditorDraftSaveHint.Provider value={busy||discardOpen?null:'course'}>
   <CourseBlocksEditor key={(draft.id||'new')+':'+editorGeneration} blocks={draft.blocks??[]} disabled={busy} externalImages={selected.kind==='course'}
    invalidId={invalidBlock} attachments={attachments} change={fn=>setDraft(d=>d?{...d,blocks:fn(d.blocks??[])}:d)} onTransfer={setBusy}
     historyScope={{collectionId:selected.id,itemId:draft.id,resetBlocks:originalDraft.current?.blocks??undefined}}/>
+  </EditorDraftSaveHint.Provider>
   <div className="course-author-save" ref={courseSaveRef}>
    {error&&<div className="course-author-error" role="alert">{error}</div>}
    <div className="course-author-save-main">

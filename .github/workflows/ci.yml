@@ -1129,6 +1129,7 @@ jobs:
         run: |
           node tests/static_diagnostics_browser_e2e.cjs
           test "$(find "$SMARTCOURSE_VISUAL_DIR" -maxdepth 1 -name '*.png' | wc -l)" -eq 8
+          node tests/editor_save_help_context_e2e.cjs
       - name: Verify real Java JDK hover and Javadoc in Chromium
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
