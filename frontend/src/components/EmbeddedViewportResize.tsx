@@ -61,6 +61,17 @@ export function EmbeddedHeightGrip({target,state,label,observeKey,beforeChange}:
   <span aria-hidden="true"/>
  </div>;
 }
+/** Keep the normal reading flow until a height is chosen. Scroll the actual content, not a second copy. */
+export function ResizableCourseText({children,title,onReadingScroll}:{children:ReactNode;title:string;onReadingScroll?:()=>void}){
+ const target=useRef<HTMLDivElement>(null),height=useEmbeddedViewportHeight(),custom=height.height!==null;
+ return <>
+  <div ref={target} className={'embedded-text-viewport'+(custom?' embedded-text-custom':'')}
+   role="region" aria-label={'正文阅读区：'+title} tabIndex={custom?0:undefined} style={height.style}
+   onScroll={custom&&onReadingScroll?event=>{if(event.nativeEvent.isTrusted)onReadingScroll();}:undefined}>{children}</div>
+  <EmbeddedHeightGrip target={target} state={height} label={'调整正文阅读区高度：'+title}/>
+ </>;
+}
+
 /** For both managed and ordinary linked/legacy videos, preserve object-fit. */
 export function ResizableCourseVideo({children,label,className}:{children:ReactNode;label:string;className?:string}){
  const target=useRef<HTMLDivElement>(null),height=useEmbeddedViewportHeight();

@@ -2,7 +2,7 @@ import {useEffect,useId,useState,type ReactNode} from 'react';
 import Markdown,{defaultUrlTransform} from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import CourseVideoPlayer from './CourseVideoPlayer';
-import {ResizableCourseVideo} from './EmbeddedViewportResize';
+import {ResizableCourseText,ResizableCourseVideo} from './EmbeddedViewportResize';
 import CourseWorksheetPreview from './CourseWorksheetPreview';
 import CourseDocumentViewer from './CourseDocumentViewer';
 import PublishedCourseCodeBlock from './PublishedCourseCodeBlock';
@@ -111,7 +111,7 @@ function UploadedDocument({id,title,allowDownload}:{id:string;title:string;allow
 
 type Props={
  blocks:readonly PublishedCourseBlock[];userId?:string|null;courseId:string;contentRevision:number;
- allowDownload:boolean;allowExternalImages?:boolean;allowCompatibility?:boolean;legacyVideo?:ReactNode;
+ allowDownload:boolean;allowExternalImages?:boolean;allowCompatibility?:boolean;legacyVideo?:ReactNode;onReadingScroll?:()=>void;
 };
 
 function CourseBlockSection({block,title,children}:{block:PublishedCourseBlock;title:string;children:ReactNode}){
@@ -121,7 +121,7 @@ function CourseBlockSection({block,title,children}:{block:PublishedCourseBlock;t
  </section>;
 }
 
-export default function PublishedCourseReader({blocks,userId,courseId,contentRevision,allowDownload,allowExternalImages=false,allowCompatibility=false,legacyVideo}:Props){
+export default function PublishedCourseReader({blocks,userId,courseId,contentRevision,allowDownload,allowExternalImages=false,allowCompatibility=false,legacyVideo,onReadingScroll}:Props){
  if(blocks.length===0)return <p className="muted">这一节暂未添加内容。</p>;
  const seen=new Set<string>();
  return <div className="published-course-reader">{blocks.map(block=>{
@@ -130,7 +130,7 @@ export default function PublishedCourseReader({blocks,userId,courseId,contentRev
   const title=block.title?.trim()||blockTitles[block.kind];
   let contents:ReactNode;
   switch(block.kind){
-   case 'markdown': contents=<PublishedMarkdown markdown={block.markdown} allowExternalImages={allowExternalImages}/>;break;
+   case 'markdown': contents=<ResizableCourseText title={title} onReadingScroll={onReadingScroll}><PublishedMarkdown markdown={block.markdown} allowExternalImages={allowExternalImages}/></ResizableCourseText>;break;
    case 'video': contents=legacyVideo??(block.asset_id?<UploadedVideo key={block.asset_id} id={block.asset_id} subtitleId={block.subtitle_asset_id} title={title} allowDownload={allowDownload} allowCompatibility={allowCompatibility}/>:<LinkedVideo key={block.url} href={block.url} title={title}/>);break;
    case 'document': contents=<UploadedDocument key={block.asset_id} id={block.asset_id} title={title} allowDownload={allowDownload}/>;break;
    case 'code': contents=Array.isArray(block.files)&&block.files.length>0?<PublishedCourseCodeBlock
