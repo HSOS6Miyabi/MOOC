@@ -4,7 +4,8 @@ const path=require('node:path');
 const fs=require('node:fs');
 const os=require('node:os');
 const screenshots=process.env.SMARTCOURSE_VISUAL_DIR;
-if(screenshots)fs.mkdirSync(screenshots,{recursive:true});
+const pyrightScreenshots=screenshots&&path.join(screenshots,'pyright');
+if(pyrightScreenshots)fs.mkdirSync(pyrightScreenshots,{recursive:true});
 const {pathToFileURL}=require('node:url');
 const frontend=path.resolve(__dirname,'..');
 const load=require('node:module').createRequire(path.join(frontend,'package.json'));
@@ -55,6 +56,7 @@ async function waitFor(fn,label){
  throw new Error('No synthetic '+label);
 }
 async function flow(browser,origin,width,language,legacy=false,theme='light',messages=publicMessages[language],provider=providers[language],unknown=quotedUnknown){
+ const visualDir=provider==='Pyright'?pyrightScreenshots:screenshots;
  const context=await browser.newContext({viewport:{width,height:900},colorScheme:theme,serviceWorkers:'block'});
  const page=await context.newPage();page.setDefaultTimeout(14000);
  const namesOnPage=new Map([[names[language],{text:program,rev:1}],[other[language],{text:'// synthetic other',rev:1}]]);
@@ -151,7 +153,7 @@ async function flow(browser,origin,width,language,legacy=false,theme='light',mes
   assert(metrics.panelHeight<=304,JSON.stringify(metrics));
   assert(Object.values(metrics.contrast).every(x=>x>=4.5),JSON.stringify(metrics));
   if(!monaco)assert(metrics.buttonHeight>=44&&metrics.closeHeight>=44,JSON.stringify(metrics));
-  if(screenshots)await page.screenshot({path:path.join(screenshots,`${width}-${theme}-${language}-panel.png`)});
+  if(visualDir)await page.screenshot({path:path.join(visualDir,`${width}-${theme}-${language}-panel.png`)});
   await page.keyboard.press('Escape'); await panel.waitFor({state:'hidden'});
   assert(await error.evaluate(e=>document.activeElement===e),'Escape returns focus to error button');
   if(monaco){
@@ -175,7 +177,7 @@ async function flow(browser,origin,width,language,legacy=false,theme='light',mes
    assert(hoverText.includes(provider),'native hover retains provider source');
    await hover.getByText('java.util.Arrays — synthetic symbol documentation',{exact:true}).waitFor();
    assert(!((await hover.innerText()).includes('静态诊断')),'redundant source badge in native Monaco hover');
-   if(screenshots)await page.screenshot({path:path.join(screenshots,`${width}-${theme}-${language}-hover.png`)});
+   if(visualDir)await page.screenshot({path:path.join(visualDir,`${width}-${theme}-${language}-hover.png`)});
    await page.mouse.move(0,0);
   }
   console.log('PASS compact heading, regular messages, native hover/source and touch targets: '+JSON.stringify({width,theme,...metrics}));
@@ -219,5 +221,15 @@ async function flow(browser,origin,width,language,legacy=false,theme='light',mes
   const originalCases=[[1440,'java',false,'light'],[1440,'java',false,'dark',["';' expected",'缺少分号（;）']],[390,'python',false,'light'],[390,'python',false,'dark'],[320,'kotlin',false,'light'],[320,'kotlin',false,'dark'],[390,'java',true]];
   const cases=process.env.SMARTCOURSE_PYRIGHT_PRESENTATION_ONLY==='1'?pyrightDisplayCases:[...originalCases,...pyrightDisplayCases];
   for(const args of cases)await flow(browser,origin,...args);
+  // Keep the original top-level screenshot contract; new Pyright evidence has
+  // its own manifest so the dark Python fixture cannot overwrite an old image.
+  if(pyrightScreenshots){
+   const expected=['1440-light-python-hover.png','1440-light-python-panel.png','320-light-python-panel.png','390-dark-python-panel.png'];
+   assert.deepEqual(fs.readdirSync(pyrightScreenshots).filter(name=>name.endsWith('.png')).sort(),expected);
+   for(const name of expected){
+    const png=fs.readFileSync(path.join(pyrightScreenshots,name));
+    assert(png.length>8&&png.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])),name+' must contain a real PNG');
+   }
+  }
  }finally{if(browser)await browser.close();await server.close();if(path.dirname(path.resolve(cacheDir))===path.resolve(os.tmpdir())&&path.basename(cacheDir).startsWith('sc-static-diagnostics-vite-'))fs.rmSync(cacheDir,{recursive:true,force:true});}
 })().catch(error=>{console.error(error.stack||error);process.exitCode=1;});
