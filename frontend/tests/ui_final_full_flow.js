@@ -641,12 +641,23 @@ async (sourcePage, capture = async () => {}, captureDiagnostic = async () => {},
     await teacher.getByRole('button', { name: '添加视频', exact: true }).click();
     const block=teacher.locator('.course-block-card[data-block-kind="video"]');
     await block.getByRole('button',{name:'选择视频文件',exact:true}).click();
-    await block.locator('input[type=file]').setInputFiles(config.realVideoFixturePath);
+    // The subtitle picker is already mounted while the actual video uploader loads.
+    const uploader=block.locator('.video-upload');
+    await uploader.locator('input[type=file][aria-label="视频文件"]').waitFor({state:'attached'});
+    const fileChooser=teacher.waitForEvent('filechooser');
+    await uploader.getByRole('button',{name:'选择视频文件',exact:true}).click();
+    const selectedVideo=await fileChooser;
+    check('the visible video chooser targets the video input, not the subtitle input',
+      await selectedVideo.element().getAttribute('aria-label')==='视频文件');
+    await selectedVideo.setFiles(config.realVideoFixturePath);
+    await uploader.getByText(/synthetic-source\.mp4/).waitFor();
     await block.getByRole('checkbox',{name:'优化视频编码',exact:true}).check();
     await block.getByLabel('编码位置',{exact:true}).selectOption('server');
     await block.getByLabel('编码器',{exact:true}).selectOption('libvpx-vp9',{timeout:45000});
     await block.getByLabel('CRF 质量参数',{exact:true}).fill('30');
     await block.getByLabel('编码速度与努力程度').selectOption('5');
+    const uploadAction=uploader.getByRole('button',{name:'上传视频',exact:true});
+    check('the selected fixture and full server VP9 settings enable normal upload',await uploadAction.isEnabled());
     const isEncode=url=>url.origin===origin&&/^\/api\/v1\/assets\/[^/]+\/encode$/.test(url.pathname);
     const isUpload=url=>url.origin===origin&&/^\/api\/v1\/(?:assets|(?:storage\/)?uploads\/[^/]+\/complete)$/.test(url.pathname);
     let releaseEncode, markEncode;
@@ -663,7 +674,7 @@ async (sourcePage, capture = async () => {}, captureDiagnostic = async () => {},
     uploadPromise.catch(()=>{});encodePromise.catch(()=>{});
     let original;
     try{
-      await block.getByRole('button',{name:'上传视频',exact:true}).click();
+      await uploadAction.click();
       const reply=await uploadPromise;
       original=await reply.json();
       check('real upload completes and yields source asset A',reply.ok()&&Boolean(original.id)&&/^video\//.test(original.media_type),{status:reply.status(),source:original.id});
