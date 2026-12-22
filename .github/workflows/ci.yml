@@ -1118,7 +1118,9 @@ jobs:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
           SMARTCOURSE_EDITOR_ARTIFACT_DIR: ${{ github.workspace }}/.local/ui-visual/editor-hints
         working-directory: frontend
-        run: node tests/editor_preferences_e2e.cjs
+        run: |
+          node tests/editor_preferences_e2e.cjs
+          node tests/editor_replace_lifecycle_e2e.cjs
       - name: Verify compact static diagnostics and native hover across viewports
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright

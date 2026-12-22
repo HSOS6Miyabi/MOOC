@@ -212,6 +212,15 @@ export default memo(function MobileCodeEditor({positions,semantic,filename,comma
   })]
  },[semantic,filename,language,colorPlugin,diagnosticExtension,autoCompletion,autoDocumentation]);
  useLayoutEffect(()=>()=>{commands.current=null;currentView.current=null;},[commands]);
+ // UIW reconfigures CodeMirror when the listener identity changes, which
+ // drops native features appended by commands (including the active Find
+ // panel). Keep the subscription stable across controlled draft updates.
+ const latestSignatureUpdate=useRef(updateSignature);
+ latestSignatureUpdate.current=updateSignature;
+ const handleEditorUpdate=useCallback((update:ViewUpdate)=>{
+  if(update.selectionSet&&positions&&filename)positions.set(filename,update.state.selection.main.head);
+  latestSignatureUpdate.current(update);
+ },[positions,filename]);
  const bind=useCallback((view:EditorView)=>{
   currentView.current=view;
   if(positions&&filename&&positions.has(filename))view.dispatch({selection:{anchor:Math.min(view.state.doc.length,positions.get(filename)!)}});
@@ -230,7 +239,7 @@ export default memo(function MobileCodeEditor({positions,semantic,filename,comma
       !(e.target instanceof Element)||!e.target.closest('.cm-content'))return;
    cancelSignature(true);
    if(active){e.preventDefault();e.stopPropagation();}
-  }}><CodeMirror theme={scheme} className="mobile-code-editor-source" onUpdate={u=>{if(u.selectionSet&&positions&&filename)positions.set(filename,u.state.selection.main.head);updateSignature(u)}} onCreateEditor={bind} key={documentKey} value={value} height={fitHeight===undefined?height+'px':'100%'} extensions={extensions} editable={!readOnly} readOnly={readOnly} onChange={onChange} basicSetup={SETUP} aria-label={label}/>
+  }}><CodeMirror theme={scheme} className="mobile-code-editor-source" onUpdate={handleEditorUpdate} onCreateEditor={bind} key={documentKey} value={value} height={fitHeight===undefined?height+'px':'100%'} extensions={extensions} editable={!readOnly} readOnly={readOnly} onChange={onChange} basicSetup={SETUP} aria-label={label}/>
  {active&&<div className="editor-signature-help" role="status">
   <code style={{display:"block",marginBottom:4}}>{param?<>{active.label.slice(0,param[0])}<strong>{active.label.slice(param[0],param[1])}</strong>{active.label.slice(param[1])}</>:active.label}</code>
   {paramDoc&&<small style={{display:"block"}}>{language==='java'?<Javadoc value={paramDoc}/>:paramDoc}</small>}{active.documentation&&<small style={{display:"block"}}>{language==='java'?<Javadoc value={active.documentation}/>:active.documentation}</small>}
