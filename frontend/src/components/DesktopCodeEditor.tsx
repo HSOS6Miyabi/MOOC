@@ -13,7 +13,7 @@ import 'monaco-editor/esm/vs/editor/contrib/hover/browser/hoverContribution';
 import 'monaco-editor/esm/vs/editor/contrib/parameterHints/browser/parameterHints';
 import type {EditorSession} from '../lib/editorSession';
 import {javaCompletionImportTarget,javaImportCompletion,readJavaImportHeader} from '../lib/javaAutoImport';
-import {completionSelectionSettled,javaCompletionRowSignature,parameterSpan,type EditorCompletion,type EditorSignatureHelp} from '../lib/editorHints';
+import {completionDocumentation,completionSelectionSettled,javaCompletionRowSignature,parameterSpan,type EditorCompletion,type EditorSignatureHelp} from '../lib/editorHints';
 // Monaco 0.52 exposes this preference only through its standalone profile storage.
 // @ts-expect-error the pinned ESM internals have no declarations
 import {StandaloneServices} from 'monaco-editor/esm/vs/editor/standalone/browser/standaloneServices';
@@ -71,9 +71,10 @@ for(const lang of ['java','kotlin','python'] as const)monaco.languages.registerC
         const target=importTargets[index],plan=target&&header?javaImportCompletion(header,target,i.label,start):undefined;
         const java=model.getLanguageId()==='java',signature=java?javaCompletionRowSignature(i):undefined;
         const insertText=java&&(i.kind===2||i.kind===4)?i.label:(i.insertText||i.label);
+        const documentation=completionDocumentation(i.documentation);
         const c:monaco.languages.CompletionItem={
          label:signature?{label:i.label,detail:signature}:i.label,detail:i.detail||'',
-         documentation:i.documentation?safeText(i.documentation):undefined,kind:i.kind===2?kinds.Method:i.kind===4?kinds.Constructor:i.kind===7?kinds.Class:kinds.Text,
+         documentation:documentation?safeText(documentation):undefined,kind:i.kind===2?kinds.Method:i.kind===4?kinds.Constructor:i.kind===7?kinds.Class:kinds.Text,
          range,insertText:plan?.insertText??insertText
         };
         if(plan?.edit){
@@ -81,7 +82,7 @@ for(const lang of ['java','kotlin','python'] as const)monaco.languages.registerC
          c.additionalTextEdits=[{range:monaco.Range.fromPositions(at),text:plan.edit.text}];
         }
         const token=i.token;
-        if(token&&!i.documentation)resolves.set(c,async signal=>{
+        if(token&&!documentation)resolves.set(c,async signal=>{
          const current=()=>{const caret=activeCaret.get(model);return !signal.aborted&&!model.isDisposed()&&model.getVersionId()===version&&sessions.get(model)===x&&caret?.lineNumber===lineNumber&&caret.column===column;};
          if(!current())return null;
          const available=x.s.cachedResolution(x.name,raw,offset,token);if(available)return available;
@@ -101,7 +102,8 @@ for(const lang of ['java','kotlin','python'] as const)monaco.languages.registerC
   const r=resolve&&await withCancellation(cancel,resolve);
   if(r&&!cancel.isCancellationRequested){
    if(r.detail)item.detail=r.detail;
-   if(r.documentation)item.documentation=safeText(r.documentation);
+   const documentation=completionDocumentation(r.documentation);
+   if(documentation)item.documentation=safeText(documentation);
   }
   return item;
  }

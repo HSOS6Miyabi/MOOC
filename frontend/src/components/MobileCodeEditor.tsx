@@ -10,7 +10,7 @@ import {autocompletion,insertCompletionText,pickedCompletion,type Completion,typ
 import {EditorView as CodeMirrorView,hoverTooltip,type ViewUpdate} from '@codemirror/view';
 import {sourceCompletions} from './javaCompletions';
 import {javaCompletionImportTarget,javaImportCompletion,readJavaImportHeader} from '../lib/javaAutoImport';
-import {completionSelectionSettled,javaCompletionRowSignature,parameterSpan,type EditorCompletion,type EditorSignatureHelp} from '../lib/editorHints';
+import {completionDocumentation,completionSelectionSettled,javaCompletionRowSignature,parameterSpan,type EditorCompletion,type EditorSignatureHelp} from '../lib/editorHints';
 import {editorLf} from '../lib/codeTokenRoles';
 import {EDITOR_FONTS,useEditorPreferences} from '../lib/editorPreferences';
 import {useCodeColorScheme,useCodeTokenColors} from '../lib/useCodeTokenColors';
@@ -144,23 +144,25 @@ export default memo(function MobileCodeEditor({positions,semantic,filename,comma
      }:(language==='java'&&(i.kind===2||i.kind===4)?i.label:(i.insertText||i.label));
      const signature=language==='java'?javaCompletionRowSignature(i):undefined;
      return {label:i.label,apply,detail:signature??i.detail??'',type:i.kind===2?'method':i.kind===4||i.kind===7?'class':'variable',info:()=>{
-      if(!i.documentation&&!i.detail&&!i.token)return null;
+      const documentation=completionDocumentation(i.documentation);
+      if(!documentation&&!i.detail&&!i.token)return null;
       const view=ctx.view, lifetime=new AbortController();
       const dom=document.createElement('div'),body=document.createElement('pre');
       body.style.whiteSpace='pre-wrap';
       const current=()=>!lifetime.signal.aborted&&!!view&&currentView.current===view&&ctx.state.doc.eq(view.state.doc)&&view.state.selection.main.head===ctx.pos;
       const show=(userRequested:boolean)=>{
        if(!current())return;
-       body.textContent=i.documentation||i.detail||i.label;
+       body.textContent=documentation||i.detail||i.label;
        dom.replaceChildren(body);view?.requestMeasure();
-       if(i.documentation||!i.token)return;
+       if(documentation||!i.token)return;
        const token=i.token,cached=semantic.cachedResolution(filename,raw,ctx.pos,token);
        if(cached){body.textContent=cached.documentation;return;}
        void completionSelectionSettled(lifetime.signal,userRequested?0:undefined).then(settled=>
         settled&&current()?semantic.ask(filename,raw,ctx.pos,'resolve',token,lifetime.signal):null
        ).then(result=>{
-        if(current()&&(result?.documentation||result?.detail)){
-         body.textContent=result.documentation||result.detail||'';view?.requestMeasure();
+        const resolved=completionDocumentation(result?.documentation)||result?.detail;
+        if(current()&&resolved){
+         body.textContent=resolved;view?.requestMeasure();
         }
        }).catch(()=>{/* Retain real detail when documentation is unavailable. */});
       };
