@@ -104,7 +104,6 @@ async function run(browser,mobile){
  const oldLesson=()=>page.getByRole('button',{name:'实验预习 旧式课程'}).click();
  await page.goto(origin+'/tests/course_reader_fixture.html');
  const open=()=>page.getByRole('button',{name:'合成课程集'}).click();
- await open();
  const chapters=page.getByRole('navigation',{name:'课程章节'});
  await chapters.getByRole('button',{name:'实验预习 第一节课程'}).waitFor();
  assert.deepEqual(await chapters.getByRole('heading').allTextContents(),['实验预习','章节扩展','实验预习']);
@@ -170,10 +169,10 @@ async function run(browser,mobile){
  assert.equal(await page.getByText('LEGACY_ONLY').count(),0);
  await newLesson();await one.scrollIntoViewIfNeeded();await waitText(one,mobile,new RegExp(marker));
  await page.getByRole('button',{name:'切换测试账号'}).click();
- await open();await newLesson();await one.scrollIntoViewIfNeeded();await waitText(one,mobile,/PublishedOne/);
+ await chapters.waitFor();await newLesson();await one.scrollIntoViewIfNeeded();await waitText(one,mobile,/PublishedOne/);
  assert.equal(await one.getByText(marker,{exact:false}).count(),0);
  await page.getByRole('button',{name:'切换测试账号'}).click();
- await open();await newLesson();await one.scrollIntoViewIfNeeded();await waitText(one,mobile,new RegExp(marker));
+ await chapters.waitFor();await newLesson();await one.scrollIntoViewIfNeeded();await waitText(one,mobile,new RegExp(marker));
  contentRevision=2;
  await oldLesson();await newLesson();await one.scrollIntoViewIfNeeded();await waitText(one,mobile,/RevisionTwo/);
  assert.equal(await one.getByText(marker,{exact:false}).count(),0);
@@ -356,7 +355,7 @@ async function checkCompletionByClassroomRole(browser){
      return route.continue();
     });
     await page.goto(origin+'/tests/course_reader_fixture.html?completion-context='+view);
-    await page.getByRole('button',{name:/合成完成课程/}).click();
+    if(teacher||view==='student-admin')await page.getByRole('button',{name:/合成完成课程/}).click();
     await page.getByRole('navigation',{name:'课程章节'}).getByRole('button',{name:/合成讲义/}).click();
     const doc=page.getByRole('region',{name:'合成讲义 PDF'});
     await doc.getByLabel('第 1 页',{exact:true}).waitFor();

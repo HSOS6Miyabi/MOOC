@@ -136,6 +136,14 @@ async function verifyAvatarPickerGeometry(browser,width){
    await page.evaluate(theme=>{document.documentElement.dataset.themeSurface='workspace';document.documentElement.dataset.theme=theme;},theme);
    await page.screenshot({path:path.join(screenshotDirectory,'avatar-picker-'+theme+'-'+width+'.png'),fullPage:true,animations:'disabled'});
   }
+  const corrupt={name:'geometry.png',mimeType:'image/png',buffer:Buffer.from('not a valid synthetic PNG')};
+  const error=dialog.getByRole('alert');
+  const decoderMessage='无法读取这张图片。请确认文件未损坏，再重新选择。';
+  await chooseAvatarFile(page,button,corrupt);
+  await error.waitFor();
+  assert.equal(await error.textContent(),decoderMessage,width+'px corrupt first selection must show actionable Chinese rather than the browser exception');
+  assert(await dialog.getByRole('button',{name:'保存头像',exact:true}).isDisabled());
+  assert.equal(await dialog.locator('.avatar-crop-stage canvas').count(),0);
   const png=await page.evaluate(()=>{
    const canvas=document.createElement('canvas');canvas.width=canvas.height=128;
    const ctx=canvas.getContext('2d');ctx.fillStyle='#126451';ctx.fillRect(0,0,128,128);
@@ -157,7 +165,19 @@ async function verifyAvatarPickerGeometry(browser,width){
   await chooseAvatarFile(page,button,{name:'empty.png',mimeType:'image/png',buffer:Buffer.alloc(0)});
   await dialog.getByText('图片不能为空。',{exact:true}).waitFor();
   check(Number(await zoom.inputValue())===changed&&await button.evaluate(el=>document.activeElement===el),width+'px invalid file retains crop and picker focus');
+  const crop=dialog.locator('.avatar-crop-stage canvas');
+  const pixels=el=>Array.from(el.getContext('2d').getImageData(256,256,1,1).data);
+  const before=await crop.evaluate(pixels);
+  await chooseAvatarFile(page,button,corrupt);
+  await error.getByText(decoderMessage,{exact:true}).waitFor();
+  check(await error.getByText('已保留原图片和裁剪设置。',{exact:true}).isVisible(),width+'px corrupt replacement confirms which image is retained');
+  check(await error.evaluate(el=>el.getBoundingClientRect().bottom<=document.querySelector('.avatar-crop-stage').getBoundingClientRect().top),width+'px selection error appears above old crop and near its picker');
+  const described=await button.getAttribute('aria-describedby');
+  check(described?.split(/\s+/).includes(await error.getAttribute('id')),width+'px chooser refers directly to its selection error');
+  check(Number(await zoom.inputValue())===changed,width+'px corrupt replacement does not reset the crop controls');
+  assert.deepEqual(await crop.evaluate(pixels),before,'corrupt replacement does not change the visible prior image');
   await chooseAvatarFile(page,button,image);
+  await error.waitFor({state:'hidden'});
   await page.waitForFunction(()=>document.querySelector('.avatar-crop-controls input[type=range]')?.value==='1');
   check(await button.evaluate(el=>document.activeElement===el),width+'px same-file retry keeps picker focus');
   await zoom.focus();await page.keyboard.press('ArrowRight');await dialog.getByRole('button',{name:'重置裁剪',exact:true}).focus();await page.keyboard.press('Space');

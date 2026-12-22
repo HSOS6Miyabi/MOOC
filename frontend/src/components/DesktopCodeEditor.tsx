@@ -1,4 +1,4 @@
-import {memo,useLayoutEffect,useRef} from 'react';
+import {memo,useContext,useLayoutEffect,useRef} from 'react';
 import * as monaco from 'monaco-editor/esm/vs/editor/editor.api';
 import 'monaco-editor/esm/vs/basic-languages/java/java.contribution';
 import 'monaco-editor/esm/vs/basic-languages/kotlin/kotlin.contribution';
@@ -27,6 +27,10 @@ import EditorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker';
 import {EDITOR_FONTS,useEditorPreferences} from '../lib/editorPreferences';
 import type {EngineProps} from './CodeEditor';
 import './monacoHelpSizing.css';
+import './javaHover.css';
+import {javaDocumentationMarkdown} from '../lib/javaDocumentation';
+import {javaHoverClipboard,registerMonacoJavaHover} from '../lib/monacoJavaHover';
+import {EditorPolicy} from './EditorActions';
 import {installImmediateSuggestionDetails,installWideSuggestions} from './monacoSuggestSizing';
 import {useMonacoStaticDiagnostics} from '../lib/monacoStaticDiagnostics';
 import {sourceCompletions} from './javaCompletions';
@@ -41,7 +45,9 @@ function applyDocumentationPreference(enabled:boolean,force=false){
 const activeCaret=new WeakMap<monaco.editor.ITextModel,monaco.IPosition>();
 const completionSnapshots=new WeakMap<monaco.editor.ITextModel,{version:number;lineNumber:number;column:number;started:number}>();
 const resolves=new WeakMap<monaco.languages.CompletionItem,(signal:AbortSignal)=>Promise<{detail?:string;documentation?:string}|null>>();
-const safeText=(s:string):monaco.IMarkdownString=>({value:s.replace(/[\\`*_{}\[\]()<>#!~|]/g,'\\$&'),isTrusted:false,supportHtml:false,supportThemeIcons:false});
+const escapeMarkdown=(s:string)=>s.replace(/[\\`*_{}\[\]()<>#!~|]/g,'\\$&');
+const safeText=(s:string):monaco.IMarkdownString=>({value:escapeMarkdown(s),isTrusted:false,supportHtml:false,supportThemeIcons:false});
+const javaDoc=(s:string):monaco.IMarkdownString=>({...safeText(s),value:javaDocumentationMarkdown(s,escapeMarkdown)});
 const kinds=monaco.languages.CompletionItemKind;
 const javaKinds={keyword:kinds.Keyword,class:kinds.Class,method:kinds.Method,property:kinds.Property,constant:kinds.Constant};
 async function withCancellation<T>(cancel:monaco.CancellationToken,run:(signal:AbortSignal)=>Promise<T>,model?:monaco.editor.ITextModel){
@@ -74,7 +80,7 @@ for(const lang of ['java','kotlin','python'] as const)monaco.languages.registerC
         const documentation=completionDocumentation(i.documentation);
         const c:monaco.languages.CompletionItem={
          label:signature?{label:i.label,detail:signature}:i.label,detail:i.detail||'',
-         documentation:documentation?safeText(documentation):undefined,kind:i.kind===2?kinds.Method:i.kind===4?kinds.Constructor:i.kind===7?kinds.Class:kinds.Text,
+         documentation:documentation?(java?javaDoc:safeText)(documentation):undefined,kind:i.kind===2?kinds.Method:i.kind===4?kinds.Constructor:i.kind===7?kinds.Class:kinds.Text,
          range,insertText:plan?.insertText??insertText
         };
         if(plan?.edit){
@@ -103,13 +109,13 @@ for(const lang of ['java','kotlin','python'] as const)monaco.languages.registerC
   if(r&&!cancel.isCancellationRequested){
    if(r.detail)item.detail=r.detail;
    const documentation=completionDocumentation(r.documentation);
-   if(documentation)item.documentation=safeText(documentation);
+   if(documentation)item.documentation=(lang==='java'?javaDoc:safeText)(documentation);
   }
   return item;
  }
 });
 for(const lang of ['python','java','kotlin']){
- monaco.languages.registerHoverProvider(lang,{async provideHover(model,pos,cancel){
+ if(lang!=='java')monaco.languages.registerHoverProvider(lang,{async provideHover(model,pos,cancel){
   const x=sessions.get(model);if(!x)return null;const v=model.getVersionId();
   const hover=await withCancellation(cancel,signal=>x.s.ask(x.name,model.getValue(),model.getOffsetAt(pos),'hover',undefined,signal));
   return hover&&!cancel.isCancellationRequested&&v===model.getVersionId()?{contents:[safeText(hover)]}:null;
@@ -119,11 +125,16 @@ for(const lang of ['python','java','kotlin']){
   const sig:EditorSignatureHelp|null=await withCancellation(cancel,signal=>x.s.ask(x.name,model.getValue(),model.getOffsetAt(pos),'signature',undefined,signal),model);
   if(!sig?.signatures.length||cancel.isCancellationRequested||model.isDisposed()||v!==model.getVersionId()||sessions.get(model)!==x)return null;
   return {value:{activeSignature:sig.activeSignature,activeParameter:sig.activeParameter,signatures:sig.signatures.map(i=>({
-   label:i.label,documentation:i.documentation?safeText(i.documentation):undefined,
-   parameters:i.parameters.map((p,index)=>({label:parameterSpan(i,index)??p.label,documentation:p.documentation?safeText(p.documentation):undefined}))
+   label:i.label,documentation:i.documentation?(lang==='java'?javaDoc:safeText)(i.documentation):undefined,
+   parameters:i.parameters.map((p,index)=>({label:parameterSpan(i,index)??p.label,documentation:p.documentation?(lang==='java'?javaDoc:safeText)(p.documentation):undefined}))
   }))},dispose(){}};
  }});
 }
+registerMonacoJavaHover(async(model,pos,cancel)=>{
+ const x=sessions.get(model);if(!x)return;
+ const hover=await withCancellation(cancel,signal=>x.s.ask(x.name,model.getValue(),model.getOffsetAt(pos),'hover',undefined,signal),model);
+ return sessions.get(model)===x?hover:undefined;
+});
 (globalThis as typeof globalThis&{MonacoEnvironment?:{getWorker:()=>Worker}}).MonacoEnvironment={getWorker:()=>new EditorWorker()};
 
 const codeEditorThemes={
@@ -166,6 +177,8 @@ const MODEL_LIMIT=8;
 type ModelRecord={model:monaco.editor.ITextModel;view:monaco.editor.ICodeEditorViewState|null};
 
 export default memo(function DesktopCodeEditor({positions,semantic,filename,commands,value,onChange,readOnly=false,height=560,label='Java 源代码编辑器',language='java',documentKey='source',diagnostics,diagnosticJump}:EngineProps){
+ const {clipboardRestricted}=useContext(EditorPolicy);
+ const copyAllowed=useRef(!clipboardRestricted);copyAllowed.current=!clipboardRestricted;
  const nav=useRef({positions,filename});nav.current={positions,filename};
  const host=useRef<HTMLDivElement>(null);
  const editor=useRef<monaco.editor.IStandaloneCodeEditor|null>(null);
@@ -192,6 +205,7 @@ export default memo(function DesktopCodeEditor({positions,semantic,filename,comm
   });
   applyDocumentationPreference(autoDocumentation);
   editor.current=instance;
+  javaHoverClipboard.set(instance,()=>copyAllowed.current);
   const sizeSignature=()=>{
    const width=instance.getLayoutInfo().width;
    if(width>0)host.current?.style.setProperty('--sc-signature-space',Math.max(1,width-24)+'px');
@@ -265,6 +279,7 @@ export default memo(function DesktopCodeEditor({positions,semantic,filename,comm
    host.current?.style.removeProperty('--sc-signature-space');
    disposeImmediateDetails();
    disposeWideSuggestions();
+   javaHoverClipboard.delete(instance);
    instance.dispose();
    for(const record of models.current.values())record.model.dispose();
    models.current.clear();

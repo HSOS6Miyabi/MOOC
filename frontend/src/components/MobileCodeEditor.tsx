@@ -1,4 +1,4 @@
-import {memo,useCallback,useLayoutEffect,useMemo,useEffect,useRef,useState,type CSSProperties} from 'react';
+import {memo,useCallback,useContext,useLayoutEffect,useMemo,useEffect,useRef,useState,type CSSProperties} from 'react';
 import CodeMirror,{type EditorState,type EditorView} from '@uiw/react-codemirror';
 import {java,javaLanguage} from '@codemirror/lang-java';
 import type {EngineProps} from './CodeEditor';
@@ -16,6 +16,14 @@ import {EDITOR_FONTS,useEditorPreferences} from '../lib/editorPreferences';
 import {useCodeColorScheme,useCodeTokenColors} from '../lib/useCodeTokenColors';
 import {codeMirrorSyntaxColor,mobileCodeColoring,type CodeColorSnapshot} from '../lib/mobileCodeColoring';
 import {useMobileStaticDiagnostics} from '../lib/mobileStaticDiagnostics';
+import {appendJavaDocumentation,javaDocumentation} from '../lib/javaDocumentation';
+import {javaHoverDocumentation,javaHoverDocs,javacHoverDetails,verboseJavacAt} from '../lib/javaHoverPresentation';
+import './javaHover.css';
+import {EditorPolicy} from './EditorActions';
+
+function Javadoc({value}:{value:string}){
+ return <>{javaDocumentation(value).map(({text,code},index)=>code?<code key={index}>{text}</code>:text)}</>;
+}
 
 const completion=(lang:'java'|'python'|'kotlin')=>({
  autocomplete:({state,pos,explicit}:{state:EditorState;pos:number;explicit:boolean})=>{
@@ -33,6 +41,8 @@ const TYPOGRAPHY=CodeMirrorView.theme({'.cm-scroller':{fontFamily:'var(--sc-edit
 const SETUP={lineNumbers:true,foldGutter:true,bracketMatching:true,closeBrackets:true,indentOnInput:true,history:true,autocompletion:false};
 
 export default memo(function MobileCodeEditor({positions,semantic,filename,commands,value,onChange,readOnly=false,height=400,label='Java 源代码编辑器',language='java',documentKey='source',fitHeight,diagnostics,diagnosticJump}:EngineProps){
+ const {clipboardRestricted}=useContext(EditorPolicy);
+ const copyAllowed=useRef(!clipboardRestricted);copyAllowed.current=!clipboardRestricted;
  const {fontFamily,fontSize,theme,autoCompletion,autoSignature,autoDocumentation}=useEditorPreferences();
  const canShowSignature=!!semantic&&semantic.role==='writer'&&!readOnly;
  const [signature,setSignature]=useState<EditorSignatureHelp|null>(null);
@@ -55,7 +65,8 @@ export default memo(function MobileCodeEditor({positions,semantic,filename,comma
  colorRef.current=colorSnapshot;
  const colorPlugin=useMemo(()=>mobileCodeColoring(()=>colorRef.current),[]);
  const currentView=useRef<EditorView|null>(null);
- const diagnosticExtension=useMobileStaticDiagnostics(currentView,documentKey,diagnostics,diagnosticJump);
+ const diagnosticSnapshot=useRef(diagnostics);diagnosticSnapshot.current=diagnostics;
+ const diagnosticExtension=useMobileStaticDiagnostics(currentView,documentKey,diagnostics,diagnosticJump,language==='java'&&!!semantic&&!!filename);
  const requestSignature=useRef<(view:EditorView)=>void>(()=>{});
  requestSignature.current=view=>{
   cancelSignature(false);
@@ -150,19 +161,24 @@ export default memo(function MobileCodeEditor({positions,semantic,filename,comma
       const dom=document.createElement('div'),body=document.createElement('pre');
       body.style.whiteSpace='pre-wrap';
       const current=()=>!lifetime.signal.aborted&&!!view&&currentView.current===view&&ctx.state.doc.eq(view.state.doc)&&view.state.selection.main.head===ctx.pos;
+      const showDocumentation=(text:string)=>{
+       if(language!=='java'){body.textContent=text;return;}
+       body.replaceChildren();appendJavaDocumentation(body,text);
+      };
       const show=(userRequested:boolean)=>{
        if(!current())return;
-       body.textContent=documentation||i.detail||i.label;
+       if(documentation)showDocumentation(documentation);else body.textContent=i.detail||i.label;
        dom.replaceChildren(body);view?.requestMeasure();
        if(documentation||!i.token)return;
        const token=i.token,cached=semantic.cachedResolution(filename,raw,ctx.pos,token);
-       if(cached){body.textContent=cached.documentation;return;}
+       if(cached){showDocumentation(cached.documentation);return;}
        void completionSelectionSettled(lifetime.signal,userRequested?0:undefined).then(settled=>
         settled&&current()?semantic.ask(filename,raw,ctx.pos,'resolve',token,lifetime.signal):null
        ).then(result=>{
-        const resolved=completionDocumentation(result?.documentation)||result?.detail;
-        if(current()&&resolved){
-         body.textContent=resolved;view?.requestMeasure();
+        const resolvedDocumentation=completionDocumentation(result?.documentation);
+        if(current()&&(resolvedDocumentation||result?.detail)){
+         if(resolvedDocumentation)showDocumentation(resolvedDocumentation);else body.textContent=result?.detail||'';
+         view?.requestMeasure();
         }
        }).catch(()=>{/* Retain real detail when documentation is unavailable. */});
       };
@@ -178,7 +194,22 @@ export default memo(function MobileCodeEditor({positions,semantic,filename,comma
     }};})};
    }
    const local=sourceCompletions(language,line.text,ctx.pos-line.from,ctx.explicit);return local?{from:line.from+local.from,to:line.from+local.to,options:local.options.map(i=>({label:i.label,type:i.kind}))}:null;
-  }]}),hoverTooltip(async(view,pos)=>{const snapshot=view.state.doc,text=await semantic.ask(filename,snapshot.toString(),pos,'hover');return text&&snapshot===view.state.doc?{pos,create:()=>{const dom=document.createElement('div');dom.textContent=text;return {dom}}}:null;})]
+  }]}),hoverTooltip(async(view,pos)=>{
+   const snapshot=view.state.doc,source=snapshot.toString();
+   const response=await semantic.ask(filename,source,pos,'hover').catch(()=>undefined);
+   if(snapshot!==view.state.doc||currentView.current!==view)return null;
+   if(language!=='java')return typeof response==='string'&&response?{pos,create:()=>{
+    const dom=document.createElement('div');dom.textContent=response;return {dom};
+   }}:null;
+   const docs=javaHoverDocumentation(response),findings=verboseJavacAt(diagnosticSnapshot.current,source,pos);
+   if(!docs&&!findings.length)return null;
+   return {pos,create:()=>{
+    const dom=document.createElement('div'),relayout=()=>view.requestMeasure();
+    if(findings.length)dom.append(javacHoverDetails(findings,relayout,true,()=>copyAllowed.current));
+    if(docs)dom.append(javaHoverDocs(docs,relayout));
+    return {dom};
+   }};
+  })]
  },[semantic,filename,language,colorPlugin,diagnosticExtension,autoCompletion,autoDocumentation]);
  useLayoutEffect(()=>()=>{commands.current=null;currentView.current=null;},[commands]);
  const bind=useCallback((view:EditorView)=>{
@@ -202,6 +233,6 @@ export default memo(function MobileCodeEditor({positions,semantic,filename,comma
   }}><CodeMirror theme={scheme} className="mobile-code-editor-source" onUpdate={u=>{if(u.selectionSet&&positions&&filename)positions.set(filename,u.state.selection.main.head);updateSignature(u)}} onCreateEditor={bind} key={documentKey} value={value} height={fitHeight===undefined?height+'px':'100%'} extensions={extensions} editable={!readOnly} readOnly={readOnly} onChange={onChange} basicSetup={SETUP} aria-label={label}/>
  {active&&<div className="editor-signature-help" role="status">
   <code style={{display:"block",marginBottom:4}}>{param?<>{active.label.slice(0,param[0])}<strong>{active.label.slice(param[0],param[1])}</strong>{active.label.slice(param[1])}</>:active.label}</code>
-  {paramDoc&&<small style={{display:"block"}}>{paramDoc}</small>}{active.documentation&&<small style={{display:"block"}}>{active.documentation}</small>}
+  {paramDoc&&<small style={{display:"block"}}>{language==='java'?<Javadoc value={paramDoc}/>:paramDoc}</small>}{active.documentation&&<small style={{display:"block"}}>{language==='java'?<Javadoc value={active.documentation}/>:active.documentation}</small>}
  </div>}</div>;
 });
