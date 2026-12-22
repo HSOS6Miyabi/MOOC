@@ -104,6 +104,7 @@ export default function PdfViewer({url,title,downloadUrl,presentationAction}:{ur
  }
  const viewportHeight=useEmbeddedViewportHeight(),resizeAnchor=useRef<number|null>(null);
  const presentationAnchor=useRef<{page:number;fraction:number}|null>(null);
+ const resumedPresentationAnchor=useRef<{page:number;fraction:number}|null>(null);
  const currentPage=useRef(1),editingPage=useRef(false),programmaticTop=useRef<number|null>(null);
  const [pdf,setPdf]=useState<PDFDocumentProxy|null>(null),[page,setPage]=useState(1),[width,setWidth]=useState(600),[zoom,updateZoom]=useState<number|null>(null);
  const [sizes,setSizes]=useState(new Map<number,PageSize>()),[firstSize,setFirstSize]=useState<PageSize>({width:612,height:792});
@@ -111,11 +112,11 @@ export default function PdfViewer({url,title,downloadUrl,presentationAction}:{ur
  const [documentRetry,setDocumentRetry]=useState(0),[pageRetry,setPageRetry]=useState(0);
  const [pageField,setPageField]=useState('1'),[searchError,setSearchError]=useState('');
  const [query,setQuery]=useState(''),[matches,setMatches]=useState<SearchMatch[]>([]),[searching,setSearching]=useState(false),[searchProgress,setSearchProgress]=useState(0),[searched,setSearched]=useState(false);
- function setZoom(value:number|null){resizeAnchor.current=null;updateZoom(value);}
+ function setZoom(value:number|null){resizeAnchor.current=null;resumedPresentationAnchor.current=null;updateZoom(value);}
 
  useEffect(()=>{
   let disposed=false,task:ReturnType<typeof import('pdfjs-dist')['getDocument']>|undefined;
-  searchVersion.current++;loadedUrl.current=null;presentationAnchor.current=null;
+  searchVersion.current++;loadedUrl.current=null;presentationAnchor.current=null;resumedPresentationAnchor.current=null;
   currentPage.current=1;editingPage.current=false;programmaticTop.current=null;
   setPdf(null);setError('');setPage(1);setPageField('1');setZoom(null);setSizes(new Map());
   setText('');setTextError(false);setLoading(true);setQuery('');setSearchError('');setMatches([]);setSearched(false);setSearching(false);setSearchProgress(0);
@@ -169,7 +170,7 @@ export default function PdfViewer({url,title,downloadUrl,presentationAction}:{ur
  },[]);
  function navigatePage(next:number,withinPage=0){
   if(!pdf)return;
-  resizeAnchor.current=null;
+  resizeAnchor.current=null;resumedPresentationAnchor.current=null;
   const target=Math.min(Math.max(1,next),pdf.numPages);
   currentPage.current=target;setPage(target);setPageField(String(target));scrollToPage(target,withinPage);
   if(toolbar.current?.finishSearch())scroll.current?.focus({preventScroll:true});
@@ -188,7 +189,10 @@ export default function PdfViewer({url,title,downloadUrl,presentationAction}:{ur
   const anchor=presentationAnchor.current;presentationAnchor.current=null;
   // If the presenter stayed on the original reading page, retain its content
   // anchor even when the page was remeasured after a viewport size change.
-  navigatePage(number,anchor?.page===number?anchor.fraction:0);
+  const resumed=anchor?.page===number?anchor:null;
+  navigatePage(number,resumed?.fraction??0);
+  // Native fullscreen may deliver the final ResizeObserver update after onReturn.
+  resumedPresentationAnchor.current=resumed;
  }
  function submitPageField(){
   if(!pdf)return;
@@ -203,7 +207,8 @@ export default function PdfViewer({url,title,downloadUrl,presentationAction}:{ur
   return()=>{disposed=true;};
  },[pdf,page,pageRetry]);
  useLayoutEffect(()=>{
-  if(pdf)scrollToPage(currentPage.current);
+  const resumed=resumedPresentationAnchor.current,number=currentPage.current;
+  if(pdf)scrollToPage(number,resumed?.page===number?resumed.fraction:0);
  },[pdf,width,zoom,scrollToPage]);
  useLayoutEffect(()=>{
   const box=scroll.current,anchor=resizeAnchor.current;
@@ -219,7 +224,7 @@ export default function PdfViewer({url,title,downloadUrl,presentationAction}:{ur
    const current=programmaticTop.current;programmaticTop.current=null;
    if(Math.abs(box.scrollTop-current)<=1)return;
   }
-  resizeAnchor.current=null;
+  resizeAnchor.current=null;resumedPresentationAnchor.current=null;
   const atEnd=box.scrollTop>0&&box.scrollTop+box.clientHeight>=box.scrollHeight-1;
   const current=box.children[currentPage.current-1] as HTMLElement|undefined;
   const marker=atEnd?box.scrollHeight:box.scrollTop+Math.min(box.clientHeight/2,(current?.offsetHeight??box.clientHeight)/2);
@@ -327,6 +332,6 @@ export default function PdfViewer({url,title,downloadUrl,presentationAction}:{ur
    {pdf&&Array.from({length:pdf.numPages},(_,i)=><Sheet key={url+':'+i} pdf={pdf} number={i+1} fallback={firstSize} availableWidth={width} zoom={zoom}
     active={Math.abs(i+1-page)<=buffer} retry={pageRetry} onSize={measurePage} onError={setError}/>)}
   </div>
-  {pdf&&<EmbeddedHeightGrip target={scroll} state={viewportHeight} label="调整文档阅读区高度" beforeChange={()=>{if(resizeAnchor.current===null&&scroll.current)resizeAnchor.current=scroll.current.scrollTop;}}/>}
+  {pdf&&<EmbeddedHeightGrip target={scroll} state={viewportHeight} label="调整文档阅读区高度" beforeChange={()=>{resumedPresentationAnchor.current=null;if(resizeAnchor.current===null&&scroll.current)resizeAnchor.current=scroll.current.scrollTop;}}/>}
  </section>;
 }
