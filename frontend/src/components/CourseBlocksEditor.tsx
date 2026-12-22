@@ -1,8 +1,8 @@
-import {ArrowDown,ArrowUp,ChevronDown,ChevronRight,FileCode,FileText,GripVertical,MoreHorizontal,Plus,Trash2,Video,X} from 'lucide-react';
+import {ArrowDown,ArrowUp,ChevronDown,ChevronRight,FileCode,FileText,GripVertical,MoreHorizontal,Paperclip,Plus,Trash2,Video,X} from 'lucide-react';
 import {lazy,Suspense,useContext,useEffect,useId,useLayoutEffect,useRef,useState,type ComponentType,type ReactNode} from 'react';
 import {upload,type Asset} from '../lib/api';
 import type {CourseDraftAttachments} from '../lib/courseDraftAttachments';
-import {BLOCK_LABEL,COURSE_BLOCK_KINDS,MAX_CODE_FILES,MAX_COURSE_BLOCKS,makeCourseBlock,moveCourseBlock,unusedCourseCodeName,validCourseCodeFilename,
+import {BLOCK_LABEL,COURSE_ATTACHMENT_ACCEPT,COURSE_BLOCK_KINDS,isCourseAttachmentMedia,isCourseAttachmentName,MAX_CODE_FILES,MAX_COURSE_BLOCKS,makeCourseBlock,moveCourseBlock,unusedCourseCodeName,validCourseCodeFilename,
  type AuthorCourseBlock,type CourseCodeFile} from '../lib/courseBlocks';
 import CodeEditor from './CodeEditor';
 import CodeHistoryControls from './CodeHistoryControls';
@@ -16,7 +16,7 @@ type AuthorMarkdownProps=React.ComponentProps<typeof import('./MarkdownEditor')[
 // Older shared editors ignore the option; ordinary course authoring opts in when supported.
 const MarkdownEditor=lazy(async()=>({default:(await import('./MarkdownEditor')).default as ComponentType<AuthorMarkdownProps>}));
 const VideoUpload=lazy(()=>import('./VideoUpload'));
-const icons={markdown:FileText,video:Video,document:FileText,code:FileCode};
+const icons={markdown:FileText,video:Video,document:FileText,attachment:Paperclip,code:FileCode};
 const dragType='application/x-smartcourse-course-block';
 type BlockChange=(update:(blocks:AuthorCourseBlock[])=>AuthorCourseBlock[])=>void;
 export type CourseBlockHistoryScope={collectionId:string;itemId?:string;draftUuid?:string;resetBlocks?:readonly AuthorCourseBlock[]};
@@ -35,7 +35,7 @@ function AssetReady({id,label,onRemove,disabled,attachments}:{id:string;label:st
  </div>;
 }
 
-function UploadBlockFile({label,accept,subtitle=false,onAsset,onBusy,disabled}:{label:string;accept?:string;subtitle?:boolean;onAsset:(asset:Asset)=>void;onBusy:(busy:boolean)=>void;disabled:boolean}){
+function UploadBlockFile({label,accept,subtitle=false,ordinaryAttachment=false,onAsset,onBusy,disabled}:{label:string;accept?:string;subtitle?:boolean;ordinaryAttachment?:boolean;onAsset:(asset:Asset)=>void;onBusy:(busy:boolean)=>void;disabled:boolean}){
  const control=useRef<AbortController|null>(null);
  const pickerButton=useRef<HTMLButtonElement>(null),transferActions=useRef<HTMLDivElement>(null);
  const restorePicker=useRef(false);
@@ -70,6 +70,7 @@ function UploadBlockFile({label,accept,subtitle=false,onAsset,onBusy,disabled}:{
  async function start(file:File){
   if(control.current||disabled)return;
   if(subtitle&&!file.name.toLowerCase().endsWith('.vtt')){setError('请选择 WebVTT（.vtt）字幕文件。');return;}
+  if(ordinaryAttachment&&!isCourseAttachmentName(file.name)){setError('普通附件支持 TXT、Java 源文件或 ZIP。');return;}
   const ctrl=new AbortController();
   control.current=ctrl;onBusy(true);setError('');
   let phase='上传';
@@ -78,9 +79,10 @@ function UploadBlockFile({label,accept,subtitle=false,onAsset,onBusy,disabled}:{
   try{
    const result=await upload(file,false,progress,ctrl.signal,undefined,undefined,p=>{
     phase=p==='compressing'?'压缩':p==='checking'?'校验':'上传';progress(0);
-   });
+   },!ordinaryAttachment);
    if(control.current!==ctrl||ctrl.signal.aborted)return;
    if(subtitle&&result.media_type!=='text/vtt')throw new Error('字幕格式无效。');
+   if(ordinaryAttachment&&!isCourseAttachmentMedia(result.media_type))throw new Error('该文件不属于支持的普通附件类型。');
    finishTask();onAsset(result);
   }catch(e){if(control.current===ctrl){
    setError(ctrl.signal.aborted?'已取消上传，原文件未改变。':(e as Error).message||'上传失败。');
@@ -89,7 +91,7 @@ function UploadBlockFile({label,accept,subtitle=false,onAsset,onBusy,disabled}:{
  }
  return <div className="course-block-file-field">
   <UploadPicker label={label} buttonRef={pickerButton} accept={accept} disabled={disabled||!!control.current} drop
-   description={subtitle?'支持 WebVTT（.vtt）。选择或拖入单个字幕文件。':'选择或拖入单个文档；文件大小与类型按系统限制校验。'}
+   description={subtitle?'支持 WebVTT（.vtt）。选择或拖入单个字幕文件。':ordinaryAttachment?'支持 TXT、Java 源文件和 ZIP；学生只能下载，不会预览或运行。':'选择或拖入单个文档；文件大小与类型按系统限制校验。'}
    onFiles={files=>{if(files[0])void start(files[0]);}}/>
   {task&&<div className="upload-transfer">
    <div className="upload-transfer-meta"><span role="status">{task.file.name} · {task.failed?'未完成':task.phase+' '+task.percent+'%'}</span>
@@ -292,7 +294,7 @@ export default function CourseBlocksEditor({historyScope,blocks,change,disabled,
  }
  function update(next:AuthorCourseBlock){change(list=>list.map(b=>b.id===next.id?next:b));}
  return <section className="course-composer" aria-label="内容编排">
-  <div className="course-composer-heading"><div><h3>内容编排</h3><p className="muted">可组合多块正文、视频、文档和代码，拖动手柄或用上移、下移调整顺序。</p></div>
+  <div className="course-composer-heading"><div><h3>内容编排</h3><p className="muted">可组合多块正文、视频、文档、普通附件和代码，拖动手柄或用上移、下移调整顺序。</p></div>
    <div className="course-add-blocks" role="group" aria-label="添加内容块">{COURSE_BLOCK_KINDS.map(kind=>{
     const Icon=icons[kind];
     return <button type="button" className="secondary" key={kind} disabled={disabled||blocks.length>=MAX_COURSE_BLOCKS} onClick={()=>add(kind)}><Icon size={16} aria-hidden="true"/> 添加{BLOCK_LABEL[kind]}</button>;
@@ -310,6 +312,9 @@ export default function CourseBlocksEditor({historyScope,blocks,change,disabled,
     </Suspense></div>;
     else if(block.kind==='code')body=<SourceFiles block={block} update={update} disabled={disabled} historyScope={historyScope}/>;
     else if(block.kind==='video')body=<BlockVideo block={block} update={update} active={active} disabled={disabled} onBusy={onBusy} attachments={attachments}/>;
+    else if(block.kind==='attachment')body=<>{block.asset_id&&<AssetReady attachments={attachments} key={block.asset_id} id={block.asset_id} label="附件" disabled={disabled} onRemove={()=>next({asset_id:undefined})}/> }
+     <UploadBlockFile label={block.asset_id?'更换附件':'上传附件'} accept={COURSE_ATTACHMENT_ACCEPT} ordinaryAttachment disabled={disabled&&!active} onBusy={onBusy}
+      onAsset={asset=>next({asset_id:asset.id})}/></>;
     else body=<>{block.asset_id&&<AssetReady attachments={attachments} key={block.asset_id} id={block.asset_id} label="文档" disabled={disabled} onRemove={()=>next({asset_id:undefined})}/>}
      <UploadBlockFile label={block.asset_id?'更换文档':'上传文档'} disabled={disabled&&!active} onBusy={onBusy}
       onAsset={asset=>next({asset_id:asset.id})}/></>;

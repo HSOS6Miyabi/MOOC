@@ -9,17 +9,19 @@ function section(source,start,end){
  const a=source.indexOf(start),b=source.indexOf(end,a);assert(a>=0&&b>a);
  return source.slice(a,b);
 }
-function discussionFixture({busy=false,uploading=false,attachmentLimit=1024,images=[],pending=[],lossless=true}={}){
- const state={error:'prior error',pending:pending.slice(),uploads:[]};
+function discussionFixture({busy=false,uploading=false,attachmentLimit=1024,images=[],pending=[],lossless=true,pickerFocused=false}={}){
+ const state={error:'prior error',pending:pending.slice(),uploads:[],follow:[]};
+ const picker={},restoreAttachmentFocus={current:null};
  let id=0;
  const source=section(discussion,' function attach(','\n\n return <div className="discussion">').replace('files:File[]','files').replace('created:PendingImage[]','created');
  const send=runInNewContext(source+'\nattach',{
   busy,uploading,attachmentLimit,images,pending,lossless,
+  document:{activeElement:pickerFocused?picker:{}},pickerButtonRef:{current:picker},restoreAttachmentFocus,
   setError:value=>{state.error=value;},randomUuid:()=>String(++id),
   setPending:update=>{state.pending=update(state.pending);},
-  uploadPending:item=>state.uploads.push(item),
+  uploadPending:(item,_owner,follow)=>{state.uploads.push(item);state.follow.push(follow);},
  });
- return {send,state};
+ return {send,state,picker,restoreAttachmentFocus};
 }
 function avatarFixture({busy=false}={}){
  let nextId=0;
@@ -43,7 +45,7 @@ function avatarFixture({busy=false}={}){
 test('discussion shares the native selector while its enclosing drop region stays the sole drop handler',()=>{
  assert.match(discussion, /<UploadPicker[^>]*inputLabel="选择或拖入附件"/);
  assert.match(discussion, /accept="image\/\*,video\/\*,\.pdf,\.docx,\.pptx,\.xlsx,\.txt,\.java,\.zip,\.vtt" multiple compact drop=\{false\}/);
- assert.match(discussion, /disabled=\{busy\|\|uploading\|\|attachmentLimit===null\} onFiles=\{attach\}/);
+ assert.match(discussion, /disabled=\{busy\|\|uploading\|\|attachmentLimit===null\} onFiles=\{files=>attach\(files,true\)\}/);
  assert.match(discussion, /if\(!uploading\)attach\(Array\.from\(e\.dataTransfer\.files\)\)/);
  assert.match(discussion, /upload\(item\.file,item\.lossless,[\s\S]*controller\.signal,attachmentLimit\?\?undefined,classId/);
  assert.match(discussion, /uploads\.delete\(id\);controller\?\.abort\(\)/);
@@ -59,6 +61,20 @@ test('actual discussion attach function preserves empty/disabled/count guards an
  assert.equal(over.state.uploads.length,0);assert.match(over.state.error,/最多 8 个/);
  const valid=discussionFixture();valid.send([file,{...file,name:'second.txt'}]);assert.equal(valid.state.uploads.length,2);assert.equal(valid.state.pending.length,2);
  assert.equal(valid.state.uploads[0].file,file);assert.equal(valid.state.uploads[0].lossless,true);
+});
+test('discussion native selection hands focus only to its first attachment if the picker was focused',()=>{
+ const files=[{name:'first.txt',size:1},{name:'second.txt',size:1}];
+ const native=discussionFixture({pickerFocused:true});native.send(files,true);
+ assert.deepEqual(native.state.uploads.map(item=>item.file),files);
+ assert.deepEqual(native.state.follow,[true,false]);
+ assert.equal(native.restoreAttachmentFocus.current.origin,native.picker);
+ assert.equal(native.restoreAttachmentFocus.current.kind,'pending');
+ assert.equal(native.restoreAttachmentFocus.current.id,native.state.uploads[0].id);
+ for(const [pickerFocused,fromPicker] of [[true,false],[false,true]]){
+  const fixture=discussionFixture({pickerFocused});fixture.send(files,fromPicker);
+  assert.deepEqual(fixture.state.uploads.map(item=>item.file),files);
+  assert.deepEqual(fixture.state.follow,[false,false]);assert.equal(fixture.restoreAttachmentFocus.current,null);
+ }
 });
 test('avatar shared picker retains exact accepted types, busy guard and uses the real decode/validation flow',async()=>{
  assert.match(avatar, /<UploadPicker[^>]*inputLabel="选择头像图片"[^>]*accept="image\/jpeg,image\/png,image\/webp,image\/avif" drop disabled=\{busy\}/s);

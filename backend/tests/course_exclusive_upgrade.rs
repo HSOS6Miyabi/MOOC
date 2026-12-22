@@ -5,6 +5,7 @@ use uuid::Uuid;
 
 static FINAL: Migrator = sqlx::migrate!("./migrations");
 const EXCLUSIVE: i64 = 20_261_221_220_400;
+const ORDINARY_ATTACHMENTS: i64 = 20_261_222_070_100;
 type LedgerRow = (
     i64,
     bool,
@@ -65,14 +66,15 @@ async fn course_exclusive_old_shared_records_preserved() -> anyhow::Result<()> {
     let path = env::var("SMARTCOURSE_EXCLUSIVE_PRIOR_DIR")?;
     let prior = Migrator::new(Path::new(&path)).await?;
     let prior_versions: Vec<_> = prior.iter().map(|m| m.version).collect();
+    assert_eq!(prior_versions.len(), 90);
     assert!(!prior_versions.contains(&EXCLUSIVE));
+    assert!(!prior_versions.contains(&ORDINARY_ATTACHMENTS));
+    let mut expected_final_versions = prior_versions.clone();
+    expected_final_versions.extend([EXCLUSIVE, ORDINARY_ATTACHMENTS]);
+    expected_final_versions.sort_unstable();
     assert_eq!(
-        FINAL
-            .iter()
-            .filter(|m| m.version != EXCLUSIVE)
-            .map(|m| m.version)
-            .collect::<Vec<_>>(),
-        prior_versions
+        FINAL.iter().map(|m| m.version).collect::<Vec<_>>(),
+        expected_final_versions
     );
     prior.run(&pool).await?;
     assert!(!sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_name='collections' AND column_name='exclusive_class_id')").fetch_one(&pool).await?);
@@ -108,21 +110,20 @@ async fn course_exclusive_old_shared_records_preserved() -> anyhow::Result<()> {
         sqlx::query_as("SELECT version,success,checksum,description,execution_time,installed_on FROM _sqlx_migrations ORDER BY version")
             .fetch_all(&pool)
             .await?;
-    assert_eq!(ledger_after.len(), 91);
-    assert_eq!(ledger_after.len(), ledger_before.len() + 1);
+    assert_eq!(ledger_after.len(), 92);
+    assert_eq!(ledger_after.len(), ledger_before.len() + 2);
     let retained: Vec<_> = ledger_after
         .iter()
-        .filter(|row| row.0 != EXCLUSIVE)
+        .filter(|row| !matches!(row.0, EXCLUSIVE | ORDINARY_ATTACHMENTS))
         .cloned()
         .collect();
     assert_eq!(retained, ledger_before);
-    assert_eq!(
-        ledger_after
-            .iter()
-            .filter(|row| row.0 == EXCLUSIVE && row.1)
-            .count(),
-        1
-    );
+    let additions: Vec<_> = ledger_after
+        .iter()
+        .filter(|row| matches!(row.0, EXCLUSIVE | ORDINARY_ATTACHMENTS))
+        .map(|row| (row.0, row.1))
+        .collect();
+    assert_eq!(additions, [(EXCLUSIVE, true), (ORDINARY_ATTACHMENTS, true)]);
     FINAL.run(&pool).await?;
     assert_eq!(snapshot(&pool, true).await?, before);
     let repeated: Vec<LedgerRow> =

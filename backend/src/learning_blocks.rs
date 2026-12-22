@@ -17,8 +17,22 @@ const MAX_TEXT_BYTES: usize = 1_500_000;
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum AssetUse {
     Document,
+    Attachment,
     Video,
     Subtitle,
+}
+
+impl AssetUse {
+    fn permits(self, mime: &str, has_preview: bool) -> bool {
+        match self {
+            Self::Document => true,
+            // Reuse only uploaded types whose original already requires the
+            // course download gate and which have no preview/inline path here.
+            Self::Attachment => !has_preview && matches!(mime, "text/plain" | "application/zip"),
+            Self::Video => mime.starts_with("video/"),
+            Self::Subtitle => mime == "text/vtt",
+        }
+    }
 }
 
 pub(crate) struct Blocks {
@@ -149,6 +163,18 @@ pub(crate) fn normalize(raw: &Value) -> Result<Blocks> {
                 refs.insert((asset, AssetUse::Document));
                 b["asset_id"] = json!(asset);
             }
+            "attachment" => {
+                let keys = block.as_object().ok_or(bad("普通附件板块格式无效"))?;
+                if keys
+                    .keys()
+                    .any(|key| !matches!(key.as_str(), "id" | "kind" | "title" | "asset_id"))
+                {
+                    return Err(bad("普通附件仅可引用已上传的文件"));
+                }
+                let asset = id(block, "asset_id")?.ok_or(bad("普通附件缺少已上传文件"))?;
+                refs.insert((asset, AssetUse::Attachment));
+                b["asset_id"] = json!(asset);
+            }
             "video" => {
                 let asset = id(block, "asset_id")?;
                 let link = text(block, "url")?;
@@ -238,8 +264,8 @@ pub(crate) async fn validate_assets(
         return Ok(BTreeMap::new());
     }
     let ids: Vec<_> = blocks.references.iter().map(|(id, _)| *id).collect();
-    let records: Vec<(Uuid, String)> = sqlx::query_as(
-        "SELECT a.id,a.media_type FROM assets a
+    let records: Vec<(Uuid, String, bool)> = sqlx::query_as(
+        "SELECT a.id,a.media_type,a.preview_path IS NOT NULL FROM assets a
          WHERE a.id=ANY($1) AND a.state='ready' AND a.recycle_at IS NULL
            AND (a.owner_id=$2 OR $3 OR EXISTS(
              SELECT 1 FROM items i WHERE i.collection_id=$4 AND i.purged_at IS NULL AND (
@@ -252,13 +278,20 @@ pub(crate) async fn validate_assets(
          ORDER BY a.id FOR SHARE",
     ).bind(&ids).bind(user.id).bind(user.platform_role == "admin").bind(collection)
       .fetch_all(&mut *conn).await?;
-    let media: BTreeMap<_, _> = records.into_iter().collect();
+    let mut with_preview = BTreeSet::new();
+    let media: BTreeMap<_, _> = records
+        .into_iter()
+        .map(|(id, mime, has_preview)| {
+            if has_preview {
+                with_preview.insert(id);
+            }
+            (id, mime)
+        })
+        .collect();
     for (id, usage) in &blocks.references {
-        let allowed = media.get(id).is_some_and(|mime| match usage {
-            AssetUse::Document => true,
-            AssetUse::Video => mime.starts_with("video/"),
-            AssetUse::Subtitle => mime == "text/vtt",
-        });
+        let allowed = media
+            .get(id)
+            .is_some_and(|mime| usage.permits(mime, with_preview.contains(id)));
         if !allowed {
             return Err(bad("板块文件不可见、尚未就绪或类型不符"));
         }
@@ -282,6 +315,7 @@ impl Blocks {
                             .as_str()
                             .and_then(|s| s.parse().ok());
                     }
+                    Some("attachment") => kind = "file",
                     Some("document") => {
                         kind = if media.get(&asset).is_some_and(|mime| {
                             mime == "application/pdf"
@@ -326,6 +360,64 @@ mod tests {
 
     fn block(n: u128, kind: &str) -> Value {
         json!({"id": Uuid::from_u128(n), "kind": kind})
+    }
+
+    #[test]
+    fn ordinary_attachment_preserves_only_its_uploaded_reference() {
+        let asset = Uuid::from_u128(20);
+        let attachment = json!({"id":Uuid::from_u128(1),"kind":"attachment",
+                                "title":"合成课程资料","asset_id":asset});
+        let blocks = normalize(&json!([attachment.clone()])).unwrap();
+        assert_eq!(blocks.value, json!([attachment.clone()]));
+        assert_eq!(
+            blocks.references,
+            BTreeSet::from([(asset, AssetUse::Attachment)])
+        );
+        let bridge = blocks.bridge(&BTreeMap::from([(asset, "text/plain".into())]));
+        assert_eq!(bridge.kind, "file");
+        assert_eq!(bridge.asset, Some(asset));
+        assert_eq!(bridge.subtitle, None);
+        let mut visible = blocks.value.clone();
+        render_read(&mut visible, true);
+        assert_eq!(visible, blocks.value);
+        let body = json!({"id":Uuid::from_u128(2),"kind":"markdown","markdown":"Synthetic"});
+        let mixed = normalize(&json!([body, attachment.clone()])).unwrap();
+        assert_eq!(mixed.bridge(&BTreeMap::new()).kind, "content");
+        assert_eq!(mixed.value[1]["asset_id"], json!(asset));
+
+        for key in ["url", "path", "content", "preview_url"] {
+            let mut extra = attachment.clone();
+            extra[key] = json!("not part of the attachment model");
+            assert!(normalize(&json!([extra])).is_err());
+        }
+        for bad_id in [Value::Null, json!("not a UUID"), json!(Uuid::nil())] {
+            let mut invalid = attachment.clone();
+            invalid["asset_id"] = bad_id;
+            assert!(normalize(&json!([invalid])).is_err());
+        }
+    }
+
+    #[test]
+    fn ordinary_attachment_type_uses_only_existing_gated_non_preview_downloads() {
+        for mime in ["text/plain", "application/zip"] {
+            assert!(AssetUse::Attachment.permits(mime, false));
+            assert!(!AssetUse::Attachment.permits(mime, true));
+        }
+        for mime in [
+            "application/pdf",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "image/png",
+            "video/mp4",
+            "audio/wav",
+            "text/vtt",
+            "text/html",
+            "application/octet-stream",
+        ] {
+            assert!(!AssetUse::Attachment.permits(mime, false));
+        }
+        assert!(AssetUse::Document.permits("application/pdf", true));
+        assert!(AssetUse::Video.permits("video/mp4", true));
+        assert!(AssetUse::Subtitle.permits("text/vtt", false));
     }
 
     #[test]
