@@ -9,9 +9,11 @@ import {connectJobEvents,judgeProgress,terminalJob as terminal,watchJobStatus} f
 export default function JudgeTaskStatus({id,attemptId,onChange}:{id:string;attemptId?:string;onChange:()=>void}){
  const [job,setJob]=useState<any>(null),[error,setError]=useState(''),[revision,setRevision]=useState(0),[busy,setBusy]=useState(false),[unavailable,setUnavailable]=useState(false);
  const toastSource=useId();
+ // Reconnecting the event stream is not a new execution of this job.
+ const [executionRevision,setExecutionRevision]=useState(0);
  const [activeJob,setActiveJob]=useState<string>();
  const knownProgress=job?judgeProgress(job.status,job.judge_phase,job.kind):null;
- const presentationId=id+':'+revision;
+ const presentationId=id+':'+executionRevision;
  useJudgeProgressOverlay(toastSource,activeJob===presentationId?presentationId:undefined,'自动判题',
   unavailable?'unavailable':knownProgress?.phase??'checking',
   unavailable?'暂时无法读取任务状态':knownProgress?.phase==='finished'?'判题已结束，可查看评分结果':knownProgress?.label??'正在读取任务状态');
@@ -34,7 +36,7 @@ export default function JudgeTaskStatus({id,attemptId,onChange}:{id:string;attem
  },[id,attemptId,revision]);
  async function control(action:'retry'|'cancel'){
   setBusy(true);setError('');
-  try{await request(`/jobs/${id}/${action}`,'POST',{});setRevision(value=>value+1);}
+  try{await request(`/jobs/${id}/${action}`,'POST',{});if(action==='retry')setExecutionRevision(value=>value+1);setRevision(value=>value+1);}
   catch(e){setError((e as Error).message);}
   finally{setBusy(false);}
  }
