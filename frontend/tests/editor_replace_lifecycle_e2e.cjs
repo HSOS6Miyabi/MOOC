@@ -93,7 +93,7 @@ async function one(browser,base,width,role){
    assert(!value.starter_files[0].content.includes('Mentor'));
    // Closing a teacher authoring editor must preserve its own file caret,
    // just as a student lab's navigation view does. No server write is used.
-   const original=value.starter_files[0].content,marker=' // synthetic-caret-fixture';
+   const original=value.starter_files[0].content,marker='syntheticCaretFixture';
    await input.focus();
    await page.keyboard.press('Control+End');
    await page.keyboard.insertText(marker);
