@@ -15,7 +15,7 @@ const MEDIA_SCHEDULE: [(&str, i32); 6] = [
     ("storage_snapshot", 3600),
     ("storage_deduplication", 30),
     ("teaching_reports", 60),
-    ("asset_retention", 60),
+    ("asset_retention", 300),
     ("expired_uploads", 60),
     ("storage_deletions", 15),
 ];
