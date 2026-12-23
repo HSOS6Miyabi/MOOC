@@ -1,5 +1,5 @@
 const TEXT_INPUT='.desktop-code-editor textarea.inputarea,.desktop-code-editor .native-edit-context,.cm-editor .cm-content';
-const OPEN_POPUP='.suggest-widget.visible,.parameter-hints-widget.visible,.find-widget.visible,.cm-tooltip-autocomplete,.cm-tooltip-hover,.editor-signature-help[role=status],.editor-action-menu';
+const OPEN_POPUP='.suggest-widget.visible,.parameter-hints-widget.visible,.find-widget.visible,.cm-tooltip-autocomplete,.cm-tooltip-hover,.editor-signature-help [role=status],.editor-action-menu';
 
 export function focusEditorText(workspace:HTMLElement|null){
  workspace?.querySelector<HTMLElement>(TEXT_INPUT)?.focus({preventScroll:true});

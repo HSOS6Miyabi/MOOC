@@ -60,6 +60,14 @@ export default memo(function MobileCodeEditor({positions,semantic,filename,comma
  const parameter=active&&signature?(signatureActiveParameter(active)??signature.activeParameter):undefined;
  const param=active&&parameter!==undefined?parameterSpan(active,parameter):undefined;
  const paramDoc=active&&parameter!==undefined?active.parameters[parameter]?.documentation:undefined;
+ const overloadCount=signature?.signatures.length??0;
+ function cycleSignature(direction:number){
+  setSignature(current=>{
+   if(!current||current.signatures.length<2)return current;
+   const count=current.signatures.length;
+   return {...current,activeSignature:(current.activeSignature+direction+count)%count};
+  });
+ }
  const scheme=useCodeColorScheme(theme),tokens=useCodeTokenColors(language,value,documentKey,semantic,filename);
  const colorSnapshot=useMemo(()=>({text:editorLf(value),tokens}),[value,tokens]);
  const colorRef=useRef<CodeColorSnapshot>(colorSnapshot);
@@ -263,13 +271,21 @@ export default memo(function MobileCodeEditor({positions,semantic,filename,comma
    e.preventDefault();e.stopPropagation();
    pane.scrollTop+=(e.key==='PageDown'?1:-1)*Math.max(24,pane.clientHeight-24);
   }} onKeyDown={e=>{
-   if(e.key!=='Escape'||e.defaultPrevented||e.nativeEvent.isComposing||e.keyCode===229||
-      !(e.target instanceof Element)||!e.target.closest('.cm-content'))return;
+   if(e.key!=='Escape'||e.defaultPrevented||e.nativeEvent.isComposing||e.keyCode===229||!(e.target instanceof Element))return;
+   const inOverloads=!!e.target.closest('.editor-signature-overloads');
+   if(!inOverloads&&!e.target.closest('.cm-content'))return;
    cancelSignature(true);
-   if(active){e.preventDefault();e.stopPropagation();}
+   if(active){e.preventDefault();e.stopPropagation();if(inOverloads)currentView.current?.focus();}
   }}><CodeMirror theme={scheme} className="mobile-code-editor-source" onUpdate={handleEditorUpdate} onCreateEditor={bind} key={documentKey} value={value} height={fitHeight===undefined?height+'px':'100%'} extensions={extensions} editable={!readOnly} readOnly={readOnly} onChange={onChange} basicSetup={SETUP} aria-label={label}/>
- {active&&<div className="editor-signature-help" role="status">
+ {active&&signature&&<div className="editor-signature-help">
+  {overloadCount>1&&<div className="editor-signature-overloads" role="group" aria-label="切换重载">
+   <button type="button" aria-label="上一个重载" title="上一个重载" onMouseDown={event=>event.preventDefault()} onClick={()=>cycleSignature(-1)}>‹</button>
+   <span aria-hidden="true">重载 {signature.activeSignature+1} / {overloadCount}</span>
+   <button type="button" aria-label="下一个重载" title="下一个重载" onMouseDown={event=>event.preventDefault()} onClick={()=>cycleSignature(1)}>›</button>
+  </div>}
+  <div role="status" aria-label={overloadCount>1?'重载 '+(signature.activeSignature+1)+' / '+overloadCount:undefined}>
   <code style={{display:"block",marginBottom:4}}>{param?<>{active.label.slice(0,param[0])}<strong>{active.label.slice(param[0],param[1])}</strong>{active.label.slice(param[1])}</>:active.label}</code>
   {paramDoc&&<small style={{display:"block"}}>{language==='java'?<Javadoc value={paramDoc}/>:paramDoc}</small>}{active.documentation&&<small style={{display:"block"}}>{language==='java'?<Javadoc value={active.documentation}/>:active.documentation}</small>}
+  </div>
  </div>}</div>;
 });

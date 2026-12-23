@@ -60,6 +60,37 @@ async function exercise(browser,base,width){
   await widget.waitFor();
   if(!mobile)assert((await widget.innerText()).includes('1/2'),'native Monaco announces first of two overloads');
   const a=await snapshot(short,comparator,compareDoc);
+  const screenshots=process.env.SC_OVERLOAD_SCREENSHOTS;
+  if(screenshots&&!mobile)await widget.screenshot({path:path.join(screenshots,'signature-java-1440.png')});
+  if(mobile){
+   const previous=widget.getByRole('button',{name:'上一个重载',exact:true});
+   const next=widget.getByRole('button',{name:'下一个重载',exact:true});
+   assert.equal(await next.count(),1,'a mobile signature with multiple provider overloads must expose navigation');
+   assert((await widget.innerText()).includes('重载 1 / 2'));
+   for(const button of [previous,next]){
+    const bounds=await button.boundingBox();
+    assert(bounds&&bounds.width>=44&&bounds.height>=44,'minimum touch target 44×44');
+   }
+   const beforeText=text,beforeRequests=seen.length;
+   await next.tap();
+   const manuallySelected=await snapshot(range,'T key',keyDoc);
+   assert.equal(manuallySelected.observed,'T key');
+   assert(manuallySelected.docs);
+   assert((await widget.innerText()).includes('重载 2 / 2'));
+   assert(!(await widget.innerText()).includes(compareDoc),'do not keep the previous overload parameter documentation');
+   if(screenshots)await widget.screenshot({path:path.join(screenshots,'signature-java-'+width+'.png')});
+   await previous.tap();
+   assert.equal((await snapshot(short,comparator,compareDoc)).observed,comparator);
+   assert.equal(text,beforeText);
+   assert.equal(seen.length,beforeRequests,'manual selection reuses the provider result without new requests');
+   await next.focus();await next.press('Enter');
+   assert((await widget.innerText()).includes('重载 2 / 2'));
+   assert(await next.evaluate(el=>el===document.activeElement),'keyboard activation keeps its action focused');
+   await next.press('Escape');await widget.waitFor({state:'hidden'});
+   assert(await input.evaluate(el=>el===document.activeElement),'Escape in navigation restores editor focus');
+   await input.press('Control+Shift+Space');
+   await widget.waitFor();await snapshot(short,comparator,compareDoc);
+  }
   await page.keyboard.type('a,');
   await widget.getByText('int fromIndex',{exact:false}).first().waitFor();
   if(!mobile)assert((await widget.innerText()).includes('2/2'),'native Monaco switches to second of two overloads');
@@ -75,6 +106,47 @@ async function exercise(browser,base,width){
   return a.observed===a.expected&&b.observed===b.expected&&a.docs&&b.docs&&c.observed===c.expected;
  }finally{await context.close();}
 }
+// Kotlin uses explicitly synthetic local declarations and docs, not stdlib/remote compiler claims.
+async function exerciseKotlin(browser,base,width){
+ const context=await browser.newContext({viewport:{width,height:850},isMobile:true,hasTouch:true,serviceWorkers:'block'});
+ const page=await context.newPage(),outside=[],calls=[];
+ const one={label:'describe(value: Int): String',activeParameter:0,parameters:[{label:'value: Int',documentation:'合成样例：输入整数'}]};
+ const two={label:'describe(value: String, suffix: String): String',activeParameter:1,parameters:[{label:'value: String'},{label:'suffix: String',documentation:'合成样例：拼接后缀'}]};
+ let text=variants.kotlin.source,rev=0;
+ try{
+  await page.addInitScript(dark=>localStorage.setItem('smartcourse.editor.display.v1',JSON.stringify({autoCompletion:false,theme:dark?'kenvix-dark':'light'})),width===320);
+  await context.route('**/*',r=>{const u=new URL(r.request().url());if(u.origin!==base&&!['data:','blob:'].includes(u.protocol)){outside.push(u.href);return r.abort();}return r.continue();});
+  await page.routeWebSocket(url=>url.origin===base.replace('http:','ws:')&&url.pathname.startsWith('/editor-ws/'),route=>route.onMessage(payload=>{
+   const m=JSON.parse(payload.toString()),send=x=>route.send(JSON.stringify(x));
+   if(!m.op)send({type:'ready',role:'writer'});
+   else if(m.op==='read')send({type:'state',name:m.name,rev,text});
+   else if(m.op==='update'){text=m.text;send({type:'ack',name:m.name,rev:++rev});}
+   else if(m.op==='signature'&&m.id){
+    calls.push(m.name);
+    const data={activeSignature:0,activeParameter:0,signatures:text.slice(0,m.offset).endsWith('describe(a,')?[two]:[one,two]};
+    send({type:'result',id:m.id,rev,data});
+   }else if(m.id)send({type:'result',id:m.id,rev,data:null});
+  }));
+  const {input,errors}=await actualAttempt(page,base,variants.kotlin,text,'light',0,true,true);
+  await goToEntry(page,input);await page.keyboard.type('describe(');
+  const widget=page.locator('.editor-signature-help'),highlight=widget.locator('code strong');
+  await widget.getByText('合成样例：输入整数',{exact:true}).waitFor();
+  assert.equal(await highlight.textContent(),'value: Int');
+  await widget.getByRole('button',{name:'下一个重载',exact:true}).tap();
+  await widget.getByText('合成样例：拼接后缀',{exact:true}).waitFor();
+  assert.equal(await highlight.textContent(),'suffix: String');
+  assert(await input.evaluate(el=>el===document.activeElement));
+  assert(calls.every(name=>name==='Main.kt'));
+  assert.equal(await widget.getByText('合成样例：输入整数',{exact:true}).count(),0);
+  const screenshots=process.env.SC_OVERLOAD_SCREENSHOTS;
+  if(screenshots)await widget.screenshot({path:path.join(screenshots,'signature-kotlin-'+width+'.png')});
+  await page.keyboard.type('a,');
+  await widget.getByText('合成样例：拼接后缀',{exact:true}).waitFor();
+  assert.equal(await widget.getByRole('group',{name:'切换重载'}).count(),0,'a single provider signature has no navigation');
+  assert.deepEqual(outside,[]);assert.deepEqual(errors,[]);
+  console.log('KOTLIN SIGNATURE',width,'provider entries, active parameter, single overload, no dropped editor focus');
+ }finally{await context.close();}
+}
 (async()=>{
  const {createServer}=await import('vite'),{default:react}=await import('@vitejs/plugin-react');
  const root=path.resolve(__dirname,'..'),dep=fs.realpathSync(path.join(root,'node_modules')),cacheDir=fs.mkdtempSync(path.join(os.tmpdir(),'sc-arrays-signature-'));
@@ -83,5 +155,6 @@ async function exercise(browser,base,width){
  let b;try{await vite.listen();b=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH,args:['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1','--no-proxy-server']});
  const results=[]; for(const width of [1440,390,320])results.push(await exercise(b,'http://127.0.0.1:'+vite.httpServer.address().port,width));
  assert.deepEqual(results,[true,true,true],'provider per-signature active parameter must override the help-level fallback');
+ for(const width of [320,390])await exerciseKotlin(b,'http://127.0.0.1:'+vite.httpServer.address().port,width);
  }finally{await b?.close();await vite.close();fs.rmSync(cacheDir,{recursive:true,force:true});}
 })().catch(e=>{console.error(e);process.exitCode=1;});
