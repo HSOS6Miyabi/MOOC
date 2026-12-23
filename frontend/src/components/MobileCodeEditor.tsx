@@ -74,6 +74,7 @@ export default memo(function MobileCodeEditor({positions,semantic,filename,comma
  colorRef.current=colorSnapshot;
  const colorPlugin=useMemo(()=>mobileCodeColoring(()=>colorRef.current),[]);
  const currentView=useRef<EditorView|null>(null);
+ const lastDocumentationPage=useRef<{pane:HTMLElement;from:number;to:number}|null>(null);
  const diagnosticSnapshot=useRef(diagnostics);diagnosticSnapshot.current=diagnostics;
  const diagnosticExtension=useMobileStaticDiagnostics(currentView,documentKey,diagnostics,diagnosticJump,language==='java'&&!!semantic&&!!filename);
  const requestSignature=useRef<(view:EditorView)=>void>(()=>{});
@@ -269,7 +270,17 @@ export default memo(function MobileCodeEditor({positions,semantic,filename,comma
       pane.clientHeight<=0||pane.scrollHeight<=pane.clientHeight+1)return;
    // Keep native row navigation, focus, acceptance and Escape with the editor.
    e.preventDefault();e.stopPropagation();
-   pane.scrollTop+=(e.key==='PageDown'?1:-1)*Math.max(24,pane.clientHeight-24);
+   const before=pane.scrollTop,step=Math.max(24,pane.clientHeight-24);
+   const previous=lastDocumentationPage.current;
+   if(e.key==='PageDown'){
+    pane.scrollTop=before+step;
+    if(pane.scrollTop!==before)lastDocumentationPage.current={pane,from:before,to:pane.scrollTop};
+   }else{
+    // A remeasured viewport can change the page step between the two keys.
+    // Return to the last marker only for this pane, if it has not been scrolled elsewhere.
+    pane.scrollTop=previous?.pane===pane&&Math.abs(previous.to-before)<=1?previous.from:before-step;
+    lastDocumentationPage.current=null;
+   }
   }} onKeyDown={e=>{
    if(e.key!=='Escape'||e.defaultPrevented||e.nativeEvent.isComposing||e.keyCode===229||!(e.target instanceof Element))return;
    const inOverloads=!!e.target.closest('.editor-signature-overloads');

@@ -177,6 +177,30 @@ async function mobileSelectedDetails(browser,base,artifacts){
     assert(await row.filter({hasText:items[0].label}).isVisible(),'scrolling documentation must not change selected completion');
     await page.keyboard.press('Alt+PageUp');
     assert.equal(await info.evaluate(e=>e.scrollTop),starting.scroll,'keyboard must be able to return through the document');
+    // CodeMirror can remeasure the available popup height after a keypress (font or parent layout).
+    // Stabilize the two sizes in a synthetic browser so the return target remains deterministic.
+    const pane=await info.evaluate(el=>{
+     const initial={top:el.scrollTop,height:el.clientHeight,original:el.getAttribute('style')};
+     return initial;
+    });
+    assert(pane.height>72);
+    await page.keyboard.press('Alt+PageDown');
+    const lower=await info.evaluate(el=>el.scrollTop);
+    assert(lower>pane.top,'page-down moves to a lower document position before the resize');
+    await info.evaluate((el,height)=>el.style.setProperty('max-height',height+'px','important'),pane.height-22);
+    const resized=await info.evaluate(el=>el.clientHeight);
+    assert(resized<pane.height,'the available documentation height actually decreased');
+    await page.keyboard.press('Alt+PageUp');
+    const returned=await info.evaluate(el=>el.scrollTop);
+    console.log('documentation remeasure '+JSON.stringify({initial:pane.top,client:pane.height,lower,resized,returned}));
+    assert.equal(returned,pane.top,'a remeasured document must return to the original page marker');
+    await info.evaluate((el,style)=>style===null?el.removeAttribute('style'):el.setAttribute('style',style),pane.original);
+    await page.keyboard.press('Alt+PageDown');
+    const shifted=await info.evaluate(el=>{el.scrollTop+=17;return {before:el.scrollTop,step:Math.max(24,el.clientHeight-24)};});
+    await page.keyboard.press('Alt+PageUp');
+    assert.equal(await info.evaluate(el=>el.scrollTop),Math.max(0,shifted.before-shifted.step),'after independent scrolling the key must not jump to the old marker');
+    assert(await input.evaluate(e=>document.activeElement===e));
+    assert(await row.filter({hasText:items[0].label}).isVisible());
     assert.equal(pending.length,count,'scrolling must not re-resolve or request documentation');
     await info.getByText('Alt + PageUp / PageDown 滚动文档',{exact:true}).waitFor({timeout:3000});
    }
