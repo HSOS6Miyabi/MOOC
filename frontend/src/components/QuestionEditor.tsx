@@ -203,9 +203,14 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
   const copy=(v:unknown):JavaFile[]=>Array.isArray(v)?v.map(f=>({...f})):[];
   historyBase.current={id:historyId,files:{starter_files:copy(q.starter_files),dependencies:copy(q.dependencies),junit:copy(q.junit)}};
  }
+ const navigationBase=useRef<{id:string;groups:Record<'starter_files'|'dependencies'|'junit',{selected:string;positions:Map<string,number>}>}|null>(null);
+ if(navigationBase.current?.id!==historyId){
+  const view=()=>({selected:'',positions:new Map<string,number>()});
+  navigationBase.current={id:historyId,groups:{starter_files:view(),dependencies:view(),junit:view()}};
+ }
  const source=(kind:'starter_files'|'dependencies'|'junit',title:string,description:string,addLabel:string,editorLabel:string,createFile:(files:JavaFile[],requested?:string)=>JavaFile,limit:number)=>
   <fieldset className="java-source-group" data-source-kind={kind}><legend>{title}</legend><p className="muted">{description}</p>
-   <JavaFileWorkspace scope={semanticAssessment?{kind:'assessments',id:semanticAssessment,question:q.id}:undefined} language={lang} readOnly={disabled} files={q[kind]||[]} onChange={files=>change(kind,files)}
+   <JavaFileWorkspace navigationView={navigationBase.current?.groups[kind]} scope={semanticAssessment?{kind:'assessments',id:semanticAssessment,question:q.id}:undefined} language={lang} readOnly={disabled} files={q[kind]||[]} onChange={files=>change(kind,files)}
     history={makeCodeHistory('question',historyContext?userId:undefined,[historyContext??'temporary',String(q.id??''),lang,kind],
      {files:historyBase.current?.files[kind]??[]},'恢复本次打开题目时这一组的文件',kind!=='starter_files')}
     allowRename allowEmpty limit={limit} active={sourceGroup===kind&&panel===(kind==='starter_files'?'student':'judge')} onActivate={()=>setSourceGroup(kind)} onDeactivate={()=>setSourceGroup(null)}
