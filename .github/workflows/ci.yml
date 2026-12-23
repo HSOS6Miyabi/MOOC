@@ -1131,6 +1131,7 @@ jobs:
         run: |
           node tests/editor_preferences_e2e.cjs
           node tests/editor_replace_lifecycle_e2e.cjs
+          node tests/editor_native_search_e2e.cjs
       - name: Verify compact static diagnostics and native hover across viewports
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
