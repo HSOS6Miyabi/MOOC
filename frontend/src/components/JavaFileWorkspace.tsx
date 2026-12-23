@@ -252,7 +252,8 @@ export default memo(function JavaFileWorkspace({navigationView,history,historyDi
       <FileCode size={14} className="java-file-type-icon" aria-hidden="true"/><span>{item.name||('未命名'+runtimes[language].ext)}</span></button>
      {!localReadOnly&&allowRename&&index===i&&<button type="button" aria-label={'重命名 '+item.name} title="重命名 (F2)" aria-keyshortcuts="F2" onClick={e=>startRename(item.name,e.currentTarget)}
       onKeyDown={e=>{if(courseFiles?courseRenameKeyAllowed(e,localReadOnly||!allowRename):e.key==='F2'&&!e.defaultPrevented&&!e.nativeEvent.isComposing){e.preventDefault();startRename(item.name,e.currentTarget);}}}><MoreHorizontal size={15}/></button>}
-     {!readOnly&&(allowEmpty||files.length>1)&&<button type="button" aria-label={'移除'+item.name} onClick={()=>remove(i)}><X size={13}/></button>}
+     {(courseFiles?!localReadOnly&&index===i:!readOnly)&&(allowEmpty||files.length>1)&&<button type="button" aria-label={(courseFiles?'移除 ':'移除')+item.name}
+       title={courseFiles?'移除文件':undefined} onClick={()=>remove(i)}><X size={13} aria-hidden={courseFiles?true:undefined}/></button>}
     </div>)}
     {!localReadOnly&&<button ref={addButton} type="button" className="java-new-file" aria-label={addLabel} title={addLabel}
      aria-haspopup="dialog" aria-expanded={prompt?.kind==='new'} aria-controls={prompt?.kind==='new'?promptId:undefined}

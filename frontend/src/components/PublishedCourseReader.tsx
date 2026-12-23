@@ -57,8 +57,8 @@ function useAssetMetadata(id:string){
  return {value,retry:()=>refresh(n=>n+1)};
 }
 
-function MediaUnavailable({retry}:{retry:()=>void}){
- return <div className="published-media-state"><p role="status">暂时无法查看此文件。</p><button type="button" className="secondary" onClick={retry}>重试</button></div>;
+function MediaUnavailable({retry,message='暂时无法查看此文件。'}:{retry:()=>void;message?:string}){
+ return <div className="published-media-state"><p role="status">{message}</p><button type="button" className="secondary" onClick={retry}>重试</button></div>;
 }
 
 function UploadedVideo({id,subtitleId,title,allowDownload,allowCompatibility}:{
@@ -105,7 +105,10 @@ function ordinaryAttachmentDownloadName(name?:string){
 function UploadedAttachment({id,position}:{id:string;position:number}){
  const {value,retry}=useAssetMetadata(id),url=assetPath(id);
  if(value.state==='loading')return <p className="muted" role="status">正在读取附件状态…</p>;
- if(!url||value.state!=='ready'||value.asset.state!=='ready'||!isCourseAttachmentMedia(value.asset.media_type))return <MediaUnavailable retry={retry}/>;
+ if(!url||value.state!=='ready')return <MediaUnavailable retry={retry} message="暂时无法读取附件状态。"/>;
+ if(value.asset.state==='failed')return <MediaUnavailable retry={retry} message="附件处理失败，请联系教师。"/>;
+ if(value.asset.state!=='ready')return <MediaUnavailable retry={retry} message="附件尚未准备好，请稍后重试。"/>;
+ if(!isCourseAttachmentMedia(value.asset.media_type))return <MediaUnavailable retry={retry} message="此附件格式暂不支持下载。"/>;
  const safeName=ordinaryAttachmentDownloadName(value.asset.name);
  return <div className="published-media-state"><p>{value.asset.name||'普通附件'}</p>
   <a className="text-button" href={url+'?proxy=1'} download={safeName} aria-label={'下载附件：'+(safeName||'未命名文件')+'（第 '+position+' 个内容块）'}>下载附件</a>

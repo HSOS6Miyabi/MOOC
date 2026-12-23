@@ -1,5 +1,5 @@
 import {ArrowDown,ArrowUp,ChevronDown,ChevronRight,FileCode,FileText,GripVertical,Maximize2,Minimize2,MoreHorizontal,Paperclip,Plus,Trash2,Video,X} from 'lucide-react';
-import {lazy,Suspense,useContext,useEffect,useId,useLayoutEffect,useRef,useState,type ComponentType,type ReactNode} from 'react';
+import {lazy,Suspense,useCallback,useContext,useEffect,useId,useLayoutEffect,useRef,useState,type ComponentType,type CSSProperties,type ReactNode} from 'react';
 import {upload,type Asset} from '../lib/api';
 import type {CourseDraftAttachments} from '../lib/courseDraftAttachments';
 import {BLOCK_LABEL,COURSE_ATTACHMENT_ACCEPT,COURSE_BLOCK_KINDS,isCourseAttachmentMedia,isCourseAttachmentName,MAX_CODE_FILES,MAX_COURSE_BLOCKS,makeCourseBlock,moveCourseBlock,unusedCourseCodeName,validCourseCodeFilename,courseCodeNamesConflict,courseCodeSyntax,courseRenameKeyAllowed,courseRenameContextAllowed,renameCourseCodeFile,
@@ -109,7 +109,36 @@ function UploadBlockFile({label,accept,subtitle=false,ordinaryAttachment=false,o
 
 function CourseCodeToolbarMore({children}:{children:ReactNode}){
  const id=useId(),host=useRef<HTMLDivElement>(null),opener=useRef<HTMLButtonElement>(null);
- const [open,setOpen]=useState(false),[above,setAbove]=useState(false);
+ const [open,setOpen]=useState(false),[above,setAbove]=useState(false),[room,setRoom]=useState(0);
+ const [overlay,setOverlay]=useState<{side:'left'|'right';top:number;width:number;padding:number}|null>(null);
+ const measure=useCallback(()=>{
+  const trigger=opener.current;if(!trigger)return;
+  const {top,bottom,left,right}=trigger.getBoundingClientRect(),viewport=window.visualViewport;
+  const start=viewport?.offsetTop??0,end=start+(viewport?.height??window.innerHeight);
+  const below=Math.max(0,end-bottom-8),before=Math.max(0,top-start-8);
+  const useAbove=below<185&&before>below;
+  // A 44px operation needs the menu's 12px padding and 2px border too.
+  // In a very short viewport, use a side overlay only if it can fit one full control
+  // and leave the ordinary trigger visible; otherwise keep the existing menu.
+  const viewportHeight=end-start,inlineStart=viewport?.offsetLeft??0;
+  const inlineEnd=inlineStart+(viewport?.width??window.innerWidth);
+  const leftRoom=Math.floor(left-inlineStart-8),rightRoom=Math.floor(inlineEnd-right-8);
+  if(Math.max(below,before)<58&&viewportHeight>=46&&Math.max(leftRoom,rightRoom)>=144){
+   const edge=viewportHeight>=58?4:0,padding=viewportHeight>=58?2:0;
+   setOverlay({side:leftRoom>=rightRoom?'left':'right',top:start+edge-top,width:Math.max(leftRoom,rightRoom),padding});
+   setAbove(false);setRoom(Math.floor(viewportHeight-2*edge));return;
+  }
+  setOverlay(null);setAbove(useAbove);setRoom(Math.floor(useAbove?before:below));
+ },[]);
+ useEffect(()=>{
+  if(!open)return;
+  measure();
+  const viewport=window.visualViewport;
+  window.addEventListener('resize',measure);window.addEventListener('scroll',measure,true);
+  viewport?.addEventListener('resize',measure);viewport?.addEventListener('scroll',measure);
+  return()=>{window.removeEventListener('resize',measure);window.removeEventListener('scroll',measure,true);
+   viewport?.removeEventListener('resize',measure);viewport?.removeEventListener('scroll',measure);};
+ },[open,measure]);
  useEffect(()=>{
   if(!open)return;
   function outside(event:PointerEvent){
@@ -118,7 +147,8 @@ function CourseCodeToolbarMore({children}:{children:ReactNode}){
   document.addEventListener('pointerdown',outside);
   return()=>document.removeEventListener('pointerdown',outside);
  },[open]);
- return <div ref={host} className="course-code-more" data-open={open} data-above={above}
+ return <div ref={host} className="course-code-more" data-open={open} data-above={above} data-overlay={open?overlay?.side:undefined}
+  style={open?{'--course-code-menu-room':room+'px',...(overlay?{'--course-code-overlay-top':overlay.top+'px','--course-code-overlay-width':overlay.width+'px','--course-code-overlay-padding':overlay.padding+'px'}:{})} as CSSProperties:undefined}
   onBlur={event=>{
    if(open&&event.relatedTarget instanceof Node&&!event.currentTarget.contains(event.relatedTarget))setOpen(false);
   }} onKeyDown={event=>{
@@ -127,13 +157,9 @@ function CourseCodeToolbarMore({children}:{children:ReactNode}){
    event.preventDefault();event.stopPropagation();opener.current.focus({preventScroll:true});setOpen(false);
   }}>
   <button ref={opener} type="button" className="secondary course-code-more-trigger" aria-label="更多代码工具" title="更多代码工具"
-   aria-expanded={open} aria-controls={id} onClick={event=>{
-    if(!open){
-     const {top,bottom}=event.currentTarget.getBoundingClientRect();
-     const below=window.innerHeight-bottom;
-     setAbove(below<185&&top>below);
-    }
-    setOpen(!open);
+   aria-expanded={open} aria-controls={id} onClick={()=>{
+     if(!open)measure();
+     setOpen(!open);
    }}><MoreHorizontal size={18} aria-hidden="true"/></button>
   <div id={id} className="java-toolbar-actions" role="group" aria-label="代码工具">{children}</div>
  </div>;

@@ -52,7 +52,7 @@ function LocalWorkspace({identity,original,language,title,entrypoint}:LocalWorks
   {error&&<p role="alert">{error}</p>}
   <Suspense fallback={<p role="status">正在加载代码编辑器…</p>}>
    <JavaFileWorkspace navigationView={navigationView} files={files} onChange={update} history={history} courseFiles={courseFiles} language={defaultLanguage??'java'}
-    limit={maxCourseDraftFiles} editorLabel={title+'代码编辑器'}/>
+    limit={maxCourseDraftFiles} addLabel="新建文件" editorLabel={title+'代码编辑器'}/>
   </Suspense>
  </>;
 }

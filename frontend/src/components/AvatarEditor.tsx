@@ -5,7 +5,7 @@ import Modal from './Modal';
 import {ErrorMessage} from './ui';
 import {avatarFile,cropRect,initialCrop,renderCrop,type Crop} from '../lib/avatarCrop';
 
-export default function AvatarEditor({onClose,onSave,required=false,prompt}:{onClose:()=>void;onSave:(file:File)=>Promise<void>;required?:boolean;prompt?:string}){
+export default function AvatarEditor({onClose,onSave,required=false,prompt,onLogout}:{onClose:()=>void;onSave:(file:File)=>Promise<void>;required?:boolean;prompt?:string;onLogout?:()=>void}){
  const [image,setImage]=useState<HTMLImageElement|null>(null),[crop,setCrop]=useState<Crop>(initialCrop);
  const [error,setError]=useState(''),[busy,setBusy]=useState(false),[loading,setLoading]=useState(false),[filename,setFilename]=useState('');
  const [selectionError,setSelectionError]=useState(''),selectionErrorId=useId();
@@ -98,7 +98,7 @@ export default function AvatarEditor({onClose,onSave,required=false,prompt}:{onC
     </div><button type="button" className="text-button" disabled={busy||loading} onClick={()=>setCrop(initialCrop)}><RotateCcw size={15}/>重置裁剪</button>
    </>}
    <ErrorMessage message={error}/>
-   <div className="actions">{!required&&<button type="button" className="secondary" disabled={busy} onClick={onClose}>{prompt?'稍后设置':'取消'}</button>}<button type="button" disabled={!image||busy||loading} onClick={()=>void save()}>{busy?'正在保存…':'保存头像'}</button></div>
+   <div className="actions">{required&&onLogout&&<button type="button" className="secondary" disabled={busy||loading} onClick={onLogout}>退出登录</button>}{!required&&<button type="button" className="secondary" disabled={busy} onClick={onClose}>{prompt?'稍后设置':'取消'}</button>}<button type="button" disabled={!image||busy||loading} onClick={()=>void save()}>{busy?'正在保存…':'保存头像'}</button></div>
   </div>
  </Modal>;
 }

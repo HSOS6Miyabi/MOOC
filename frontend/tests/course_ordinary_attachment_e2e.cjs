@@ -141,7 +141,7 @@ const fixtureItem={id:'fixture-item',title:'旧版内容',chapter:'第一章',po
     }
     errorAsset=true;
     await p.goto(origin+page);
-    await attachment.getByText('暂时无法查看此文件。',{exact:true}).waitFor();
+    await attachment.getByText('暂时无法读取附件状态。',{exact:true}).waitFor();
     assert.equal(await attachment.getByRole('link').count(),0);
     assert.equal(networkDownloads.length,beforeDownload+scenarios.length+3);
     assert.equal(seen.some(x=>x.path.endsWith('/preview')),false);

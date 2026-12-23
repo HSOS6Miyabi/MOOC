@@ -27,6 +27,35 @@ function DiscussionVideo({image}:{image:Asset}){
   <AdaptiveVideo className="discussion-video" controls playsInline crossOrigin="anonymous" preload="metadata" src={image.url} codec={image.metadata?.codec}/>
  </ResizableCourseVideo>;
 }
+function DiscussionDraftFileName({name,url}:{name:string;url:string}){
+ const id=useId(),nameRef=useRef<HTMLSpanElement>(null),linkRef=useRef<HTMLAnchorElement>(null),toggleRef=useRef<HTMLButtonElement>(null);
+ const [expandedName,setExpandedName]=useState<string>(),[truncated,setTruncated]=useState(false);
+ const expanded=expandedName===name;
+ useLayoutEffect(()=>{
+  if(expanded)return;
+  const element=nameRef.current;if(!element)return;
+  let active=true;
+  const measure=()=>{
+   if(!active)return;
+   const clipped=element.scrollHeight>element.clientHeight+1;
+   if(!clipped&&document.activeElement===toggleRef.current)linkRef.current?.focus({preventScroll:true});
+   setTruncated(clipped);
+  };
+  measure();
+  const observer=typeof ResizeObserver==='undefined'?undefined:new ResizeObserver(measure);
+  observer?.observe(element);window.addEventListener('resize',measure);
+  void document.fonts?.ready.then(measure);
+  return ()=>{active=false;observer?.disconnect();window.removeEventListener('resize',measure);};
+ },[name,expanded]);
+ return <div className={'discussion-draft-name'+(expanded?' is-expanded':'')} onKeyDown={event=>{
+  if(!expanded||event.key!=='Escape'||event.defaultPrevented||event.nativeEvent.isComposing)return;
+  event.preventDefault();event.stopPropagation();setExpandedName(undefined);toggleRef.current?.focus({preventScroll:true});
+ }}>
+  <a ref={linkRef} href={url} title={name} target="_blank" rel="noreferrer"><Paperclip size={16}/><span id={id} ref={nameRef}>{name}</span></a>
+  {(truncated||expanded)&&<button ref={toggleRef} className="text-button discussion-draft-name-toggle" type="button" aria-expanded={expanded} aria-controls={id} aria-describedby={id}
+   onClick={()=>setExpandedName(expanded?undefined:name)}>{expanded?'收起完整文件名':'展开完整文件名'}</button>}
+ </div>;
+}
 function readDraft(key:string):DiscussionDraft{
  const empty={body:'',images:[],reply:null,editing:null,editBody:''};
  try{
@@ -303,7 +332,7 @@ function DiscussionThread({classId,itemId,kind='class',userId,manage=false,compo
   {compose&&<div className="comment-compose" ref={composeRef} onDragOver={e=>{if(e.dataTransfer.types.includes('Files')){e.preventDefault();e.dataTransfer.dropEffect=busy||uploading||attachmentLimit===null?'none':'copy';}}} onDrop={e=>{if(!e.dataTransfer.types.includes('Files'))return;e.preventDefault();if(!uploading)attach(Array.from(e.dataTransfer.files));}}>
    {reply&&<div className="reply-target"><UserIdentity name={reply.author_name} username={reply.author_username} assetId={reply.author_avatar_asset_id} size={24} prefix="回复 "/><button className="icon" aria-label="取消回复" disabled={busy} onClick={()=>setReply(null)}><X size={15}/></button></div>}
    <textarea ref={composerRef} aria-label="讨论内容" placeholder="有什么想和同学们讨论的？" rows={4} disabled={busy} value={body} onChange={e=>setBody(e.target.value)}/>
-   {images.length>0&&<div className="image-list discussion-attachments">{images.map((image,index)=><div className={(image.media_type==='image/avif'||image.media_type==='image/webp')?'discussion-image':image.media_type?.startsWith('video/')?'discussion-video-attachment':'discussion-file'} key={image.id} data-discussion-asset={image.id}>{(image.media_type==='image/avif'||image.media_type==='image/webp')?<img crossOrigin="anonymous" onError={event=>retryAssetMedia(event.currentTarget)} src={image.url} alt="待发布图片"/>:image.media_type?.startsWith('video/')?<><DiscussionVideo image={image}/><a href={image.url} title={image.name||'视频附件'} target="_blank" rel="noreferrer">{image.name||'视频附件'}</a></>:<a href={image.url} title={image.name||'附件'} target="_blank" rel="noreferrer"><Paperclip size={16}/><span>{image.name||'附件'}</span></a>}<button type="button" className="icon" data-discussion-remove-attached aria-label={image.name?'移除附件：'+image.name:`移除第 ${index+1} 个附件`} disabled={busy} onClick={e=>removeAttached(image.id,e.currentTarget)}><X size={14}/></button></div>)}</div>}
+   {images.length>0&&<div className="image-list discussion-attachments">{images.map((image,index)=><div className={(image.media_type==='image/avif'||image.media_type==='image/webp')?'discussion-image':image.media_type?.startsWith('video/')?'discussion-video-attachment':'discussion-file'} key={image.id} data-discussion-asset={image.id}>{(image.media_type==='image/avif'||image.media_type==='image/webp')?<img crossOrigin="anonymous" onError={event=>retryAssetMedia(event.currentTarget)} src={image.url} alt="待发布图片"/>:image.media_type?.startsWith('video/')?<><DiscussionVideo image={image}/><a href={image.url} title={image.name||'视频附件'} target="_blank" rel="noreferrer">{image.name||'视频附件'}</a></>:<DiscussionDraftFileName name={image.name||'附件'} url={image.url}/>}<button type="button" className="icon" data-discussion-remove-attached aria-label={image.name?'移除附件：'+image.name:`移除第 ${index+1} 个附件`} disabled={busy} onClick={e=>removeAttached(image.id,e.currentTarget)}><X size={14}/></button></div>)}</div>}
    {pending.length>0&&<div className="pending-images" aria-live="polite">{pending.map(item=><div className="pending-image" key={item.id} tabIndex={-1} data-discussion-pending={item.id}><div><strong>{item.file.name}</strong><small>{item.error||(item.phase==='compressing'?(item.progress>0?`正在压缩媒体文件 · ${Math.round(item.progress)}%`:'正在压缩媒体文件…'):item.phase==='checking'?`正在校验文件 · ${Math.round(item.progress)}%`:item.phase==='processing'?'正在处理附件…':`上传中 · ${Math.round(item.progress)}%`)}</small></div>{item.uploading?<progress aria-label={item.phase==='compressing'?'媒体压缩':item.phase==='checking'?'文件校验':item.phase==='processing'?'附件处理':'附件上传'} max={100} value={item.phase==='uploading'||item.phase==='checking'||(item.phase==='compressing'&&item.progress>0)?item.progress:undefined}/>:<button type="button" className="text-button" data-discussion-retry onClick={e=>retryPending(item,e.currentTarget)}>重试</button>}<button type="button" className="icon" aria-label={`移除${item.file.name}`} onClick={e=>removePending(item.id,e.currentTarget)}><X size={14}/></button></div>)}</div>}
    <p className="attachment-limit-hint muted">{attachmentLimit===null?(loading?'正在读取附件限制…':'暂时无法读取附件限制，请重新加载讨论。'):`每个附件最多 ${attachmentLimit/1024/1024} MiB，每条讨论最多 8 个附件。图片和视频将自动压缩。`}</p>
    <div className="section-actions discussion-composer-actions"><div className="actions discussion-attachment-tools"><UploadPicker buttonRef={pickerButtonRef} label="讨论附件" inputLabel="选择或拖入附件" buttonLabel="选择或拖入附件" accept="image/*,video/*,.pdf,.docx,.pptx,.xlsx,.txt,.java,.zip,.vtt" multiple compact drop={false} disabled={busy||uploading||attachmentLimit===null} onFiles={files=>attach(files,true)}/><label className="checkbox discussion-quality-option" title="仅影响图片压缩，可能增大文件体积。"><input type="checkbox" aria-label="优先保留画质" aria-describedby={qualityHintId} checked={lossless} disabled={busy||uploading} onChange={e=>setLossless(e.target.checked)}/><span>优先保留画质</span><small id={qualityHintId}>仅图片</small></label></div><button disabled={busy||loading||!initialReady||pending.length>0||(!body.trim()&&!images.length)} onClick={()=>void send()}>{busy?'正在处理…':pending.length?'等待附件上传':'发布讨论'}</button></div>
