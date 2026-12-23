@@ -147,6 +147,12 @@ function SourceFiles({block,update,disabled,historyScope}:{block:Extract<AuthorC
  const history=makeCodeHistory('author',itemKey?userId:undefined,[historyScope?.collectionId??'',itemKey,block.id],
   {files:baseline.files,entrypoint:baseline.entrypoint},'恢复本次打开该代码块时的所有文件与入口文件');
  const [selected,setSelected]=useState(0);
+ const removalScope=JSON.stringify([history.identity,userId??null]);
+ const [removal,setRemoval]=useState<{scope:string;items:{file:CourseCodeFile;index:number;restoreEntrypoint:boolean}[]}>({scope:removalScope,items:[]});
+ const removed=removal.scope===removalScope&&!disabled?removal.items:[];
+ const lastRemoved=removed.at(-1);
+ const undoBlocked=!lastRemoved||block.files.length>=MAX_CODE_FILES||block.files.some(item=>courseCodeNamesConflict(item.name,lastRemoved.file.name));
+ useEffect(()=>{setRemoval(previous=>previous.scope!==removalScope||disabled?{scope:removalScope,items:[]}:previous);},[removalScope,disabled]);
  const [nameEdit,setNameEdit]=useState<{index:number;value:string;original?:string}>();
  const [error,setError]=useState('');
  const editorId=useId(),opener=useRef<HTMLButtonElement|null>(null),tabs=useRef<HTMLDivElement>(null);
@@ -218,9 +224,18 @@ function SourceFiles({block,update,disabled,historyScope}:{block:Extract<AuthorC
  function remove(){
   if(!file||block.files.length===1||disabled)return;
   if(file.content.trim()&&!window.confirm('移除此源码文件？该文件将从当前草稿中移除。'))return;
+  const wasEntrypoint=block.entrypoint===file.name;
+  setRemoval({scope:removalScope,items:[...removed,{file:{...file},index,restoreEntrypoint:wasEntrypoint}].slice(-MAX_CODE_FILES)});
   fileIds.current.delete(file.name);
-  update({...block,files:block.files.filter((_,i)=>i!==index),entrypoint:block.entrypoint===file.name?undefined:block.entrypoint});
+  update({...block,files:block.files.filter((_,i)=>i!==index),entrypoint:wasEntrypoint?undefined:block.entrypoint});
   setSelected(Math.min(index,block.files.length-2));finishName(true);
+ }
+ function undoRemovedFile(){
+  if(disabled||undoBlocked||!lastRemoved)return;
+  const files=block.files.slice(),restoredIndex=Math.min(lastRemoved.index,files.length);
+  files.splice(restoredIndex,0,lastRemoved.file);
+  update({...block,files,entrypoint:lastRemoved.restoreEntrypoint&&!block.entrypoint?lastRemoved.file.name:block.entrypoint});
+  setSelected(restoredIndex);setRemoval({scope:removalScope,items:removed.slice(0,-1)});finishName(true);
  }
  const language=file?courseCodeSyntax(file,block.language):'plaintext';
  return <div ref={shell} className={'course-block-code'+(focused?' java-file-workspace java-editor-focus-mode':'')}
@@ -232,6 +247,7 @@ function SourceFiles({block,update,disabled,historyScope}:{block:Extract<AuthorC
    const root=shell.current;
    requestAnimationFrame(()=>{if(root?.isConnected&&!hasEditorPopup(root))setFocused(false);});
   }}>
+  {lastRemoved&&<div className="notice section-actions" role="status"><span>已移除 {lastRemoved.file.name}</span><button type="button" className="text-button" disabled={undoBlocked} onClick={undoRemovedFile}>撤销移除</button></div>}
   <div className="java-files-toolbar course-code-toolbar">
    <div className="code-tabs course-code-file-tabs" ref={tabs} role="group" aria-label="代码文件">
     {block.files.map((f,i)=><div key={editorKey(f)} className={i===index?'selected':''}>
@@ -267,7 +283,7 @@ function SourceFiles({block,update,disabled,historyScope}:{block:Extract<AuthorC
     <CodeHistoryControls config={history} value={{files:block.files,entrypoint:block.entrypoint}} disabled={disabled}
      validate={next=>next.files.length>0&&next.files.length<=MAX_CODE_FILES&&next.files.every((item,i)=>validCourseCodeFilename(item.name)&&
       !next.files.slice(0,i).some(early=>courseCodeNamesConflict(early.name,item.name)))}
-     apply={next=>{if(!disabled){const same=next.files.findIndex(item=>item.name===file?.name);setSelected(Math.max(0,same));setNameEdit(undefined);setError('');
+     apply={next=>{if(!disabled){const same=next.files.findIndex(item=>item.name===file?.name);setSelected(Math.max(0,same));setNameEdit(undefined);setError('');setRemoval({scope:removalScope,items:[]});
       update({...block,files:next.files.slice(),entrypoint:next.entrypoint});}}}/>
     {file&&<EditorPreferencesButton codeLanguage={language!=='plaintext'} canEdit={!disabled} canRename={!disabled}/>}
    </CourseCodeToolbarMore>
@@ -283,7 +299,7 @@ function SourceFiles({block,update,disabled,historyScope}:{block:Extract<AuthorC
     <button type="button" className="secondary" onClick={()=>finishName()}>取消</button>
     {error&&<small id={editorId+'-error'} className="error" role="alert">{error}</small>}
    </div>}
-   {!focused&&<label>入口文件（可选）<select value={block.entrypoint??''} disabled={disabled} onChange={e=>update({...block,entrypoint:e.currentTarget.value||undefined})}>
+   {!focused&&<label>入口文件（可选）<select value={block.entrypoint??''} disabled={disabled} onChange={e=>{setRemoval({scope:removalScope,items:removed.map(item=>({...item,restoreEntrypoint:false}))});update({...block,entrypoint:e.currentTarget.value||undefined});}}>
     <option value="">未指定</option>{block.files.map(f=><option key={editorKey(f)} value={f.name}>{f.name}</option>)}
    </select></label>}
   </div>}
