@@ -65,6 +65,18 @@
  .workspace .link,.workspace .card-action,.workspace .summary strong
 ){color:var(--workspace-theme-accent)}
 
+/* Discussion attachment cards use the same ordinary dark surface and control text as other workspace cards. */
+:root[data-theme-surface=workspace][data-theme=dark] .workspace .discussion-attachments .discussion-file{
+ background:var(--workspace-theme-surface);color:var(--workspace-theme-text);border-color:var(--workspace-theme-border);
+}
+:root[data-theme-surface=workspace][data-theme=dark] .workspace .discussion-attachments .discussion-file .icon{
+ background:var(--workspace-theme-raised);color:var(--workspace-theme-text);
+}
+:root[data-theme-surface=workspace][data-theme=dark] .workspace .discussion-attachments .discussion-file .text-button{color:var(--workspace-theme-text)}
+:root[data-theme-surface=workspace][data-theme=dark] .workspace .discussion-attachments .discussion-file :is(.icon,.text-button):is(:hover,:focus-visible){
+ background:var(--workspace-theme-active);color:var(--workspace-theme-text);
+}
+
 /* Avatar-policy feedback uses the same dark-surface error color as the file picker. */
 :root[data-theme-surface=workspace][data-theme=dark] .avatar-policy-modal .avatar-editor>p.error{
  color:#fca5a5;

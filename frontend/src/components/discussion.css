@@ -1,8 +1,12 @@
 .discussion .comment-quote{overflow-wrap:anywhere;white-space:pre-wrap;min-width:0}
 .discussion .pending-image>.text-button,.discussion .pending-image>.icon{min-width:44px;min-height:44px}.discussion .pending-image:focus-visible{outline:2px solid var(--workspace-theme-accent,#2563eb);outline-offset:2px}
 
-/* In a draft the reader must be able to distinguish the selected files before posting. */
-.discussion .comment-compose .discussion-file>a>span{display:block;overflow:visible}
+/* Draft names use the shared three-line preview; long names can be expanded without affecting the link or remove action. */
+.discussion .comment-compose .discussion-draft-name{display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0;max-width:100%;flex:1 1 auto}
+.discussion .comment-compose .discussion-draft-name>a{max-width:100%;width:100%}
+.discussion .comment-compose .discussion-draft-name.is-expanded>a>span{display:block;overflow:visible;-webkit-line-clamp:unset;user-select:text}
+.discussion .comment-compose .discussion-draft-name-toggle{min-height:44px;min-width:44px;max-width:100%;text-align:left;overflow-wrap:anywhere}
+.discussion .comment-compose .discussion-draft-name-toggle:focus-visible{outline:2px solid var(--workspace-theme-accent,#2563eb);outline-offset:2px}
 .discussion .comment-compose [data-discussion-remove-attached]{min-width:44px;min-height:44px}
 .discussion .comment-compose [data-discussion-remove-attached]:focus-visible{outline:2px solid var(--workspace-theme-accent,#2563eb);outline-offset:2px}
 
