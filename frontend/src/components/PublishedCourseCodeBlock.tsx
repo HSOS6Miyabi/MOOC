@@ -1,7 +1,7 @@
 import {lazy,Suspense,useMemo,useState} from 'react';
 import type {JavaFile} from './JavaFileWorkspace';
-import {runtimes,type Language} from './programming';
-import type {CodeEditorProps} from './CodeEditor';
+import {runtimes} from './programming';
+import {courseCodeSyntax,knownCourseCodeLanguage} from '../lib/courseBlocks';
 import {makeCodeHistory} from '../lib/codeHistory';
 import {
  courseCodeDraftKey,courseCodeModelKey,maxCourseDraftFiles,readCourseCodeDraft,
@@ -9,15 +9,6 @@ import {
 } from '../lib/courseReaderDraft';
 
 const JavaFileWorkspace=lazy(()=>import('./JavaFileWorkspace'));
-const knownLanguage=(value?:string|null):Language|undefined=>{
- const lower=value?.toLowerCase();
- return lower==='java'||lower==='kotlin'||lower==='python'?lower:undefined;
-};
-const extensionLanguage=(name:string)=>knownLanguage(Object.entries(runtimes).find(([, runtime])=>name.toLowerCase().endsWith(runtime.ext))?.[0]);
-function courseSyntax(file:JavaFile,defaultLanguage?:Language):NonNullable<CodeEditorProps['language']>{
- return file.language?knownLanguage(file.language)??'plaintext':extensionLanguage(file.name)??
-  (!file.name.includes('.')?defaultLanguage:undefined)??'plaintext';
-}
 
 type LocalWorkspaceProps={
  identity:CourseCodeIdentity;
@@ -35,8 +26,8 @@ export default function PublishedCourseCodeBlock(props:LocalWorkspaceProps){
 
 function LocalWorkspace({identity,original,language,title,entrypoint}:LocalWorkspaceProps){
  const storageKey=courseCodeDraftKey(identity);
- const defaultLanguage=knownLanguage(language);
- const courseFiles=useMemo(()=>({editorLanguage:(file:JavaFile)=>courseSyntax(file,defaultLanguage),defaultExtension:defaultLanguage?runtimes[defaultLanguage].ext:'.txt'}),[defaultLanguage]);
+ const defaultLanguage=knownCourseCodeLanguage(language);
+ const courseFiles=useMemo(()=>({editorLanguage:(file:JavaFile)=>courseCodeSyntax(file,defaultLanguage),defaultExtension:defaultLanguage?runtimes[defaultLanguage].ext:'.txt'}),[defaultLanguage]);
  const [initial]=useState(()=>{
   if(!storageKey)return {files:original.slice(),error:''};
   try{return {files:readCourseCodeDraft(window.localStorage,storageKey)??original.slice(),error:''};}

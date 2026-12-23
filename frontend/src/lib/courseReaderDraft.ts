@@ -1,4 +1,5 @@
 import type {JavaFile} from '../components/JavaFileWorkspace';
+import {courseCodeNamesConflict} from './courseBlocks.ts';
 
 const prefix='smartcourse-reader-code:v1:';
 export const maxCourseDraftFiles=32;
@@ -31,7 +32,7 @@ export function readCourseCodeDraft(storage:DraftStorage,key:string):JavaFile[]|
   if(!file||typeof file!=='object'||typeof file.name!=='string'||typeof file.content!=='string'||
     encoder.encode(file.name).byteLength>240||encoder.encode(file.content).byteLength>maxDraftFileBytes||
     !file.name.split('/').every((part:string)=>part!=='.'&&part!=='..'&&/^[\p{L}\p{N}._$-]+$/u.test(part))||
-    [...names].some(name=>name===file.name.toLowerCase()||name.startsWith(file.name.toLowerCase()+'/')||file.name.toLowerCase().startsWith(name+'/'))||('language' in file&&typeof file.language!=='string'))return null;
+    [...names].some(name=>courseCodeNamesConflict(name,file.name))||('language' in file&&typeof file.language!=='string'))return null;
   names.add(file.name.toLowerCase());files.push({name:file.name,content:file.content,...(file.language?{language:file.language}:{})});
  }
  return files;

@@ -1,4 +1,5 @@
 import {runtimes,type Language} from './programming';
+import {courseCodeNamesConflict,courseRenameKeyAllowed,courseRenameContextAllowed,renameCourseCodeFile} from '../lib/courseBlocks';
 import {memo,useCallback,useEffect,useId,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {FileCode,Maximize2,Minimize2,MoreHorizontal,Plus,X} from 'lucide-react';
 import CodeEditor,{type CodeEditorProps} from './CodeEditor';
@@ -55,7 +56,7 @@ export default memo(function JavaFileWorkspace({navigationView,history,historyDi
  const [selected,setSelected]=useState(()=>Math.max(0,files.findIndex(f=>f.name===navigationView?.selected))),[prompt,setPrompt]=useState<{kind:'new'|'rename';original:string;name:string}|null>(null),[error,setError]=useState(''),[removed,setRemoved]=useState<{file:JavaFile;index:number}[]>([]);
  const index=Math.min(selected,Math.max(0,files.length-1)),file=files[index];
  const compactCollapsed=compactCollapsedToolbar&&!active;
- const workspace=useRef<HTMLDivElement>(null),stage=useRef<HTMLDivElement>(null);
+ const workspace=useRef<HTMLDivElement>(null),stage=useRef<HTMLDivElement>(null),focusButton=useRef<HTMLButtonElement>(null);
  const [focusMode,setFocusMode]=useState(false),[focusHeight,setFocusHeight]=useState<number>();
  const hasFile=!!file,focused=focusMode&&active&&hasFile;
  useJudgeProgressFocusHost(workspace,focused);
@@ -72,8 +73,14 @@ export default memo(function JavaFileWorkspace({navigationView,history,historyDi
  useLayoutEffect(()=>{
   const root=workspace.current,content=stage.current;
   if(!focused||!root||!content)return;
-  return enterEditorFocus(root,content,focusScroll.current,setFocusHeight);
- },[focused]);
+  const release=enterEditorFocus(root,content,focusScroll.current,setFocusHeight);
+  if(!courseFiles)return release;
+  // Course readers return to the same fullscreen toggle as course authors.
+  return ()=>{
+   release();
+   requestAnimationFrame(()=>{if(root.isConnected&&!root.classList.contains('java-editor-focus-mode'))focusButton.current?.focus({preventScroll:true});});
+  };
+ },[focused,!!courseFiles]);
  function toggleFocus(){
   if(!focused&&focusDisabled)return;
   if(!focused){
@@ -94,11 +101,7 @@ export default memo(function JavaFileWorkspace({navigationView,history,historyDi
   language:syntaxLanguage,documentKey:file?.name??'',context:files,session:remote});
  const diagnostics=useCodeDiagnosticsPanel(diagnosticsState,file?.name??'',diagnosticsEnabled);
  const nameExtension=courseFiles?.defaultExtension??runtimes[language].ext;
- const fileNameKey=(name:string)=>courseFiles?name.toLowerCase():name;
- const conflicts=(first:string,second:string)=>{
-  const a=fileNameKey(first),b=fileNameKey(second);
-  return a===b||!!courseFiles&&(a.startsWith(b+'/')||b.startsWith(a+'/'));
- };
+ const conflicts=(first:string,second:string)=>courseFiles?courseCodeNamesConflict(first,second):first===second;
  const localReadOnly=readOnly||remote?.role==='reader'||!!state?.conflict;
  const groupReadOnly=historyWorkspaceLocked({readOnly,active,busy:historyDisabled,role:remote?.role,
   connecting:!!scope&&!remote,conflict:!!state?.conflict||files.some(item=>remote?.state(item.name)?.conflict)});
@@ -150,11 +153,15 @@ export default memo(function JavaFileWorkspace({navigationView,history,historyDi
  useLayoutEffect(()=>{if(readOnly||!active){setPrompt(null);setError('');}},[readOnly,active]);
  function dismiss(restore=true){setPrompt(null);setError('');setAnchorPosition(null);if(restore)opener.current?.focus({preventScroll:true});}
  function rename(original:string,name:string){
+  // Course readers share the author rename transaction, but never write author metadata.
+  const renamed=courseFiles?renameCourseCodeFile(files,original,name):undefined;
+  if(courseFiles&&(!renamed||localReadOnly||!allowRename))return;
   ids.current.set(name,docId(original));if(name!==original)ids.current.delete(original);
-  onChange(files.map(item=>item.name===original?{...item,name}:item));
+  onChange(renamed?.files??files.map(item=>item.name===original?{...item,name}:item));
  }
  function startRename(original:string,button:HTMLButtonElement){
   if(localReadOnly||!allowRename)return;
+  if(courseFiles){const i=files.findIndex(item=>item.name===original);if(i<0)return;setSelected(i);}
   opener.current=button;setAnchorPosition(null);setError('');setPrompt({kind:'rename',original,name:original});
  }
  function confirmName(){
@@ -165,6 +172,7 @@ export default memo(function JavaFileWorkspace({navigationView,history,historyDi
   if(prompt.kind==='rename'){
    if(!allowRename||!files.some(f=>f.name===prompt.original)){dismiss();return;}
    if(name!==prompt.original)rename(prompt.original,name);
+   if(courseFiles){dismiss(false);requestAnimationFrame(()=>selectedTab.current?.querySelector<HTMLButtonElement>('button')?.focus({preventScroll:true}));return;}
   }else{
    if(files.length>=limit){setError('已达到源码文件上限。');return;}
    const next=createFile?.(files,name)??{name,content:''};
@@ -239,11 +247,11 @@ export default memo(function JavaFileWorkspace({navigationView,history,historyDi
    {((active&&files.length>0)||!localReadOnly)&&<div className="code-tabs" ref={tabStrip} role="group" aria-label={courseFiles?'代码文件':language==='java'?'Java 文件':runtimes[language].name+' 文件'}>
     {active&&files.map((item,i)=><div key={docId(item.name)} ref={index===i?selectedTab:undefined} className={index===i?'selected':''}>
      <button type="button" aria-pressed={index===i} aria-keyshortcuts={!localReadOnly&&allowRename?'F2':undefined} title={item.name} onClick={()=>{setPrompt(null);setError('');setSelected(i);}}
-      onContextMenu={e=>{if(!readOnly&&allowRename&&!e.defaultPrevented){e.preventDefault();startRename(item.name,e.currentTarget);}}}
-      onKeyDown={e=>{if(e.key==='F2'&&!readOnly&&allowRename){e.preventDefault();startRename(item.name,e.currentTarget);}}}>
+      onContextMenu={e=>{if(courseFiles?courseRenameContextAllowed(e,localReadOnly||!allowRename):!readOnly&&allowRename&&!e.defaultPrevented){e.preventDefault();startRename(item.name,e.currentTarget);}}}
+      onKeyDown={e=>{if(courseFiles?courseRenameKeyAllowed(e,localReadOnly||!allowRename):e.key==='F2'&&!readOnly&&allowRename){e.preventDefault();startRename(item.name,e.currentTarget);}}}>
       <FileCode size={14} className="java-file-type-icon" aria-hidden="true"/><span>{item.name||('未命名'+runtimes[language].ext)}</span></button>
      {!localReadOnly&&allowRename&&index===i&&<button type="button" aria-label={'重命名 '+item.name} title="重命名 (F2)" aria-keyshortcuts="F2" onClick={e=>startRename(item.name,e.currentTarget)}
-      onKeyDown={e=>{if(e.key==='F2'&&!e.defaultPrevented&&!e.nativeEvent.isComposing){e.preventDefault();startRename(item.name,e.currentTarget);}}}><MoreHorizontal size={15}/></button>}
+      onKeyDown={e=>{if(courseFiles?courseRenameKeyAllowed(e,localReadOnly||!allowRename):e.key==='F2'&&!e.defaultPrevented&&!e.nativeEvent.isComposing){e.preventDefault();startRename(item.name,e.currentTarget);}}}><MoreHorizontal size={15}/></button>}
      {!readOnly&&(allowEmpty||files.length>1)&&<button type="button" aria-label={'移除'+item.name} onClick={()=>remove(i)}><X size={13}/></button>}
     </div>)}
     {!localReadOnly&&<button ref={addButton} type="button" className="java-new-file" aria-label={addLabel} title={addLabel}
@@ -258,7 +266,7 @@ export default memo(function JavaFileWorkspace({navigationView,history,historyDi
      apply={restoreFiles} validate={canRestore} disabled={groupReadOnly}/>}
     {diagnostics.button}
      {file&&<><EditorPreferencesButton codeLanguage={syntaxLanguage!=='plaintext'} canEdit={!localReadOnly} canRename={!localReadOnly&&allowRename}/>
-    <button type="button" className="secondary java-focus-toggle" disabled={focusDisabled&&!focused} onClick={toggleFocus}
+    <button ref={focusButton} type="button" className="secondary java-focus-toggle" disabled={focusDisabled&&!focused} onClick={toggleFocus}
      aria-label={focused?'退出全屏':'全屏编辑'} title={focused?'退出全屏':'全屏编辑'} aria-pressed={focused}>
      {focused?<Minimize2 size={18} aria-hidden="true"/>:<Maximize2 size={18} aria-hidden="true"/>}
      <span className="java-toolbar-button-text">{focused?'退出全屏':'全屏'}</span>

@@ -72,6 +72,37 @@ export function validCourseCodeFilename(path:string){
  return bytes(path)<=240&&path.split('/').every(part=>
   part!=='.'&&part!=='..'&&/^[\p{L}\p{N}._$-]+$/u.test(part)&&part.trim()===part);
 }
+// Course file systems are case-insensitive and cannot represent both a file
+// and a descendant at the same path. Keep author and reader checks identical.
+export function courseCodeNamesConflict(first:string,second:string){
+ const a=first.toLowerCase(),b=second.toLowerCase();
+ return a===b||a.startsWith(b+'/')||b.startsWith(a+'/');
+}
+// Shared course-only rename guards preserve normal exam and remote workspace policies.
+export function courseRenameKeyAllowed(event:{key:string;defaultPrevented:boolean;nativeEvent:{isComposing?:boolean};keyCode?:number},disabled:boolean){
+ return !disabled&&event.key==='F2'&&!event.defaultPrevented&&!event.nativeEvent.isComposing&&event.keyCode!==229;
+}
+export function courseRenameContextAllowed(event:{defaultPrevented:boolean},disabled:boolean){
+ return !disabled&&!event.defaultPrevented;
+}
+export function renameCourseCodeFile(files:readonly CourseCodeFile[],original:string,name:string,entrypoint?:string){
+ if(!validCourseCodeFilename(name)||!files.some(file=>file.name===original)||
+  files.some(file=>file.name!==original&&courseCodeNamesConflict(file.name,name)))return undefined;
+ return {files:files.map(file=>file.name===original?{...file,name}:file),
+  entrypoint:entrypoint===original?name:entrypoint};
+}
+export function knownCourseCodeLanguage(value?:string|null):'java'|'kotlin'|'python'|undefined{
+ const lower=value?.toLowerCase();
+ return lower==='java'||lower==='kotlin'||lower==='python'?lower:undefined;
+}
+export function courseCodeSyntax(file:CourseCodeFile,defaultLanguage?:string|null):'java'|'kotlin'|'python'|'plaintext'{
+ if(file.language)return knownCourseCodeLanguage(file.language)??'plaintext';
+ const name=(file.name.split('/').at(-1)??'').toLowerCase();
+ if(name.endsWith('.java'))return 'java';
+ if(name.endsWith('.kt')||name.endsWith('.kts'))return 'kotlin';
+ if(name.endsWith('.py'))return 'python';
+ return !name.includes('.')?knownCourseCodeLanguage(defaultLanguage)??'plaintext':'plaintext';
+}
 export function unusedCourseCodeName(files:readonly CourseCodeFile[]){
  const names=new Set(files.map(f=>f.name.toLowerCase()));
  let counter=1;
@@ -118,7 +149,7 @@ export function compileCourseBlocks(input:readonly AuthorCourseBlock[]):CompileR
    totalFiles+=block.files.length;
    for(const file of block.files){
     const normalized=file.name.toLowerCase();
-    if(!validCourseCodeFilename(file.name)||names.has(normalized))return fail('文件名需要是有效相对路径，且不能重复。');
+    if(!validCourseCodeFilename(file.name)||[...names].some(name=>courseCodeNamesConflict(name,normalized)))return fail('文件名需要是有效相对路径，且不能重复。');
     names.add(normalized);
     const n=bytes(file.content);
     if(n>MAX_CODE_FILE_BYTES)return fail('单个代码文件不得超过 256 KiB。');

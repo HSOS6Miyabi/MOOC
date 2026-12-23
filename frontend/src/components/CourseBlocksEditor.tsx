@@ -2,7 +2,7 @@ import {ArrowDown,ArrowUp,ChevronDown,ChevronRight,FileCode,FileText,GripVertica
 import {lazy,Suspense,useContext,useEffect,useId,useLayoutEffect,useRef,useState,type ComponentType,type ReactNode} from 'react';
 import {upload,type Asset} from '../lib/api';
 import type {CourseDraftAttachments} from '../lib/courseDraftAttachments';
-import {BLOCK_LABEL,COURSE_ATTACHMENT_ACCEPT,COURSE_BLOCK_KINDS,isCourseAttachmentMedia,isCourseAttachmentName,MAX_CODE_FILES,MAX_COURSE_BLOCKS,makeCourseBlock,moveCourseBlock,unusedCourseCodeName,validCourseCodeFilename,
+import {BLOCK_LABEL,COURSE_ATTACHMENT_ACCEPT,COURSE_BLOCK_KINDS,isCourseAttachmentMedia,isCourseAttachmentName,MAX_CODE_FILES,MAX_COURSE_BLOCKS,makeCourseBlock,moveCourseBlock,unusedCourseCodeName,validCourseCodeFilename,courseCodeNamesConflict,courseCodeSyntax,courseRenameKeyAllowed,courseRenameContextAllowed,renameCourseCodeFile,
  type AuthorCourseBlock,type CourseCodeFile} from '../lib/courseBlocks';
 import CodeEditor from './CodeEditor';
 import {enterEditorFocus,focusEditorText,hasEditorPopup} from './editorFocusMode';
@@ -147,7 +147,7 @@ function SourceFiles({block,update,disabled,historyScope}:{block:Extract<AuthorC
  const history=makeCodeHistory('author',itemKey?userId:undefined,[historyScope?.collectionId??'',itemKey,block.id],
   {files:baseline.files,entrypoint:baseline.entrypoint},'恢复本次打开该代码块时的所有文件与入口文件');
  const [selected,setSelected]=useState(0);
- const [nameEdit,setNameEdit]=useState<{index:number;value:string}>();
+ const [nameEdit,setNameEdit]=useState<{index:number;value:string;original?:string}>();
  const [error,setError]=useState('');
  const editorId=useId(),opener=useRef<HTMLButtonElement|null>(null),tabs=useRef<HTMLDivElement>(null);
  const fileIds=useRef(new Map<string,string>());
@@ -186,7 +186,7 @@ function SourceFiles({block,update,disabled,historyScope}:{block:Extract<AuthorC
  };
  function beginName(edit:{index:number;value:string},button:HTMLButtonElement){
   if(disabled)return;
-  opener.current=button;setNameEdit(edit);setError('');
+  opener.current=button;setNameEdit({...edit,original:edit.index>=0?block.files[edit.index]?.name:undefined});setError('');
  }
  function finishName(focusSelected=false){
   const original=opener.current;opener.current=null;setNameEdit(undefined);setError('');
@@ -198,7 +198,7 @@ function SourceFiles({block,update,disabled,historyScope}:{block:Extract<AuthorC
  function rename(){
   if(!nameEdit||disabled)return;
   const name=nameEdit.value.trim();
-  if(!validCourseCodeFilename(name)||block.files.some((f,i)=>i!==nameEdit.index&&f.name.toLowerCase()===name.toLowerCase())){
+  if(!validCourseCodeFilename(name)||block.files.some((f,i)=>i!==nameEdit.index&&courseCodeNamesConflict(f.name,name))){
    setError('请输入有效且不重复的相对文件名。');return;
   }
   if(nameEdit.index<0){
@@ -206,10 +206,13 @@ function SourceFiles({block,update,disabled,historyScope}:{block:Extract<AuthorC
    setSelected(block.files.length);update({...block,files:[...block.files,{name,content:''}]});
    finishName(true);return;
   }
-  const prior=block.files[nameEdit.index];if(!prior)return;
+  const prior=block.files[nameEdit.index];
+  if(!prior||prior.name!==nameEdit.original){setError('文件已变化，请重新选择。');return;}
+  const renamed=renameCourseCodeFile(block.files,prior.name,name,block.entrypoint);
+  if(!renamed){setError('请输入有效且不重复的相对文件名。');return;}
   const key=editorKey(prior);
   fileIds.current.delete(prior.name);fileIds.current.set(name,key);
-  update({...block,files:block.files.map((f,i)=>i===nameEdit.index?{...f,name}:f),entrypoint:block.entrypoint===prior.name?name:block.entrypoint});
+  update({...block,...renamed});
   finishName(true);
  }
  function remove(){
@@ -219,8 +222,7 @@ function SourceFiles({block,update,disabled,historyScope}:{block:Extract<AuthorC
   update({...block,files:block.files.filter((_,i)=>i!==index),entrypoint:block.entrypoint===file.name?undefined:block.entrypoint});
   setSelected(Math.min(index,block.files.length-2));finishName(true);
  }
- const extension=file?.name.split('.').pop()?.toLowerCase();
- const language=extension==='java'?'java':extension==='kt'||extension==='kts'?'kotlin':extension==='py'?'python':'plaintext';
+ const language=file?courseCodeSyntax(file,block.language):'plaintext';
  return <div ref={shell} className={'course-block-code'+(focused?' java-file-workspace java-editor-focus-mode':'')}
   role={focused?'dialog':undefined} aria-modal={focused||undefined} aria-label={focused?'代码编辑器全屏模式':undefined}
   onKeyDownCapture={event=>{
@@ -233,14 +235,15 @@ function SourceFiles({block,update,disabled,historyScope}:{block:Extract<AuthorC
   <div className="java-files-toolbar course-code-toolbar">
    <div className="code-tabs course-code-file-tabs" ref={tabs} role="group" aria-label="代码文件">
     {block.files.map((f,i)=><div key={editorKey(f)} className={i===index?'selected':''}>
-     <button type="button" aria-pressed={i===index} title={f.name} disabled={disabled}
+     <button type="button" aria-pressed={i===index} aria-keyshortcuts={!disabled?'F2':undefined} title={f.name} disabled={disabled}
       onClick={()=>{setSelected(i);setNameEdit(undefined);setError('');}}
-      onKeyDown={e=>{if(e.key==='F2'&&!e.nativeEvent.isComposing&&!disabled){e.preventDefault();setSelected(i);beginName({index:i,value:f.name},e.currentTarget);}}}
-      onContextMenu={e=>{if(!disabled&&!e.defaultPrevented){e.preventDefault();setSelected(i);beginName({index:i,value:f.name},e.currentTarget);}}}>
+      onKeyDown={e=>{if(courseRenameKeyAllowed(e,disabled)){e.preventDefault();setSelected(i);beginName({index:i,value:f.name},e.currentTarget);}}}
+      onContextMenu={e=>{if(courseRenameContextAllowed(e,disabled)){e.preventDefault();setSelected(i);beginName({index:i,value:f.name},e.currentTarget);}}}>
       <FileCode size={14} className="java-file-type-icon" aria-hidden="true"/><span>{f.name}</span>
      </button>
      {i===index&&!disabled&&<button type="button" aria-label={'重命名 '+f.name} title="重命名 (F2)"
-      onClick={e=>beginName({index:i,value:f.name},e.currentTarget)}><MoreHorizontal size={15} aria-hidden="true"/></button>}
+      onClick={e=>beginName({index:i,value:f.name},e.currentTarget)} aria-keyshortcuts="F2"
+      onKeyDown={e=>{if(courseRenameKeyAllowed(e,disabled)){e.preventDefault();beginName({index:i,value:f.name},e.currentTarget);}}}><MoreHorizontal size={15} aria-hidden="true"/></button>}
      {i===index&&!disabled&&block.files.length>1&&<button type="button" aria-label={'移除 '+f.name} title="移除文件" onClick={remove}>
       <X size={14} aria-hidden="true"/></button>}
     </div>)}
@@ -263,7 +266,7 @@ function SourceFiles({block,update,disabled,historyScope}:{block:Extract<AuthorC
    <CourseCodeToolbarMore>
     <CodeHistoryControls config={history} value={{files:block.files,entrypoint:block.entrypoint}} disabled={disabled}
      validate={next=>next.files.length>0&&next.files.length<=MAX_CODE_FILES&&next.files.every((item,i)=>validCourseCodeFilename(item.name)&&
-      !next.files.slice(0,i).some(early=>early.name.toLowerCase()===item.name.toLowerCase()))}
+      !next.files.slice(0,i).some(early=>courseCodeNamesConflict(early.name,item.name)))}
      apply={next=>{if(!disabled){const same=next.files.findIndex(item=>item.name===file?.name);setSelected(Math.max(0,same));setNameEdit(undefined);setError('');
       update({...block,files:next.files.slice(),entrypoint:next.entrypoint});}}}/>
     {file&&<EditorPreferencesButton codeLanguage={language!=='plaintext'} canEdit={!disabled} canRename={!disabled}/>}
