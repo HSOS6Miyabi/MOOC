@@ -6,6 +6,8 @@ const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {chromium}=require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE||'playwright');
 const root=path.resolve(__dirname,'..');
 const fixtures=process.env.SC_PPT_PRESENTATION_FIXTURES;
+// Explicit additional local PDF-only gate; default CI still requires real Office conversions.
+const directOnly=process.env.SC_PPT_DIRECT_ONLY==='1';
 const artifacts=process.env.SC_PPT_PRESENTATION_SCREENSHOTS;
 const media=[
  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
@@ -81,14 +83,14 @@ async function testSize(browser,origin,width,plain){
    return route.continue();
   });
   if(fallback)await page.addInitScript(()=>Object.defineProperty(document,'fullscreenEnabled',{configurable:true,value:false}));
-  await page.goto(origin+'/tests/powerpoint_presentation_fixture.html');
+  await page.goto(origin+'/tests/powerpoint_presentation_fixture.html'+(directOnly?'?direct-only':''));
   const block=n=>page.locator('[data-block-id="document-'+n+'"]');
   const [pptx,legacy,pdf]=[block(1),block(2),block(3)];
   const view=plain?pdf:width===390?legacy:pptx;
-  await Promise.all([pptx,legacy,pdf].map(getPageCount));
+  await Promise.all((directOnly?[pdf]:[pptx,legacy,pdf]).map(getPageCount));
   await block(7).getByText('文档预览加载失败，请稍后重试。').waitFor();
-  assert.equal(await page.getByRole('button',{name:'放映',exact:true}).count(),3);
-  for(const n of [4,5,6,7])assert.equal(await block(n).getByRole('button',{name:'放映',exact:true}).count(),0);
+  assert.equal(await page.getByRole('button',{name:'放映',exact:true}).count(),directOnly?1:3);
+  for(const n of directOnly?[7]:[4,5,6,7])assert.equal(await block(n).getByRole('button',{name:'放映',exact:true}).count(),0);
   assert.equal(await page.getByRole('link',{name:'打开原文件',exact:true}).count(),0,'preview-only reader cannot download original');
   const zoom=view.getByRole('combobox',{name:'文档缩放'});
   const input=view.getByRole('spinbutton',{name:'文档页码'});
@@ -278,20 +280,22 @@ async function testSize(browser,origin,width,plain){
 }
 
 (async()=>{
- if(!fixtures)throw Error('Set SC_PPT_PRESENTATION_FIXTURES to the directory created by make_powerpoint_presentation_fixture.py');
+ if(!fixtures&&!directOnly)throw Error('Set SC_PPT_PRESENTATION_FIXTURES to the directory created by make_powerpoint_presentation_fixture.py');
+ if(directOnly)console.log('DIRECT PDF ONLY: Office conversion scenarios omitted; this is not the full presentation gate.');
  if(artifacts)fs.mkdirSync(artifacts,{recursive:true});
- const pdf=fs.readFileSync(path.join(fixtures,'sc-slides.pdf'));
- const legacyPdf=fs.readFileSync(path.join(fixtures,'legacy-pdf/sc-slides.pdf'));
+ const pdf=directOnly?undefined:fs.readFileSync(path.join(fixtures,'sc-slides.pdf'));
+ const legacyPdf=directOnly?undefined:fs.readFileSync(path.join(fixtures,'legacy-pdf/sc-slides.pdf'));
  const plainPdf=plainPdfFixture();
  const {createServer}=await import('vite'),{default:react}=await import('@vitejs/plugin-react');
  const cacheDir=fs.mkdtempSync(path.join(os.tmpdir(),'sc-powerpoint-browser-'));
- let originalRequests=0;
+ let originalRequests=0,unexpectedOfficeRequests=0;
  const mock={name:'converted-office-fixture',configureServer(vite){
   vite.middlewares.use((req,res,next)=>{
    const url=new URL(req.url,'http://127.0.0.1'),match=/^\/api\/v1\/assets\/([^/]+)(?:\/(metadata|preview))?$/.exec(url.pathname);
    if(!match)return next();
    const index=media.findIndex((_,i)=>match[1]===id(i+1));
    if(index<0){res.writeHead(404);return res.end();}
+    if(directOnly&&index!==2&&index!==6){unexpectedOfficeRequests++;res.writeHead(404);return res.end();}
    if(match[2]==='metadata'){
     res.writeHead(200,{'content-type':'application/json'});
     return res.end(JSON.stringify({id:match[1],state:'ready',media_type:media[index],preview_ready:index!==4,metadata:{}}));
@@ -308,8 +312,8 @@ async function testSize(browser,origin,width,plain){
   await vite.listen();
   browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH});
   const origin='http://127.0.0.1:'+vite.httpServer.address().port;
-  for(const plain of [false,true])for(const width of [1440,390,320])await testSize(browser,origin,width,plain);
-  for(const plain of [false,true]){
+  for(const plain of directOnly?[true]:[false,true])for(const width of [1440,390,320])await testSize(browser,origin,width,plain);
+  for(const plain of directOnly?[true]:[false,true]){
    const page=await browser.newPage({viewport:{width:900,height:800}});
    try{
     const asset=id(plain?3:1);
@@ -327,6 +331,7 @@ async function testSize(browser,origin,width,plain){
    }finally{await page.close();}
   }
   assert.equal(originalRequests,0);
+   if(directOnly)assert.equal(unexpectedOfficeRequests,0,'PDF-only gate must not request Office metadata or preview bytes');
   console.log('PASS legacy learning document, previously allowed original link unchanged, and revocation exits; no original bytes requested');
  }finally{await browser?.close();await vite.close();fs.rmSync(cacheDir,{recursive:true,force:true});}
 })().catch(error=>{console.error(error);process.exitCode=1;});

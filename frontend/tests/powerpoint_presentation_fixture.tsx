@@ -23,7 +23,7 @@ function Fixture(){
   {allowed&&(query.has('legacy')?<LearningContent trackProgress={false} allowDownload={query.has('download')} classId="synthetic-class"
    course={{id:'legacy-ppt',kind:'document',title:legacyPDF?'旧课程正文 PDF':'旧课程正文 PPTX',chapter:'',description:'',position:1,
     asset_id:id(legacyPDF?3:1),subtitle_asset_id:null,revision:1,content_revision:1,reading_seconds:20,completion_ratio:.9,body_markdown:'',body_html:''}}/>:
-   <PublishedCourseReader blocks={blocks} courseId="converted-slides" contentRevision={1} allowDownload={query.has('download')}/>)}
+   <PublishedCourseReader blocks={query.has('direct-only')?blocks.filter(block=>block.id==='document-3'||block.id==='document-7'):blocks} courseId="converted-slides" contentRevision={1} allowDownload={query.has('download')}/>)}
  </section></main>;
 }
 createRoot(document.getElementById('root')!).render(<Fixture/>);
