@@ -137,8 +137,10 @@ export default memo(function MobileCodeEditor({positions,semantic,filename,comma
     const below=space.bottom-list.bottom-2*gap,above=list.top-space.top-2*gap;
     const vertical=below>=above?'top':'bottom';
     const height=Math.max(0,Math.min(240,Math.max(below,above)));
+    // This independent pane owns keyboard page markers. Browser scroll anchoring
+    // must not move them when the hint or resolved provider content changes height.
     return {class:'cm-mobile-completion-doc',style:vertical+':calc(100% + '+gap+'px);left:'+
-     (left-list.left)+'px;width:'+width+'px;max-width:'+width+'px;max-height:'+height+'px'};
+     (left-list.left)+'px;width:'+width+'px;max-width:'+width+'px;max-height:'+height+'px;overflow-anchor:none'};
    },
    override:[async (ctx:CompletionContext)=>{
    if(ctx.state.readOnly||ctx.view?.composing)return null;

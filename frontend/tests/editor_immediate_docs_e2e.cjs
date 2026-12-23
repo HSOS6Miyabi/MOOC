@@ -198,6 +198,33 @@ async function mobileSelectedDetails(browser,base,artifacts){
     if(returnedInitial.scroll!==starting.scroll)
      console.log('documentation initial page return '+JSON.stringify({starting,down,beforeUp,returned:returnedInitial}));
     assert.equal(returnedInitial.scroll,starting.scroll,'keyboard must be able to return through the document');
+    // Reproduce a real Chromium scroll-anchor shift: while the selected documentation
+    // is paged down, an asynchronously sized element above it becomes 22px taller.
+    // Never write scrollTop to manufacture the offset; the browser owns anchoring.
+    const anchorStart=await scrollSample();
+    await page.keyboard.press('Alt+PageDown');
+    const anchorDown=await scrollSample();
+    assert(anchorDown.scroll>anchorStart.scroll);
+    const anchorGrowth=await info.evaluate(async el=>{
+     const body=el.querySelector('[data-completion-documentation]');
+     const marker=document.createElement('div');
+     marker.dataset.syntheticDocGrowth='';
+     Object.assign(marker.style,{display:'block',height:'22px',padding:'0',margin:'0',border:'0',flex:'none'});
+     // Give Chromium a settled frame at the paged offset before changing layout.
+     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+     const before={scroll:el.scrollTop,max:el.scrollHeight,client:el.clientHeight};
+     body.before(marker);
+     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+     return {before,after:{scroll:el.scrollTop,max:el.scrollHeight,client:el.clientHeight}};
+    });
+    assert.equal(anchorGrowth.after.max-anchorGrowth.before.max,22,'synthetic content genuinely grew by 22 pixels');
+    assert.equal(anchorGrowth.after.client,anchorGrowth.before.client,'the content grew, not the viewport');
+    await page.keyboard.press('Alt+PageUp');
+    const anchorReturned=await scrollSample();
+    console.log('documentation content growth '+JSON.stringify({anchorStart,anchorDown,anchorGrowth,anchorReturned}));
+    assert.equal(anchorReturned.scroll,anchorStart.scroll,'asynchronous documentation growth must not displace the keyboard page marker');
+    await info.evaluate(el=>el.querySelector('[data-synthetic-doc-growth]').remove());
+
     // CodeMirror can remeasure the available popup height after a keypress (font or parent layout).
     // Stabilize the two sizes in a synthetic browser so the return target remains deterministic.
     const pane=await info.evaluate(el=>{
