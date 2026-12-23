@@ -81,7 +81,10 @@ function PresentationSlide({pdf,page}:{pdf:PDFDocumentProxy;page:number}){
    style={displaySize}/>
   {!failed&&(!frame||frame.page!==page)&&<p role="status" className={frame?'sc-ppt-pending-caption':undefined}>正在加载第 {page} 张幻灯片…</p>}
   {failed&&<div role="alert">第 {page} 张幻灯片加载失败。
-   <button type="button" onClick={()=>tryAgain(value=>value+1)}>重新加载</button>
+   <button type="button" onClick={event=>{
+    event.currentTarget.closest<HTMLElement>('.sc-ppt-surface')?.focus({preventScroll:true});
+    tryAgain(value=>value+1);
+   }}>重新加载</button>
   </div>}
  </div>;
 }
@@ -194,7 +197,8 @@ function PowerPointPresentation({pdf,getPage,onReturn}:PdfPresentationState){
   if(event.nativeEvent.isComposing||event.altKey||event.ctrlKey||event.metaKey)return;
   if(event.key==='Tab'){
    // Native fullscreen/dialog Tab can leave the document at an end of the control row.
-   const buttons=surface.current?.querySelectorAll<HTMLButtonElement>('.sc-ppt-controls button:not(:disabled)');
+   const buttons=surface.current&&Array.from(surface.current.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'))
+    .filter(button=>button.getClientRects().length>0&&getComputedStyle(button).visibility!=='hidden');
    if(!buttons?.length)return;
    const first=buttons[0],last=buttons[buttons.length-1],focused=document.activeElement;
    if(event.shiftKey&&(focused===first||focused===surface.current))last.focus({preventScroll:true});
