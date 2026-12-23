@@ -4,15 +4,93 @@ const {chromium}=require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE||'playwright
 const classId='class-a',course={id:'fixture-course-retry',name:'合成课程集',kind:'course',owner_id:'local-teacher',description:'',published:true,allow_download:false};
 const resource={...course,id:'fixture-files-retry',name:'合成资料集',kind:'resource'};
 const item={id:'lesson-for-retry',title:'成功后读取的合成章节',chapter:'第一章',type:'document',kind:'content',position:1,revision:1,content_revision:1,reading_seconds:60,completion_ratio:.9,description:'',asset_id:null,body_markdown:'合成测试，不执行任何代码'};
+
+const classroomId='fixture-class',ownershipLabel='课程专属 · 随教学班回收',sharedLabel='共享集合';
+const exclusive={id:'fixture-exclusive',name:'合成专属课程',kind:'course',description:'仅当前合成班',published:true,owner_id:'fixture-owner',exclusive_class_id:classroomId,allow_download:true};
+const shared={...exclusive,id:'fixture-shared',name:'合成共享课程',exclusive_class_id:null};
+const files={...shared,id:'fixture-shared-resource',name:'合成共享资料',kind:'resource'};
+const assetId='00000000-0000-4000-8000-000000000101';
+const publishedItem={...item,id:'fixture-merged-lesson',title:'合成专属章节',blocks:[
+ {id:'intro',kind:'markdown',markdown:'仅合成章节正文'},
+ {id:'attachment',kind:'attachment',title:'课程普通附件',asset_id:assetId}
+]};
+async function collectionPresentation(browser,origin,width,theme){
+ const mobile=width<500,ctx=await browser.newContext({viewport:{width,height:900},isMobile:mobile,hasTouch:mobile,colorScheme:theme,serviceWorkers:'block'});
+ const page=await ctx.newPage(),reads=[],mutations=[],unexpected=[],errors=[];
+ page.on('pageerror',e=>errors.push(e.message));
+ try{
+  await ctx.routeWebSocket('**/*',ws=>{
+   const url=new URL(ws.url());
+   if(!['127.0.0.1','localhost','[::1]'].includes(url.hostname))unexpected.push('off-origin websocket');
+   ws.close(); // Even Vite's local WebSocket cannot connect in this fixture.
+  });
+  await page.route('**/*',route=>{
+   const req=route.request(),u=new URL(req.url()),p=u.pathname,j=json=>route.fulfill({json});
+   if(u.origin!==origin){unexpected.push('off-origin');return route.abort();}
+   if(!p.startsWith('/api/v1/'))return route.continue();
+   if(req.method()!=='GET'){mutations.push(req.method());return route.abort();}
+   if(p==='/api/v1/classes/'+classroomId+'/features')return j({modules:[{id:'content',enabled:true}]});
+   if(p==='/api/v1/classes/'+classroomId)return j({id:classroomId,name:'合成课堂',description:'',archived:false,owner_id:'fixture-owner',my_role:'teacher'});
+   if(p==='/api/v1/classes/'+classroomId+'/collections')return j({items:[exclusive,shared,files]});
+   if(p==='/api/v1/collections')return j({items:[shared,files]});
+   if(p==='/api/v1/assets/'+assetId+'/metadata')return j({id:assetId,name:'合成原始说明.txt',state:'ready',media_type:'text/plain',size:23,metadata:{}});
+   const m=/^\/api\/v1\/collections\/(fixture-exclusive|fixture-shared|fixture-shared-resource)\/items$/.exec(p);
+   if(m){
+    assert.equal(u.searchParams.get('class_id'),classroomId,'collection scope unchanged');
+    reads.push({id:m[1],item:u.searchParams.get('item_id')});
+    return j({items:m[1]===exclusive.id?[publishedItem]:[]});
+   }
+   unexpected.push(p);return route.fulfill({status:404,json:{error:'route not in synthetic scope'}});
+  });
+  await page.goto(origin+'/tests/classroom_theme_mock.html?theme='+theme);
+  const dedicatedCard=page.locator('button.class-card').filter({hasText:exclusive.name});
+  await dedicatedCard.getByText(ownershipLabel,{exact:true}).waitFor();
+  const sharedCard=page.locator('button.class-card').filter({hasText:shared.name});
+  await sharedCard.getByText(sharedLabel,{exact:true}).waitFor();
+  assert.equal(reads.length,0,'teacher collection overview does not automatically enter');
+  const create=page.getByRole('heading',{name:'创建课程专属集合',exact:true}),link=page.getByRole('heading',{name:'关联共享集合',exact:true});
+  const [cardAt,createAt,linkAt]=await Promise.all([dedicatedCard.boundingBox(),create.boundingBox(),link.boundingBox()]);
+  assert(cardAt&&createAt&&linkAt&&cardAt.y+cardAt.height<=createAt.y&&createAt.y<linkAt.y);
+  assert(await page.getByRole('button',{name:'创建专属集合',exact:true}).isDisabled(),'empty synthetic author form is not submitted');
+  const integrate=page.getByRole('button',{name:'整合显示课程集',exact:true});
+  await integrate.focus();await page.keyboard.press('Enter');
+  assert.equal(await integrate.getAttribute('aria-pressed'),'true');
+  const e=page.getByRole('region',{name:exclusive.name,exact:true}),s=page.getByRole('region',{name:shared.name,exact:true});
+  const chapter=e.getByRole('button',{name:/合成专属章节/});
+  await chapter.waitFor();await s.getByText('暂无课程章节',{exact:true}).waitFor();
+  assert.equal(await page.getByRole('region',{name:files.name,exact:true}).count(),0,'resource groups stay separate cards');
+  await page.getByRole('button',{name:/合成共享资料.*查看资料集/}).waitFor();
+  assert.deepEqual(reads.map(r=>r.id).sort(),[exclusive.id,shared.id].sort());
+  assert.equal(await e.getByText(ownershipLabel,{exact:true}).isVisible(),true,'integrated dedicated group must retain ownership meaning');
+  assert.equal(await s.getByText(sharedLabel,{exact:true}).isVisible(),true,'integrated shared group must retain ownership meaning');
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'collection ownership text must fit viewport');
+  const artifacts=process.env.SMARTCOURSE_COLLECTION_ARTIFACT_DIR;
+  if(artifacts){fs.mkdirSync(artifacts,{recursive:true});await page.getByRole('region',{name:'课程与资料集合'}).screenshot({path:path.join(artifacts,'integrated-'+width+'-'+theme+'.png')});}
+  await chapter.focus();await page.keyboard.press('Enter');
+  const attachment=page.locator('[data-course-block="attachment"]');
+  const download=attachment.getByRole('link',{name:'下载附件：合成原始说明.txt（第 2 个内容块）',exact:true});
+  await download.waitFor();assert.equal(await download.getAttribute('href'),'/api/v1/assets/'+assetId+'?proxy=1');
+  assert.equal(await attachment.locator('iframe,video,audio,embed,img').count(),0,'ordinary attachment stays download-only');
+  assert(reads.some(r=>r.id===exclusive.id&&r.item===publishedItem.id),'ordinary reader kept class and item scope');
+  await page.getByRole('button',{name:/全部集合/}).press('Enter');
+  await e.getByText(ownershipLabel,{exact:true}).waitFor();
+  assert.equal(await integrate.getAttribute('aria-pressed'),'true','explicit return retains integrated presentation');
+  assert(await e.getByRole('button',{name:'进入课程集 '+exclusive.name}).evaluate(el=>document.activeElement===el),'keyboard return restores the same collection entry');
+  assert.deepEqual(mutations,[]);assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
+  console.log('PASS teacher',width,theme,'ownership in list and integrated view, separate creation and sharing, read-only ordinary attachment, restored collection focus');
+ }finally{await ctx.close();}
+}
+
 (async()=>{
  const {createServer}=await import('vite'),{default:react}=await import('@vitejs/plugin-react');
  const root=path.resolve(__dirname,'..'),deps=fs.realpathSync(path.join(root,'node_modules')),cacheDir=fs.mkdtempSync(path.join(os.tmpdir(),'sc-classroom-items-retry-'));
  const port=await new Promise((resolve,reject)=>{const server=net.createServer();server.on('error',reject);server.listen(0,'127.0.0.1',()=>{const p=server.address().port;server.close(error=>error?reject(error):resolve(p));});});
- const vite=await createServer({configFile:false,root,cacheDir,plugins:[react()],optimizeDeps:{entries:['tests/classroom_items_retry_fixture.html']},server:{host:'127.0.0.1',port,strictPort:true,hmr:false,fs:{allow:[root,deps]}}});
+ const vite=await createServer({configFile:false,root,cacheDir,plugins:[react()],optimizeDeps:{entries:['tests/classroom_items_retry_fixture.html','tests/classroom_theme_mock.html']},server:{host:'127.0.0.1',port,strictPort:true,hmr:false,fs:{allow:[root,deps]}}});
  let browser;
  try{
   await vite.listen();const origin='http://127.0.0.1:'+vite.httpServer.address().port;
   browser=await chromium.launch({headless:true,executablePath:process.env.SMARTCOURSE_CHROMIUM||process.env.SMARTCOURSE_CHROMIUM_EXECUTABLE,args:['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1','--no-proxy-server']});
+  for(const width of [320,390,1440])for(const theme of ['light','dark'])await collectionPresentation(browser,origin,width,theme);
   const missing=[];
   for(const [width,denied] of [[320,false],[390,false],[1440,false],[390,true]]){
    const touch=width<500,ctx=await browser.newContext({viewport:{width,height:820},hasTouch:touch,isMobile:touch,serviceWorkers:'block'});

@@ -10,11 +10,16 @@ const {variants,actualAttempt,goToEntry,fixturePlugin}=require('./code_editor_vi
 // replies. A local run may supply the same fields from an actual JDK helper
 // result. Neither fixture executes student code or visits a live classroom.
 const fixture=process.env.SMARTCOURSE_REAL_JAVA_DOCS_FIXTURE?JSON.parse(fs.readFileSync(process.env.SMARTCOURSE_REAL_JAVA_DOCS_FIXTURE,'utf8')):[
- {label:'arraycopy',kind:2,detail:'arraycopy (java.lang.Object,int,java.lang.Object,int,int)void',documentation:'Synthetic provider array documentation.'},
+ {label:'arraycopy',kind:2,detail:'arraycopy (java.lang.Object,int,java.lang.Object,int,int)void',documentation:
+  'Synthetic provider array documentation. '+Array.from({length:24},(_,i)=>'Synthetic arraycopy paragraph '+(i+1)+': independently check selected documentation text.').join('\n')},
  {label:'clearProperty',kind:2,detail:'clearProperty (java.lang.String)java.lang.String',documentation:'Synthetic provider property documentation.'},
  {label:'err',kind:5,detail:'err java.io.PrintStream',documentation:''},
 ];
 const items=fixture.map((item,i)=>({...item,token:'selected-doc-'+i}));
+const tidyText=value=>value.replace(/\s+/g,' ').trim();
+// The actual provider fixture includes inline Javadoc code notation; the UI
+// should show the text inside <code>, not raw {@code ...} markup.
+const expectedDoc=item=>tidyText(item.documentation.replace(/\{@code\s+([^{}]+)\}/g,'$1'));
 const details=(page)=>page.locator('.suggest-details-container .suggest-details').filter({visible:true});
 const preference='smartcourse.editor.display.v1';
 
@@ -68,25 +73,25 @@ async function immediateSelectedDetails(browser,base,artifacts){
     await details(page).filter({hasText:items[1].detail}).waitFor({timeout:3000});
     const second=await awaitPending(items[1].token);
     second.reply();
-    await details(page).filter({hasText:items[1].documentation}).waitFor({timeout:5000});
+    await details(page).filter({hasText:expectedDoc(items[1])}).waitFor({timeout:5000});
     // The canceled first result deliberately arrives after the active one.
     first.reply();await page.waitForTimeout(150);
-    assert((await details(page).innerText()).includes(items[1].documentation));
-    assert(!(await details(page).innerText()).includes(items[0].documentation));
+    assert(tidyText(await details(page).innerText()).includes(expectedDoc(items[1])));
+    assert(!tidyText(await details(page).innerText()).includes(expectedDoc(items[0])));
     assert.equal(pending.filter(p=>p.token===items[1].token).length,1,'do not duplicate provider requests');
     if(artifacts)await page.screenshot({path:path.join(artifacts,'immediate-selected-document.png'),animations:'disabled'});
     if(items[2]&&!items[2].documentation){
      await page.keyboard.press('ArrowDown');await active.filter({hasText:items[2].label}).waitFor();
      await details(page).filter({hasText:items[2].detail}).waitFor({timeout:3000});
      const third=await awaitPending(items[2].token);third.reply();await page.waitForTimeout(150);
-     assert(!(await details(page).innerText()).includes(items[1].documentation),'no previous or invented docs for a provider row without documentation');
+     assert(!tidyText(await details(page).innerText()).includes(expectedDoc(items[1])),'no previous or invented docs for a provider row without documentation');
     }
     // Preserve Monaco's ordinary pointer selection/acceptance, rather than
     // intercepting row clicks for the documentation panel.
     await list.locator('.monaco-list-row').filter({hasText:items[1].label}).click();
     await list.waitFor({state:'hidden'});await page.locator('.view-line').filter({hasText:'System.'+items[1].label}).first().waitFor();
    }else{
-    first.reply();await details(page).filter({hasText:items[0].documentation}).waitFor({timeout:5000});
+    first.reply();await details(page).filter({hasText:expectedDoc(items[0])}).waitFor({timeout:5000});
    }
    if(mode==='manual')await page.keyboard.press('Escape');await list.waitFor({state:'hidden'});
    assert.equal(await details(page).count(),0);
@@ -153,13 +158,27 @@ async function mobileSelectedDetails(browser,base,artifacts){
     await row.filter({hasText:items[1].label}).waitFor();
     await info.filter({hasText:items[1].detail}).waitFor({timeout:3000});
     const second=await awaitPending(items[1].token);
-    second.reply();await info.filter({hasText:items[1].documentation}).waitFor({timeout:5000});
+    second.reply();await info.filter({hasText:expectedDoc(items[1])}).waitFor({timeout:5000});
     first.reply();await page.waitForTimeout(150);
-    assert((await info.innerText()).includes(items[1].documentation));
-    assert(!(await info.innerText()).includes(items[0].documentation));
+    assert(tidyText(await info.innerText()).includes(expectedDoc(items[1])));
+    assert(!tidyText(await info.innerText()).includes(expectedDoc(items[0])));
     assert.equal(pending.filter(p=>p.token===items[1].token).length,1);
    }else{
-    first.reply();await info.filter({hasText:items[0].documentation}).waitFor({timeout:5000});
+    first.reply();await info.filter({hasText:expectedDoc(items[0])}).waitFor({timeout:5000});
+   }
+   if(mode==='manual'){
+    const starting=await info.evaluate(e=>({scroll:e.scrollTop,client:e.clientHeight,max:e.scrollHeight}));
+    assert(starting.max>starting.client,'long documentation fixture must be actually scrollable');
+    const count=pending.length;
+    assert(await input.evaluate(e=>document.activeElement===e),'manual reveal must keep editor focus');
+    await page.keyboard.press('Alt+PageDown');
+    assert(await info.evaluate((el,previous)=>el.scrollTop>previous,starting.scroll),'keyboard must scroll only the current documentation');
+    assert(await input.evaluate(e=>document.activeElement===e));
+    assert(await row.filter({hasText:items[0].label}).isVisible(),'scrolling documentation must not change selected completion');
+    await page.keyboard.press('Alt+PageUp');
+    assert.equal(await info.evaluate(e=>e.scrollTop),starting.scroll,'keyboard must be able to return through the document');
+    assert.equal(pending.length,count,'scrolling must not re-resolve or request documentation');
+    await info.getByText('Alt + PageUp / PageDown 滚动文档',{exact:true}).waitFor({timeout:3000});
    }
    const bounds=await info.boundingBox();
    assert(bounds&&bounds.x>=0&&bounds.x+bounds.width<=width+1);

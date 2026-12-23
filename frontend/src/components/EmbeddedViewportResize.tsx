@@ -4,9 +4,11 @@ import './embedded-viewport-resize.css';
 const MIN_HEIGHT=180;
 const MAX_HEIGHT=1800;
 const STEP=32;
-function maxHeight(){
+function maxHeight(coarse?:boolean){
  if(typeof window==='undefined')return MAX_HEIGHT;
- return window.innerWidth<=760?Math.max(MIN_HEIGHT,Math.min(MAX_HEIGHT,window.innerHeight-72)):MAX_HEIGHT;
+ // The shared grip is touch-sized even when a phone is turned sideways.
+ const touchViewport=window.innerWidth<=760||(coarse??window.matchMedia('(pointer: coarse)').matches);
+ return touchViewport?Math.max(MIN_HEIGHT,Math.min(MAX_HEIGHT,window.innerHeight-72)):MAX_HEIGHT;
 }
 function clamp(height:number,max:number){
  return Math.max(MIN_HEIGHT,Math.min(max,Math.round(height)));
@@ -17,9 +19,10 @@ export function useEmbeddedViewportHeight(){
  const [custom,setCustom]=useState<number|null>(null),[max,setMax]=useState(maxHeight);
  useEffect(()=>{
   // A temporarily short viewport only limits display; it isn't a new user choice.
-  const measure=()=>setMax(maxHeight());
-  window.addEventListener('resize',measure);measure();
-  return()=>window.removeEventListener('resize',measure);
+  const pointer=window.matchMedia('(pointer: coarse)');
+  const measure=()=>setMax(maxHeight(pointer.matches));
+  window.addEventListener('resize',measure);pointer.addEventListener('change',measure);measure();
+  return()=>{window.removeEventListener('resize',measure);pointer.removeEventListener('change',measure);};
  },[]);
  const height=custom===null?null:clamp(custom,max);
  const style:CSSProperties|undefined=height===null?undefined:{height,maxHeight:'none'};

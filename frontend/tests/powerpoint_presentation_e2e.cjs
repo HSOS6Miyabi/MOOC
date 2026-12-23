@@ -218,6 +218,27 @@ async function testSize(browser,origin,width,plain){
     // Keep Chromium's native fullscreen window intact; rotate the emulated
     // mobile device, not the OS window that owns document.fullscreenElement.
     const cdp=await ctx.newCDPSession(page);
+    // Observe real frames while the same slide is redrawn, not just the final paint.
+    // A visible canvas whose backing dimensions were reset can flash white.
+    await show.getByRole('img',{name:'第 2 张幻灯片',exact:true}).evaluate(canvas=>{
+     let id=0,samples=0,blank=0,firstSize=canvas.width+':'+canvas.height,changed=false;
+     const probe=()=>{
+      if(canvas.isConnected&&!canvas.hidden){
+       const pixel=canvas.getContext('2d').getImageData(
+        Math.floor(canvas.width*.07),Math.floor(canvas.height*.07),1,1).data;
+       samples++;
+       if(pixel[3]===0||pixel[0]>230&&pixel[1]>230&&pixel[2]>230)blank++;
+       changed||=firstSize!==canvas.width+':'+canvas.height;
+      }
+      id=requestAnimationFrame(probe);
+     };
+     id=requestAnimationFrame(probe);
+     window.stopSlideRotationProbe=()=>{
+      cancelAnimationFrame(id);
+      delete window.stopSlideRotationProbe;
+      return {samples,blank,changed};
+     };
+    });
     const rotate=async({width,height},type,angle)=>{
      await cdp.send('Emulation.setDeviceMetricsOverride',{
       width,height,screenWidth:width,screenHeight:height,deviceScaleFactor:2,mobile:true,
@@ -229,6 +250,9 @@ async function testSize(browser,origin,width,plain){
     };
     await rotate(landscape,'landscapePrimary',90);
     await rotate(portrait,'portraitPrimary',0);
+    const rotationPaints=await page.evaluate(()=>window.stopSlideRotationProbe());
+    assert(rotationPaints.samples>0&&rotationPaints.changed,'rotation probe must observe real canvas resizing');
+    assert.equal(rotationPaints.blank,0,'resizing must not expose a blank presentation frame');
     await cdp.detach();
    if(fallback)await show.getByRole('button',{name:'退出放映',exact:true}).tap();
    else await page.evaluate(()=>document.exitFullscreen());

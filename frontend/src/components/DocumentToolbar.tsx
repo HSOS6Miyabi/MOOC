@@ -16,11 +16,24 @@ const DocumentToolbar = forwardRef<DocumentToolbarHandle,Props>(function Documen
 }, ref) {
  const toolbar = useRef<HTMLDivElement>(null), dialog = useRef<HTMLDialogElement>(null), opener = useRef<HTMLElement | null>(null);
  const [wide, setWide] = useState(false), [panel, setPanel] = useState<Panel | null>(null);
+ const committedWide = useRef(wide), layoutFocus = useRef<HTMLElement | null>(null);
  const id = useId();
  useLayoutEffect(() => {
   const bar = toolbar.current;
   if (!bar) return;
-  const update = () => setWide(bar.clientWidth >= 760);
+  const update = () => {
+   const next = bar.clientWidth >= 760;
+   if (next === committedWide.current) {
+    layoutFocus.current = null;
+   } else {
+    const active = bar.ownerDocument.activeElement;
+    const actions = bar.querySelector('.document-toolbar-actions');
+    // Pagination, slideshow, and any open dialog survive the breakpoint.
+    layoutFocus.current = active instanceof HTMLElement && actions?.contains(active) &&
+     !active.closest('.document-toolbar-presentation') ? active : null;
+   }
+   setWide(next);
+  };
   update();
   if (typeof ResizeObserver === 'undefined') {
    window.addEventListener('resize', update);
@@ -30,6 +43,16 @@ const DocumentToolbar = forwardRef<DocumentToolbarHandle,Props>(function Documen
   observer.observe(bar);
   return () => observer.disconnect();
  }, []);
+ useLayoutEffect(() => {
+  committedWide.current = wide;
+  const former = layoutFocus.current;
+  layoutFocus.current = null;
+  const bar = toolbar.current;
+  if (!former || former.isConnected || !bar || bar.ownerDocument.activeElement !== bar.ownerDocument.body) return;
+  const replacement = bar.querySelector<HTMLElement>('[data-document-panel-trigger]:not(:disabled)') ??
+   bar.querySelector<HTMLElement>('.document-toolbar-actions a[href]');
+  replacement?.focus({ preventScroll: true });
+ }, [wide]);
  function open(next: Panel, target: HTMLElement) {
   if (!dialog.current?.open) opener.current = target;
   setPanel(next);

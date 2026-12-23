@@ -49,21 +49,36 @@ function PresentationSlide({pdf,page}:{pdf:PDFDocumentProxy;page:number}){
    if(!(original.width>0&&original.height>0))throw new Error('Invalid slide dimensions');
    const viewport=sheet.getViewport({scale:Math.min(available.width/original.width,available.height/original.height)});
    const backing=pdfCanvasSize(viewport.width,viewport.height,devicePixelRatio||1);
-   const context=element.getContext('2d');
-   if(!context)throw new Error('Canvas unavailable');
-   element.width=backing.width;element.height=backing.height;
-   task=sheet.render({canvasContext:context,viewport,transform:backing.transform});
-   await task.promise;
-   if(!cancelled)setFrame({width:viewport.width,height:viewport.height});
+   // Changing the visible backing size clears the canvas before PDF.js has drawn.
+   // Paint into a bounded detached surface, then replace the visible pixels together.
+   const staging=document.createElement('canvas');
+   staging.width=backing.width;staging.height=backing.height;
+   try{
+    const context=staging.getContext('2d');
+    if(!context)throw new Error('Canvas unavailable');
+    task=sheet.render({canvasContext:context,viewport,transform:backing.transform});
+    await task.promise;
+    if(cancelled)return;
+    const display=element.getContext('2d');
+    if(!display)throw new Error('Canvas unavailable');
+    element.width=backing.width;element.height=backing.height;
+    display.drawImage(staging,0,0);
+    setFrame({width:viewport.width,height:viewport.height});
+   }finally{
+    staging.width=0;staging.height=0;
+   }
   }).catch(()=>{
    if(!cancelled){setFrame(null);setFailed(true);}
   });
   return()=>{cancelled=true;task?.cancel();};
  },[pdf,page,available,retry]);
 
+ // Keep the last rendered image fitted without stretching it while the new pixels render.
+ const fit=frame&&available?Math.min(1,available.width/frame.width,available.height/frame.height):1;
+ const displaySize=frame?{width:frame.width*fit,height:frame.height*fit}:undefined;
  return <div ref={stage} className="sc-ppt-stage">
   <canvas ref={canvas} hidden={!frame||failed} role="img" aria-label={'第 '+page+' 张幻灯片'}
-   style={frame??undefined}/>
+   style={displaySize}/>
   {!frame&&!failed&&<p role="status">正在加载第 {page} 张幻灯片…</p>}
   {failed&&<div role="alert">第 {page} 张幻灯片加载失败。
    <button type="button" onClick={()=>tryAgain(value=>value+1)}>重新加载</button>

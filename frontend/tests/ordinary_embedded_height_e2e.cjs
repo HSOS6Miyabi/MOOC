@@ -38,16 +38,46 @@ async function drag(page,ctx,grip,touch){
   await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x,y+64,{steps:4});await page.mouse.up();
  }
 }
+
+async function checkCodeGrip(browser,origin,width){
+ const touch=width<500,ctx=await browser.newContext({viewport:{width,height:900},isMobile:touch,hasTouch:touch,serviceWorkers:'block'});
+ const page=await ctx.newPage(),errors=[],forbidden=[];
+ page.on('pageerror',e=>errors.push(e.message));
+ await ctx.routeWebSocket('**/*',ws=>{if(!['127.0.0.1','localhost','[::1]'].includes(new URL(ws.url()).hostname))forbidden.push('off-origin websocket');ws.close();});
+ await page.route('**/*',r=>{
+  const req=r.request(),url=new URL(req.url());
+  if(url.origin!==origin||req.method()!=='GET'||url.pathname.startsWith('/api/')){forbidden.push('non-fixture traffic');return r.abort();}
+  return r.continue();
+ });
+ try{
+  await page.goto(origin+'/tests/code_editor_mock.html');
+  const area=page.locator(touch?'.cm-editor':'.monaco-editor').first(),grip=page.getByRole('separator',{name:'调整代码编辑器高度',exact:true});
+  await area.waitFor();
+  const box=await grip.boundingBox();
+  assert(box&&box.height>=(touch?44:22),width+'px code height grip must be reachable; got '+box?.height);
+  const initial=Number(await grip.getAttribute('aria-valuenow')),handle=await area.elementHandle();
+  const before=await page.getByTestId('document-value').textContent();
+  await grip.press('Home');await waitHeight(page,area,180);
+  await grip.press('ArrowDown');await waitHeight(page,area,212);
+  await grip.press('Enter');await waitHeight(page,area,initial);
+  assert(await area.evaluate((e,old)=>e===old,handle),'height change keeps the same code editor');
+  assert.equal(await page.getByTestId('document-value').textContent(),before);
+  assert.deepEqual(forbidden,[]);assert.deepEqual(errors,[]);
+  console.log('ordinary code grip '+width+' '+(touch?'touch':'mouse')+' '+box.height+'px, height adjustable and source unchanged');
+ }finally{await ctx.close();}
+}
+
 (async()=>{
  const {createServer}=await import('vite'),{default:react}=await import('@vitejs/plugin-react');
  const root=path.resolve(__dirname,'..'),cacheDir=fs.mkdtempSync(path.join(os.tmpdir(),'sc-ordinary-embedded-height-'));
  const port=await new Promise((resolve,reject)=>{const reservation=net.createServer();reservation.on('error',reject);reservation.listen(0,'127.0.0.1',()=>{const port=reservation.address().port;reservation.close(error=>error?reject(error):resolve(port));});});
  const server=await createServer({configFile:false,root,cacheDir,plugins:[react()],
-  optimizeDeps:{entries:['tests/ordinary_embedded_height_fixture.html']},server:{host:'127.0.0.1',port,strictPort:true,hmr:false,fs:{allow:[root,fs.realpathSync(path.join(root,'node_modules'))]}}});
+  optimizeDeps:{entries:['tests/ordinary_embedded_height_fixture.html','tests/code_editor_mock.html']},server:{host:'127.0.0.1',port,strictPort:true,hmr:false,fs:{allow:[root,fs.realpathSync(path.join(root,'node_modules'))]}}});
  let browser;
  try{
   await server.listen();const origin='http://127.0.0.1:'+server.httpServer.address().port;
   browser=await chromium.launch({headless:true,executablePath:process.env.SMARTCOURSE_CHROMIUM_EXECUTABLE,args:['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1','--no-proxy-server']});
+  for(const width of [1440,390,320])await checkCodeGrip(browser,origin,width);
   const media=await localMedia(browser),lost=[];
   for(const width of [1440,390,320]){
    const viewport={width,height:width===1440?900:800},touch=width<500;
@@ -94,6 +124,23 @@ async function drag(page,ctx,grip,touch){
     }
     await p.getByRole('button',{name:'刷新合成图表'}).click();
     await waitHeight(p,chart,468);
+    if(touch){
+     await p.setViewportSize({width:844,height:390});
+     assert(await p.evaluate(()=>matchMedia('(pointer: coarse)').matches&&innerWidth===844),'real coarse touch landscape exceeds the narrow breakpoint');
+     await p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+     for(const [area,grip] of targets){
+      assert.equal(await grip.getAttribute('aria-valuemax'),'318','landscape touch keeps the same viewport-relative height limit');
+      await waitHeight(p,area,318);
+      assert((await height(grip))>=44,'landscape touch grip remains at least 44px');
+     }
+     const artifacts=process.env.SMARTCOURSE_EMBEDDED_ARTIFACT_DIR;
+     if(artifacts){
+      fs.mkdirSync(artifacts,{recursive:true});
+      await p.locator('.embedded-video-frame').filter({has:video}).screenshot({path:path.join(artifacts,'landscape-video-'+width+'.png')});
+     }
+     await p.setViewportSize(viewport);
+     for(const [area] of targets)await waitHeight(p,area,468);
+    }
     await p.setViewportSize({width:touch?width:390,height:440});
     for(const [area,grip] of targets){await waitHeight(p,area,368);assert.equal(await grip.getAttribute('aria-valuemax'),'368');}
     await p.setViewportSize(viewport);

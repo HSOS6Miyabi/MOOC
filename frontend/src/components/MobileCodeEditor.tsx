@@ -159,17 +159,31 @@ export default memo(function MobileCodeEditor({positions,semantic,filename,comma
       const documentation=completionDocumentation(i.documentation);
       if(!documentation&&!i.detail&&!i.token)return null;
       const view=ctx.view, lifetime=new AbortController();
-      const dom=document.createElement('div'),body=document.createElement('pre');
+      const dom=document.createElement('div'),body=document.createElement('pre'),scrollHint=document.createElement('small');
       body.style.whiteSpace='pre-wrap';
+      scrollHint.textContent='Alt + PageUp / PageDown 滚动文档';
+      scrollHint.hidden=true;
+      let hintFrame=0;
       const current=()=>!lifetime.signal.aborted&&!!view&&currentView.current===view&&ctx.state.doc.eq(view.state.doc)&&view.state.selection.main.head===ctx.pos;
       const showDocumentation=(text:string)=>{
-       if(language!=='java'){body.textContent=text;return;}
-       body.replaceChildren();appendJavaDocumentation(body,text);
+       body.dataset.completionDocumentation='';
+       body.setAttribute('role','region');
+       body.setAttribute('aria-label','所选补全文档');
+       body.setAttribute('aria-keyshortcuts','Alt+PageUp Alt+PageDown');
+       if(language!=='java')body.textContent=text;
+       else{body.replaceChildren();appendJavaDocumentation(body,text);}
+       cancelAnimationFrame(hintFrame);
+       // CodeMirror positions the detached details after mounting them.
+       hintFrame=requestAnimationFrame(()=>{hintFrame=requestAnimationFrame(()=>{
+        if(!current())return;
+        const pane=dom.closest<HTMLElement>('.cm-mobile-completion-doc');
+        if(pane)scrollHint.hidden=pane.scrollHeight<=pane.clientHeight+1;
+       });});
       };
       const show=(userRequested:boolean)=>{
        if(!current())return;
        if(documentation)showDocumentation(documentation);else body.textContent=i.detail||i.label;
-       dom.replaceChildren(body);view?.requestMeasure();
+       dom.replaceChildren(scrollHint,body);view?.requestMeasure();
        if(documentation||!i.token)return;
        const token=i.token,cached=semantic.cachedResolution(filename,raw,ctx.pos,token);
        if(cached){showDocumentation(cached.documentation);return;}
@@ -191,7 +205,7 @@ export default memo(function MobileCodeEditor({positions,semantic,filename,comma
        reveal.addEventListener('click',()=>show(true),{once:true,signal:lifetime.signal});
        dom.append(reveal);
       }
-      return {dom,destroy:()=>lifetime.abort()};
+      return {dom,destroy:()=>{cancelAnimationFrame(hintFrame);lifetime.abort();}};
     }};})};
    }
    const local=sourceCompletions(language,line.text,ctx.pos-line.from,ctx.explicit);return local?{from:line.from+local.from,to:line.from+local.to,options:local.options.map(i=>({label:i.label,type:i.kind}))}:null;
@@ -235,7 +249,20 @@ export default memo(function MobileCodeEditor({positions,semantic,filename,comma
   };
  },[commands,positions,filename]);
  return <div className={fitHeight===undefined?'sc-code-palette mobile-code-editor-frame':'sc-code-palette mobile-code-editor-frame is-fit'} data-code-scheme={scheme} data-code-language={language}
-  style={{height:fitHeight,'--sc-editor-font':EDITOR_FONTS[fontFamily].css,'--sc-editor-size':fontSize+'px'} as CSSProperties} onKeyDown={e=>{
+  style={{height:fitHeight,'--sc-editor-font':EDITOR_FONTS[fontFamily].css,'--sc-editor-size':fontSize+'px'} as CSSProperties} onKeyDownCapture={e=>{
+   if(!e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||e.defaultPrevented||e.nativeEvent.isComposing||
+      (e.key!=='PageUp'&&e.key!=='PageDown'))return;
+   const content=currentView.current?.contentDOM;
+   if(!content||e.target!==content)return;
+   const doc=content.ownerDocument,active=content.getAttribute('aria-activedescendant');
+   const info=active&&doc.getElementById(active)?.getAttribute('aria-describedby');
+   const pane=info?doc.getElementById(info):null;
+   if(!pane?.classList.contains('cm-mobile-completion-doc')||!pane.querySelector('[data-completion-documentation]')||
+      pane.clientHeight<=0||pane.scrollHeight<=pane.clientHeight+1)return;
+   // Keep native row navigation, focus, acceptance and Escape with the editor.
+   e.preventDefault();e.stopPropagation();
+   pane.scrollTop+=(e.key==='PageDown'?1:-1)*Math.max(24,pane.clientHeight-24);
+  }} onKeyDown={e=>{
    if(e.key!=='Escape'||e.defaultPrevented||e.nativeEvent.isComposing||e.keyCode===229||
       !(e.target instanceof Element)||!e.target.closest('.cm-content'))return;
    cancelSignature(true);

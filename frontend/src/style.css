@@ -245,7 +245,7 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 .shared-code-editor .code-resizer::before{content:"";width:46px;height:4px;border-radius:4px;background:#a8b6ca}
 .shared-code-editor .code-resizer:is(:hover,:focus-visible,:active)::before{background:#2563eb}
 .shared-code-editor .code-resizer:focus-visible{outline:2px solid #2563eb;outline-offset:-2px}
-@media(pointer:coarse){.shared-code-editor .code-resizer{height:32px}}
+@media(pointer:coarse),(max-width:760px){.shared-code-editor .code-resizer{height:44px}}
 .shared-code-editor .monaco-editor .margin-view-overlays .codicon[class*="codicon-folding-"]::before{content:"";display:inline-block;width:7px;height:7px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);vertical-align:3px}
 .shared-code-editor .monaco-editor .margin-view-overlays .codicon:is(.codicon-folding-collapsed,.codicon-folding-manual-collapsed)::before{transform:rotate(-45deg);vertical-align:2px}
 .shared-code-editor .code-loading{display:grid;place-items:center;min-width:0;color:#64748b;background:#f8fafc;font-size:13px}

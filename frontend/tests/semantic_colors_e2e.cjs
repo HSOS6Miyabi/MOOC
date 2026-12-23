@@ -61,7 +61,7 @@ async function javaContextualVar(browser){
  }
 }
 async function kotlinVarColor(browser){
- for(const [engine,width] of [['monaco',1440],['codemirror',390]])for(const scheme of ['light','dark']){
+ for(const [engine,width] of [['monaco',1440],['codemirror',390],['codemirror',320]])for(const scheme of ['light','dark']){
   const page=await browser.newPage({viewport:{width,height:890},colorScheme:scheme,hasTouch:width<500,isMobile:width<500,serviceWorkers:'block'});
   const outside=[],errors=[];page.on('pageerror',e=>errors.push(e.message));
   try{
@@ -77,10 +77,11 @@ async function kotlinVarColor(browser){
     const keyword=getComputedStyle(palette).getPropertyValue('--sc-keyword').trim();
     const rgb='rgb('+keyword.slice(1).match(/../g).map(part=>parseInt(part,16)).join(', ')+')';
     const samples={};
-    for(const name of ['declarationProbe','identifierProbe','referenceProbe','stringProbe','commentProbe']){
-     const line=rows.find(row=>row.textContent.includes(name));
-     const walk=document.createTreeWalker(line,NodeFilter.SHOW_TEXT);
-     for(let t=walk.nextNode();t;t=walk.nextNode())if(/\bvar\b/.test(t.textContent)){
+    for(const name of ['declarationProbe','readonlyProbe','identifierProbe','referenceProbe','stringProbe','commentProbe']){
+     const readOnly=name==='readonlyProbe';
+     const line=rows.find(row=>row.textContent.includes(readOnly?'stringProbe':name));
+     const walk=document.createTreeWalker(line,NodeFilter.SHOW_TEXT),word=readOnly?/\bval\b/:/\bvar\b/;
+     for(let t=walk.nextNode();t;t=walk.nextNode())if(word.test(t.textContent)){
       const node=t.parentElement;
       samples[name]={color:getComputedStyle(node).color,token:node.closest('.sc-code-keyword,.sc-code-escaped-identifier')?.className};
       break;
@@ -92,12 +93,14 @@ async function kotlinVarColor(browser){
    assert.equal(actual.scheme,scheme);
    assert.equal(actual.samples.declarationProbe?.color,actual.rgb,label+' visible var declaration uses the shared Java keyword color');
    assert.match(actual.samples.declarationProbe?.token??'',/\bsc-code-keyword\b/);
+   assert.equal(actual.samples.readonlyProbe?.color,actual.rgb,label+' val must use the same shared keyword color');
+   assert.match(actual.samples.readonlyProbe?.token??'',/\bsc-code-keyword\b/);
    assert.match(actual.samples.referenceProbe?.token??'',/\bsc-code-escaped-identifier\b/);
    for(const name of ['identifierProbe','referenceProbe','stringProbe','commentProbe']){
     assert(actual.samples[name]?.color);assert.notEqual(actual.samples[name].color,actual.rgb,label+' '+name+' is not the keyword');
    }
    assert.deepEqual(outside,[]);assert.deepEqual(errors,[]);
-   console.log('kotlin-var '+label+' keyword='+actual.rgb+'; declaration, escaped identifiers, string and comment checked');
+   console.log('kotlin-var '+label+' width='+width+' keyword='+actual.rgb+'; var/val declarations, escaped identifiers, string and comment checked');
   }finally{await page.close();}
  }
 }

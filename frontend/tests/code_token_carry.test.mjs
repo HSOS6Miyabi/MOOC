@@ -68,10 +68,10 @@ test('only the Java type slot gets var keyword color and it is not carried to an
  assert(!syntaxCodeTokens('java',edited).some(t=>t.role==='contextual-keyword'));
 });
 
-test('Kotlin var uses the common lexical keyword role while the escaped reference is an identifier',()=>{
+test('Kotlin val and var share the lexical keyword role while the escaped reference is an identifier',()=>{
  const text='class C(var prop: Int) { val `var` = 1; fun f(){ var local = this.`var`; val literal = "var" } }';
  const tokens=syntaxCodeTokens('kotlin',text),word=(role)=>tokens.filter(t=>t.role===role);
- assert.deepEqual(word('keyword').map(t=>text.slice(t.from,t.to)),['var','var']);
+ assert.deepEqual(word('keyword').map(t=>text.slice(t.from,t.to)),['var','val','var','val']);
  assert.deepEqual(word('escaped-identifier').map(t=>text.slice(t.from,t.to)),['`var`']);
  assert.deepEqual(word('contextual-keyword'),[]);
  const [keyword]=word('keyword');

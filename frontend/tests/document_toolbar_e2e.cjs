@@ -29,8 +29,9 @@ createRoot(document.getElementById('root')).render(<main className="workspace" s
  const realSlides=process.env.SMARTCOURSE_PPT_PREVIEW_PDF;
  const slides=fs.readFileSync(realSlides||path.join(repo,testPDF));
  let originalReads=0;
- const authored={name:'document-toolbar-synthetic-fixture',resolveId(id){if(id===script)return repo+script;},
-  load(id){if(id===repo+script)return js;},
+ const syntheticEntry=(repo+script).split(path.sep).join('/');
+ const authored={name:'document-toolbar-synthetic-fixture',resolveId(id){if(id===script)return syntheticEntry;},
+  load(id){if(id===syntheticEntry)return js;},
   configureServer(vite){vite.middlewares.use((req,res,next)=>{
    const p=new URL(req.url,'http://127.0.0.1').pathname;
    if(p===authorized){originalReads++;res.writeHead(200,{'content-type':'text/plain'});return res.end('only synthetic original');}
@@ -38,8 +39,12 @@ createRoot(document.getElementById('root')).render(<main className="workspace" s
    if(p!==testHTML)return next();
    vite.transformIndexHtml(testHTML,'<!doctype html><html lang="zh"><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Synthetic document</title></head><body><div id="root"></div><script type="module" src="'+script+'"></script></body></html>').then(html=>{res.setHeader('content-type','text/html');res.end(html);},next);
   });}};
+ const listener=require('node:net').createServer();
+ await new Promise((resolve,reject)=>listener.once('error',reject).listen(0,'127.0.0.1',resolve));
+ const port=listener.address().port;
+ await new Promise((resolve,reject)=>listener.close(error=>error?reject(error):resolve()));
  const deps=fs.realpathSync(path.join(repo,'node_modules'));
- const vite=await createServer({root:repo,configFile:false,cacheDir:cache,plugins:[authored,react()],optimizeDeps:{entries:[],include:['react','react-dom/client','react/jsx-runtime','lucide-react','pdfjs-dist','clsx','tailwind-merge']},server:{host:'127.0.0.1',port:0,hmr:false,fs:{allow:[repo,deps]}}});
+ const vite=await createServer({root:repo,configFile:false,cacheDir:cache,plugins:[authored,react()],optimizeDeps:{entries:[],include:['react','react-dom/client','react/jsx-runtime','lucide-react','pdfjs-dist','clsx','tailwind-merge']},server:{host:'127.0.0.1',port,strictPort:true,hmr:false,fs:{allow:[repo,deps]}}});
  let browser;
  try{
   await vite.listen();
@@ -147,6 +152,39 @@ createRoot(document.getElementById('root')).render(<main className="workspace" s
      await toolbar.getByRole('button',{name:'退出全屏',exact:true}).click();
      await page.waitForFunction(()=>!document.fullscreenElement);
      assert.equal(await pageNo.inputValue(),'2');
+    }
+    if(width===1440&&!ppt){
+     const pageTextAction=toolbar.getByRole('button',{name:'查看本页文本',exact:true});
+     await pageTextAction.focus();
+     await page.setViewportSize({width:390,height:800});
+     await more.waitFor();
+     assert(await more.evaluate(el=>el===document.activeElement),
+      'a focused desktop action that collapses returns to the compact tools button');
+     await page.setViewportSize({width:1440,height:800});
+     const wideSearch=toolbar.getByRole('button',{name:'全文搜索',exact:true});
+     await wideSearch.waitFor();
+     assert(await wideSearch.evaluate(el=>el===document.activeElement),
+      'a focused compact tools button that expands returns to the desktop search action');
+
+     await wideSearch.press('Enter');
+     await search.fill('保留正在输入的查询');
+     await page.setViewportSize({width:390,height:800});
+     await more.waitFor();
+     assert(await search.evaluate(el=>el===document.activeElement),'resizing does not steal modal input focus');
+     assert.equal(await search.inputValue(),'保留正在输入的查询');
+     const capture=async name=>{
+      const output=process.env.SMARTCOURSE_DOC_READER_SCREENSHOT_DIR;
+      if(output)await page.screenshot({path:path.join(output,name+'.png')});
+     };
+     await capture('toolbar-390-resized-search');
+     await search.press('Escape');
+     assert(await more.evaluate(el=>el===document.activeElement),'closing after collapse returns to the visible trigger');
+     await capture('toolbar-390-returned-focus');
+
+     await pageNo.focus();
+     await page.setViewportSize({width:1440,height:800});
+     await wideSearch.waitFor();
+     assert(await pageNo.evaluate(el=>el===document.activeElement),'resizing does not steal focus from persistent pagination');
     }
     if(process.env.SMARTCOURSE_DOC_READER_SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.SMARTCOURSE_DOC_READER_SCREENSHOT_DIR,`toolbar-${width}-${ppt?'ppt':'pdf'}.png`) });
     assert.deepEqual(errors,[]);

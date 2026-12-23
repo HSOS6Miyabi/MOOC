@@ -120,9 +120,9 @@ function pythonRole(n:SyntaxNode,source:string,finalImportEnd:number,emit:Emit){
  }
 }
 function kotlinRole(n:SyntaxNode,source:string,emit:Emit){
- if(n.name==='var'&&(n.parent?.name==='PropertyDeclaration'||n.parent?.name==='ClassParameter')){
-  // Use the shared keyword palette for Kotlin's lexical declaration, not the
-  // Java contextual-type rule or an editor-specific theme color.
+ if((n.name==='var'||n.name==='val')&&(n.parent?.name==='PropertyDeclaration'||n.parent?.name==='ClassParameter')){
+  // Both Kotlin declaration keywords use the shared palette; the Java
+  // contextual keyword and ordinary identifiers keep their separate rules.
   emit(n,'keyword');
  }else if(n.name==='BacktickName'&&textAt(source,n)==='`var`'){
   // Monaco's bundled Kotlin tokenizer treats the letters inside this legal
