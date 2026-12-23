@@ -58,6 +58,14 @@ const original='Unmapped artificial diagnostic\n'+ 'PublicIdentifier'.repeat(23)
       assert.match(await page.evaluate(()=>getSelection()?.toString()??''),/^src\/Abcd/,'normal user can select existing diagnostic text; host clipboard not used');
      }
     }
+    const legacy=page.getByRole('region',{name:'合成旧版样例结果'});
+    const legacyList=legacy.getByRole('list',{name:'判题诊断'});
+    assert.equal(await legacyList.getByText('有测试样例未通过。',{exact:true}).count(),1,'old wrong-answer summary may lack a diagnostic code');
+    assert.equal(await legacyList.getByText('有测试样例的输出不符合要求。',{exact:true}).count(),1,'null legacy code must not expose outdated hidden-test boilerplate');
+    assert(!/测试断言|隐藏测试/.test(await legacy.innerText()));
+    assert.equal(await legacyList.getByText('Unmapped public compiler explanation',{exact:false}).count(),1);
+    assert.equal(await legacyList.getByText('Public.java:3',{exact:true}).count(),1);
+    assert.equal(await legacyList.getByText('Unmapped public result explanation',{exact:true}).count(),1);
     assert.deepEqual(outside,[]);assert.deepEqual(errors,[]);
     console.log('public diagnostic layout '+width+' '+JSON.stringify(layout)+'; input intact, safe row/column and static translation/original');
    }finally{await page.close();}

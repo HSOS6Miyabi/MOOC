@@ -23,6 +23,12 @@ function Fixture(){
   <section className="panel" aria-label="合成静态诊断">{panel.button}{panel.panel}</section>
   <section className="run-output" aria-label="合成运行结果"><JudgeDiagnostics result={grade} showVerdict/></section>
   <section className="grade-feedback" aria-label="合成历史结果"><JudgeDiagnostics result={grade} showVerdict/></section>
+  <section className="grade-feedback" aria-label="合成旧版样例结果"><JudgeDiagnostics showVerdict result={{verdict:'wrong_answer',diagnostics:[
+   {message:'有测试断言未通过。隐藏测试的断言内容不会显示。'},
+   {code:null,message:'有测试的输出不符合要求。隐藏测试的输入和期望输出不会显示。'},
+   {code:'compile_error',file:'Public.java',line:3,message:'Unmapped public compiler explanation'},
+   {message:'Unmapped public result explanation'},
+  ]}}/></section>
  </main>;
 }
 createRoot(document.getElementById('root')!).render(<Fixture/>);
