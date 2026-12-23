@@ -1,4 +1,4 @@
-import {useId,useRef,useState,type DragEvent,type ReactNode,type RefObject} from 'react';
+import {useId,useLayoutEffect,useRef,useState,type DragEvent,type ReactNode,type RefObject} from 'react';
 import {Upload} from 'lucide-react';
 import './upload-picker.css';
 
@@ -24,6 +24,9 @@ type Props={
 export default function UploadPicker({label,accept,multiple=false,disabled=false,onFiles,description,selectedSummary,compact=false,drop=false,inputId,inputLabel,buttonLabel,describedBy,inputRef,buttonRef}:Props){
  const id=useId(),localInput=useRef<HTMLInputElement>(null),input=inputRef??localInput;
  const [hover,setHover]=useState(false),[error,setError]=useState('');
+ // A drag can end elsewhere while a picker is disabled. Do not revive old
+ // highlighting if the parent later becomes ready (or enables dropping again).
+ useLayoutEffect(()=>{if(disabled||!drop)setHover(false);},[disabled,drop]);
  const hasFiles=(event:DragEvent)=>event.dataTransfer.types.includes('Files');
  const help=description??(drop?(multiple?'可选择或拖入多个文件':'可选择或拖入单个文件'):undefined);
  const described=[describedBy,!compact?id+'-title':'',help?id+'-help':'',selectedSummary?id+'-selection':'',error?id+'-error':''].filter(Boolean).join(' ')||undefined;
@@ -49,7 +52,7 @@ export default function UploadPicker({label,accept,multiple=false,disabled=false
    select(Array.from(event.dataTransfer.files),true);
   }
  }:{};
- return <div className={'upload-picker'+(compact?' upload-picker-compact':'')+(!disabled&&hover?' upload-picker-hover':'')+(disabled?' upload-picker-disabled':'')}
+ return <div className={'upload-picker'+(compact?' upload-picker-compact':'')+(drop&&!disabled&&hover?' upload-picker-hover':'')+(disabled?' upload-picker-disabled':'')}
   {...dragHandlers}>
   <input hidden id={inputId} ref={input} type="file" aria-label={inputLabel??label} aria-describedby={described}
    accept={accept} multiple={multiple} disabled={disabled} onChange={event=>{
