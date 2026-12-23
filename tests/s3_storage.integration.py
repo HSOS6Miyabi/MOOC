@@ -325,10 +325,34 @@ def test_worker(provider):
     sql(f"UPDATE storage_uploads SET updated_at=now()-interval '2 days' WHERE asset_id='{expired}';"
         f"UPDATE assets SET created_at=now()-interval '100 days' WHERE id='{expired}';"
         f"UPDATE items SET deleted_at=now()-interval '91 days' WHERE id='{item}';")
-    wait_for("expired document and preview deletion from S3",
-             lambda: all(missing_object("smartcourse-b", "course/" + key) for key in keys), timeout=150)
-    assert sql(f"SELECT count(*) FROM assets WHERE id='{expired}'") == "0"
-    assert all(not missing_object("smartcourse-b", "course/" + key) for key in retained_keys)
+    schedule = "/admin/scheduled-tasks"
+    retention = schedule + "/asset_retention"
+
+    def retention_schedule():
+        return next(task for task in call(schedule, who="admin")["items"]
+                    if task["task_key"] == "asset_retention")
+
+    inherited = retention_schedule()
+    assert inherited["default_interval_seconds"] == 300
+    assert inherited["interval_seconds"] is None
+    # The 150-second S3 correctness gate is not a test of the five-minute
+    # production cadence. Use the normal scheduler with an explicit fixture interval.
+    assert call(retention, "PATCH", {"interval_seconds": 60, "run_now": True}, "admin")["ok"]
+    try:
+        configured = retention_schedule()
+        assert configured["default_interval_seconds"] == 300
+        assert configured["interval_seconds"] == 60
+        assert call(schedule + "/expired_uploads", "PATCH", {"run_now": True}, "admin")["ok"]
+        wait_for("expired document and preview deletion from S3",
+                 lambda: all(missing_object("smartcourse-b", "course/" + key) for key in keys), timeout=150)
+        assert sql(f"SELECT count(*) FROM assets WHERE id='{expired}'") == "0"
+        assert all(not missing_object("smartcourse-b", "course/" + key) for key in retained_keys)
+        assert retention_schedule()["interval_seconds"] == 60
+    finally:
+        assert call(retention, "PATCH", {"reset_interval": True}, "admin")["ok"]
+    restored = retention_schedule()
+    assert restored["default_interval_seconds"] == 300
+    assert restored["interval_seconds"] is None
     print("S3 recycle: restored document, automatic original and preview removal, and referenced document preservation passed.")
 
 def missing_object(bucket, key):
