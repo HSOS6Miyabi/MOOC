@@ -14,7 +14,7 @@ fs.mkdirSync(output,{recursive:true});
 const baseline=process.env.SC_JAVA_HOVER_BASELINE==='1';
 const ciWire=process.env.SC_JAVA_HOVER_CI_WIRE==='1';
 assert(!(baseline&&ciWire),'The required CI regression cannot run in baseline-only mode');
-const widths=baseline?[1440]:ciWire?[1440,390]:[1440,390,320];
+const widths=baseline?[1440]:[1440,390,320];
 const code='import java.util.Arrays;\nimport java.util.Objects;\nclass Solution {\n    void f() {\n        Arrays.binarySearch();\n    }\n    void g() {\n        \n    }\n}\n';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function expectEventually(check,message,timeout=14000){
@@ -60,6 +60,9 @@ async function run(browser,base,width,theme,restricted=false,wire){
  try{
   await page.goto(base+'/tests/code_editor_mock.html?attempt=1&realId='+id);
   await input.waitFor({state:'attached'});
+  // Assert the actual Java editor palette, not merely the browser preference.
+  const palette=page.locator(small?'.mobile-code-editor-frame':'.desktop-code-editor').filter({has:line});
+  await expectEventually(async()=>await palette.count()===1&&await palette.getAttribute('data-code-scheme')===theme&&await palette.getAttribute('data-code-language')==='java','Java editor did not use the requested palette: '+theme);
   await expectEventually(()=>writer,'did not establish the Java fixture writer WS');
   const diagnosed=await expectEventually(()=>packets.filter(p=>p.op==='diagnostics').flatMap(p=>p.data||[]).find(m=>m.source==='javac'&&m.message?.includes('no suitable method')),'no real javac diagnostic');
   // Native range from DOM text; markers split the actual Java token into syntax/underline spans.
@@ -169,8 +172,8 @@ async function run(browser,base,width,theme,restricted=false,wire){
    await expectEventually(()=>ready,'worker and gateway did not start',12000).catch(e=>{throw new Error(e.message+'\n'+logs);});
   }
   browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH});
-  for(const width of widths)for(const theme of (baseline||wire?['light']:['light','dark'])){await run(browser,base,width,theme,false,wire);await sleep(900);}
-  if(!baseline){await run(browser,base,390,'light',true,wire);if(!wire){await sleep(900);await run(browser,base,1440,'dark',true);}}
+  for(const width of widths)for(const theme of (baseline?['light']:['light','dark'])){await run(browser,base,width,theme,false,wire);await sleep(900);}
+  if(!baseline){await run(browser,base,390,'light',true,wire);await sleep(900);await run(browser,base,1440,'dark',true,wire);}
  }finally{
   await browser?.close();
   if(server){
