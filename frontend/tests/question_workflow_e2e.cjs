@@ -3,6 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const os=require('node:os');
 const path=require('node:path');
+const net=require('node:net');
 const {chromium}=require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE||'playwright');
 
 const evidence=process.env.SC_QUESTION_EVIDENCE;
@@ -12,20 +13,23 @@ const program={id:'program',type:'java',prompt:'读入整数再输出它的两�
 const choice={id:'choice',type:'single',prompt:'哪一个是偶数？',points:2,options:[{id:'A',text:'2'},{id:'B',text:'3'}],answer:'A',attachments:[]};
 
 async function scenario(browser,origin,width){
- const compact=width<500,context=await browser.newContext({viewport:{width,height:compact?820:900},isMobile:compact,hasTouch:compact});
- const page=await context.newPage(),requests=[],errors=[],messages=[],posts=[];
+ const compact=width<500,context=await browser.newContext({viewport:{width,height:compact?820:900},isMobile:compact,hasTouch:compact,serviceWorkers:'block'});
+ const page=await context.newPage(),requests=[],errors=[],messages=[],posts=[],outside=[];
  let releaseData,releaseCancel;const dataGate=new Promise(resolve=>{releaseData=resolve;}),cancelGate=new Promise(resolve=>{releaseCancel=resolve;});
  const dataPosts=[],attachmentPosts=[];let failPolicy=false;
- let attachmentMode='hold',releaseAttachment,releaseAttachmentFailure;
- const attachmentGate=new Promise(resolve=>{releaseAttachment=resolve;}),attachmentFailureGate=new Promise(resolve=>{releaseAttachmentFailure=resolve;});
+ let attachmentMode='hold',releaseAttachment,releaseAttachmentFailure,releaseAttachmentProcessing;
+ const attachmentGate=new Promise(resolve=>{releaseAttachment=resolve;}),attachmentFailureGate=new Promise(resolve=>{releaseAttachmentFailure=resolve;}),attachmentProcessingGate=new Promise(resolve=>{releaseAttachmentProcessing=resolve;});
  page.setDefaultTimeout(14000);
  page.on('pageerror',err=>errors.push(err.message));
  page.on('console',msg=>{if(msg.type()==='error'&&msg.text().includes('not focusable'))messages.push(msg.text());});
  let assessment={id:'assessment-1',title:'合成编程练习',mode:'exam',published:true,can_manage:true,revision:1,config:structuredClone(examConfig),questions:[structuredClone(program),structuredClone(choice)]};
  const capture=async(label)=>{if(evidence)await page.screenshot({path:path.join(evidence,width+'-'+label+'.png'),animations:'disabled'});};
  try{
-  await page.route('**/api/v1/**',async route=>{
-   const req=route.request(),p=new URL(req.url()).pathname,method=req.method();requests.push(method+' '+p);
+  await page.route('**/*',async route=>{
+   const req=route.request(),url=new URL(req.url()),p=url.pathname,method=req.method();
+   if(url.origin!==origin){outside.push(url.origin);return route.abort();}
+   if(!p.startsWith('/api/v1/'))return route.continue();
+   requests.push(method+' '+p);
    const json=value=>route.fulfill({json:value});
    if(method==='GET'&&p==='/api/v1/classes/class-1/assessments')return json({items:[{...assessment,attempt_count:0,question_count:2}],judge_runtimes:judgeRuntimes});
    if(method==='GET'&&p==='/api/v1/classes/class-1/questions')return json({items:[],judge_runtimes:judgeRuntimes});
@@ -36,8 +40,12 @@ async function scenario(browser,origin,width){
     attachmentPosts.push(req.postDataBuffer().toString());const asset={id:'fixture-attachment-'+attachmentPosts.length,name:'fixture-attachment.txt',state:'ready',media_type:'text/plain',size:24,metadata:{},url:'/api/v1/assets/fixture-attachment'};
     if(attachmentMode==='hold'){await attachmentGate;return route.fulfill({json:asset}).catch(()=>{});}
     if(attachmentMode==='fail'){await attachmentFailureGate;return route.fulfill({status:503,json:{error:'合成附件上传失败'}});}
-    return json(asset);
+    return json(attachmentMode==='processing'?{...asset,state:'processing'}:asset);
    }
+   if(method==='GET'&&p==='/api/v1/assets/fixture-attachment-3/metadata/events'){
+    await attachmentProcessingGate;return route.fulfill({contentType:'text/event-stream',body:'event: job\ndata: '+JSON.stringify({id:'fixture-attachment-3',status:'completed'})+'\n\n'});
+   }
+   if(method==='GET'&&p==='/api/v1/assets/fixture-attachment-3/metadata')return json({id:'fixture-attachment-3',name:'fixture-attachment.txt',state:'ready',media_type:'text/plain',size:24,metadata:{}});
    if(method==='POST'&&p==='/api/v1/classes/class-1/question-data'){
     const body=req.postDataJSON();dataPosts.push(body);
     if(body.name==='cancel.txt'){await cancelGate;return route.fulfill({json:{id:'cancel-data',name:body.name,size:1}}).catch(()=>{});}
@@ -88,7 +96,12 @@ async function scenario(browser,origin,width){
    assert.equal(await native.element().evaluate((el,expected)=>el===expected,await disclosure.getByLabel('选择附件',{exact:true}).elementHandle()),true,'native chooser belongs to ordinary attachment input');
    await Promise.all([page.waitForRequest(r=>r.method()==='POST'&&new URL(r.url()).pathname.endsWith('/assets')),native.setFiles({name:'fixture-attachment.txt',mimeType:'text/plain',buffer:Buffer.from('plain fixture attachment')})]);
    const cancel=disclosure.getByRole('button',{name:'取消上传',exact:true});await cancel.waitFor();assert(await save.isDisabled());
+   const progress=disclosure.getByRole('progressbar',{name:'当前附件处理进度',exact:true});
+   assert.equal(await progress.count(),1,'question attachment uses an accessible shared progress bar while active');
+   await progress.waitFor();
+   assert(await progress.evaluate(el=>{const state=el.closest('.question-attachment-editor').querySelector('[data-question-attachment-status]');const shown=state?.textContent.match(/(\d+)%/);return shown?el.hasAttribute('value')&&Math.round(el.value)===Number(shown[1]):!el.hasAttribute('value');}),'progress reflects actual phase percentage, otherwise indeterminate');
    await tab('学生代码与样例').click();
+   await editor.getByRole('progressbar',{name:'当前附件处理进度',exact:true}).waitFor();
    await editor.getByRole('button',{name:'查看附件',exact:true}).click();
    const state=disclosure.getByRole('status').filter({hasText:'fixture-attachment.txt'});await state.waitFor();
    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
@@ -98,7 +111,7 @@ async function scenario(browser,origin,width){
    assert(await cancel.evaluate(el=>{const r=el.getBoundingClientRect();return el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));}),'cancel visible after explicit reveal');
    await capture('attachment-reveal-uploading');
    await cancel.click();
-   await disclosure.getByText('上传已暂停。',{exact:true}).waitFor();
+   await disclosure.getByText('上传已暂停。',{exact:true}).waitFor();assert.equal(await progress.count(),0,'cancelled transfer leaves no active bar');
    attachmentMode='fail';releaseAttachment();
    const second=page.waitForRequest(r=>r.method()==='POST'&&new URL(r.url()).pathname.endsWith('/assets'));
    await disclosure.getByRole('button',{name:'继续上传剩余附件',exact:true}).click();await second;
@@ -111,8 +124,13 @@ async function scenario(browser,origin,width){
    assert(failGeometry.focused&&failGeometry.hit&&failGeometry.top>=0&&failGeometry.bottom<=failGeometry.viewport+1,'explicit view attachment must reach its own error: '+JSON.stringify(failGeometry));
    await capture('attachment-reveal-failed');
    const recoveryGeometry=await disclosure.locator('.attachment-recovery button').evaluateAll(buttons=>buttons.map(b=>{const r=b.getBoundingClientRect();return [r.width,r.height];}));assert(recoveryGeometry.length>=2&&recoveryGeometry.every(([w,h])=>w>=44&&h>=44),'ordinary attachment recovery targets');
-   attachmentMode='ok';await disclosure.getByRole('button',{name:'继续上传剩余附件',exact:true}).click();
-   await disclosure.getByText('附件已上传。',{exact:true}).waitFor();await disclosure.getByRole('button',{name:'移除附件 fixture-attachment.txt',exact:true}).click();
+   assert.equal(await progress.count(),0,'failed transfer leaves no active bar');
+   attachmentMode='processing';await disclosure.getByRole('button',{name:'继续上传剩余附件',exact:true}).click();
+   await disclosure.getByText('正在处理 fixture-attachment.txt',{exact:true}).waitFor();
+   await progress.waitFor();assert.equal(await progress.getAttribute('value'),null,'server processing has no invented percentage');
+   releaseAttachmentProcessing();
+   await disclosure.getByText('附件已上传。',{exact:true}).waitFor();assert.equal(await progress.count(),0,'completed transfer clears the active bar');
+   attachmentMode='ok';await disclosure.getByRole('button',{name:'移除附件 fixture-attachment.txt',exact:true}).click();
    assert.equal(attachmentPosts.length,3);for(const bytes of attachmentPosts)assert.match(bytes,/plain fixture attachment/);
    const dropped=page.waitForRequest(r=>r.method()==='POST'&&new URL(r.url()).pathname.endsWith('/assets'));
    await disclosure.locator('.upload-picker').evaluate(el=>{const data=new DataTransfer();data.items.add(new File(['plain fixture attachment'],'fixture-attachment.txt',{type:'text/plain'}));el.dispatchEvent(new DragEvent('dragover',{dataTransfer:data,bubbles:true,cancelable:true}));el.dispatchEvent(new DragEvent('drop',{dataTransfer:data,bubbles:true,cancelable:true}));});
@@ -249,23 +267,25 @@ async function scenario(browser,origin,width){
    assert(await editor.getByText(/当前配置的判题环境暂不可用/).isVisible());
   }
   assert(!requests.some(r=>/\/attempts|\/start|\/trial|\/secure/.test(r)));
-  assert.deepEqual(errors,[]);assert.deepEqual(messages,[]);
+  assert.deepEqual(errors,[]);assert.deepEqual(messages,[]);assert.deepEqual(outside,[]);
   const finalWidths=await page.evaluate(()=>[document.documentElement.scrollWidth,document.documentElement.clientWidth]);
   assert(finalWidths[0]<=width+1&&finalWidths[1]===width);
   console.log(JSON.stringify({width,pass:true,submits:posts.length,initialGeometry,finalWidths,invalidFieldFocused:true,examConfigUnchanged:true}));
- }finally{releaseData();releaseCancel();releaseAttachment();releaseAttachmentFailure();await context.close();}
+ }finally{releaseData();releaseCancel();releaseAttachment();releaseAttachmentFailure();releaseAttachmentProcessing();await context.close();}
 }
 
 (async()=>{
  const cacheDir=fs.mkdtempSync(path.join(os.tmpdir(),'sc-question-workflow-'));
  if(evidence)fs.mkdirSync(evidence,{recursive:true});
  const {createServer}=await import('vite'),{default:react}=await import('@vitejs/plugin-react');
- const vite=await createServer({configFile:false,root:path.resolve(__dirname,'..'),cacheDir,plugins:[react()],
-  optimizeDeps:{entries:['tests/assessment_trial_mock.html']},server:{host:'127.0.0.1',port:0,hmr:false}});
+ const root=path.resolve(__dirname,'..'),deps=fs.realpathSync(path.join(root,'node_modules'));
+ const port=await new Promise((resolve,reject)=>{const probe=net.createServer();probe.on('error',reject);probe.listen(0,'127.0.0.1',()=>{const value=probe.address().port;probe.close(error=>error?reject(error):resolve(value));});});
+ const vite=await createServer({configFile:false,root,cacheDir,plugins:[react()],
+  optimizeDeps:{entries:['tests/assessment_trial_mock.html']},server:{host:'127.0.0.1',port,strictPort:true,hmr:false,fs:{allow:[root,deps]}}});
  let browser;
  try{
   await vite.listen();
   browser=await chromium.launch({headless:true,executablePath:process.env.SMARTCOURSE_CHROMIUM_EXECUTABLE});
   for(const width of [1440,320,390])await scenario(browser,'http://127.0.0.1:'+vite.httpServer.address().port,width);
- }finally{if(browser)await browser.close();await vite.close();}
+ }finally{if(browser)await browser.close();await vite.close();if(path.dirname(path.resolve(cacheDir))===path.resolve(os.tmpdir())&&path.basename(cacheDir).startsWith('sc-question-workflow-'))fs.rmSync(cacheDir,{recursive:true,force:true});}
 })().catch(e=>{console.error(e.stack||e);process.exitCode=1;});

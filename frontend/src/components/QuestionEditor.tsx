@@ -56,6 +56,7 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
  useEffect(()=>{setTopicText((q.topics||[]).join(', '));},[q.id]);
  useEffect(()=>{setJunitText((q.junit_classes||[]).join('\n'));},[q.id,q.type]);
  const [uploading,setUploading]=useState(false),[attachmentStatus,setAttachmentStatus]=useState(''),[attachmentError,setAttachmentError]=useState('');
+ const [attachmentProgress,setAttachmentProgress]=useState<number>();
  const [dataBusy,setDataBusy]=useState(false),[dataError,setDataError]=useState(''),[dataStatus,setDataStatus]=useState('');
  const [dataRetryFiles,setDataRetryFiles]=useState<File[]>([]);
  useEffect(()=>{setDataRetryFiles([]);},[q.id,q.type]);
@@ -138,19 +139,31 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
   const existing=[...((latest.current.attachments||[]) as QuestionAttachment[])];
   if(existing.length+selected.length>8){setAttachmentError('每道题最多添加 8 个附件。');return;}
   const controller=new AbortController();uploadController.current=controller;
-  reportUploadState();setUploading(true);setAttachmentError('');
+  reportUploadState();setUploading(true);setAttachmentError('');setAttachmentProgress(undefined);
   let next=existing;let index=0;setPendingAttachments([]);
   try{
    for(;index<selected.length;index++){
     const file=selected[index];
+    setAttachmentProgress(undefined);
     setAttachmentStatus(`正在上传 ${file.name} · ${index+1}/${selected.length}`);
     const local=latest.current.attachment_max_mib;
     const course=classId?await request<{upload_max_mib:number;attachment_max_mib?:number|null}>(`/classes/${classId}`,'GET',undefined,controller.signal):await request<{upload_max_mib:number;attachment_max_mib?:number|null}>('/me','GET',undefined,controller.signal);
     const max=Math.min(local??Infinity,course.attachment_max_mib??Infinity,course.upload_max_mib)*1024*1024;
     let phase:'compressing'|'checking'|'uploading'='uploading';
-    let asset=received.get(file)??await upload(file,false,percent=>{if(!controller.signal.aborted)setAttachmentStatus(`${phase==='compressing'?'正在压缩':phase==='checking'?'正在校验':'正在上传'} ${file.name} · ${Math.round(percent)}%`);},controller.signal,max,classId,value=>{phase=value;if(!controller.signal.aborted)setAttachmentStatus(`${phase==='compressing'?'正在压缩':phase==='checking'?'正在校验':'正在上传'} ${file.name} · ${index+1}/${selected.length}`);});
+    const phaseLabel=()=>phase==='compressing'?'正在压缩':phase==='checking'?'正在校验':'正在上传';
+    const active=()=>uploadController.current===controller&&!controller.signal.aborted;
+    let asset=received.get(file)??await upload(file,false,percent=>{
+     if(!active())return;
+     const value=Number.isFinite(percent)&&percent>=0&&percent<=100?percent:undefined;
+     setAttachmentProgress(value);
+     setAttachmentStatus(`${phaseLabel()} ${file.name} · ${value===undefined?`${index+1}/${selected.length}`:`${Math.round(value)}%`}`);
+    },controller.signal,max,classId,value=>{
+     phase=value;if(!active())return;
+     setAttachmentProgress(undefined);
+     setAttachmentStatus(`${phaseLabel()} ${file.name} · ${index+1}/${selected.length}`);
+    });
     received.set(file,asset);
-    if(asset.state==='processing')setAttachmentStatus(`正在处理 ${file.name}`);
+    if(asset.state==='processing'){setAttachmentProgress(undefined);setAttachmentStatus(`正在处理 ${file.name}`);}
     asset=await waitReady(asset,controller.signal);controller.signal.throwIfAborted();
     received.delete(file);
     next=next.some(v=>v.id===asset.id)?next:[...next,{id:asset.id,name:asset.name||file.name,media_type:asset.media_type,size:asset.size,preview_ready:!!asset.preview_ready,codec:typeof asset.metadata?.codec==='string'?asset.metadata.codec:undefined}];
@@ -160,7 +173,7 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
   }catch(error){
    if(uploadController.current===controller){setPendingAttachments(selected.slice(index));setAttachmentStatus('');setAttachmentError(controller.signal.aborted?'上传已暂停。':selected[index].name+'：'+(error as Error).message);}
   }finally{
-   if(uploadController.current===controller){uploadController.current=null;setUploading(false);reportUploadState();}
+   if(uploadController.current===controller){uploadController.current=null;setUploading(false);setAttachmentProgress(undefined);reportUploadState();}
   }
  }
 
@@ -265,7 +278,10 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
    {remaining.length>0&&<div className="attachment-recovery" data-question-attachment-recovery tabIndex={-1}><ul>{remaining.map((f,i)=><li key={i}>{f.name} · {i===0?'未完成':'等待上传'} <button type="button" className="text-button" disabled={disabled||uploading} onClick={()=>{received.delete(f);const index=remainingRef.current.indexOf(f);if(index>=0)setPendingAttachments(remainingRef.current.filter((_,j)=>j!==index));reportUploadState();setAttachmentError('');}}>移除 {f.name}</button></li>)}</ul>
     <button type="button" className="secondary" disabled={disabled||uploading||dataBusy} onClick={()=>void addAttachments(remainingRef.current,true)}>继续上传剩余附件</button></div>}
    {uploading&&<button type="button" className="text-button" onClick={()=>{uploadController.current?.abort();setAttachmentStatus('上传已取消。');}}>取消上传</button>}
-   {attachmentStatus&&<small className="muted" role="status" data-question-attachment-status data-question-attachment-uploading={uploading?true:undefined} tabIndex={-1}>{attachmentStatus}</small>}
+   {attachmentStatus&&<div className={uploading?'upload-transfer':undefined}>
+    <small id={tabsId+'-attachment-status'} className="muted" role="status" data-question-attachment-status data-question-attachment-uploading={uploading?true:undefined} tabIndex={-1}>{attachmentStatus}</small>
+    {uploading&&<progress max={100} value={attachmentProgress} aria-label="当前附件处理进度" aria-describedby={tabsId+'-attachment-status'}/>}
+   </div>}
    {(!programming||panel==='prompt')&&attachmentError&&<div data-question-attachment-error><ErrorMessage message={attachmentError}/></div>}
   </div>}
  </>;
@@ -305,7 +321,8 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
     {panel!=='judge'&&<button type="button" className="text-button" onClick={()=>{setPanel('judge');tabRefs.current.judge?.focus();}}>查看判题环境</button>}
    </div>}
    {panel!=='prompt'&&(attachmentError||uploading||remaining.length>0)&&<div className="sc-question-offstage-error">
-    {uploading&&<p role="status">{attachmentStatus||'正在上传题目附件…'}</p>}<ErrorMessage message={attachmentError}/><button type="button" className="text-button" onClick={revealAttachmentFeedback}>查看附件</button>
+    {uploading&&<div className="upload-transfer"><p id={tabsId+'-attachment-offstage'} role="status">{attachmentStatus||'正在上传题目附件…'}</p>
+     <progress max={100} value={attachmentProgress} aria-label="当前附件处理进度" aria-describedby={tabsId+'-attachment-offstage'}/></div>}<ErrorMessage message={attachmentError}/><button type="button" className="text-button" onClick={revealAttachmentFeedback}>查看附件</button>
    </div>}
    {panel!=='student'&&(dataError||dataBusy)&&<div className="sc-question-offstage-error">
     {dataBusy&&<p role="status">{dataStatus||'正在保存运行资料…'}</p>}<ErrorMessage message={dataError}/><button type="button" className="text-button" onClick={()=>{setPanel('student');requestAnimationFrame(()=>{const region=runtimeDataRegion.current;if(!region)return;const target=runtimeDataError.current??runtimeDataStatus.current??region;target.scrollIntoView({block:'center',inline:'nearest'});target.focus({preventScroll:true});});}}>查看运行资料</button>
