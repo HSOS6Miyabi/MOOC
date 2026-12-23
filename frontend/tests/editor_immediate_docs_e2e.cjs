@@ -167,16 +167,37 @@ async function mobileSelectedDetails(browser,base,artifacts){
     first.reply();await info.filter({hasText:expectedDoc(items[0])}).waitFor({timeout:5000});
    }
    if(mode==='manual'){
-    const starting=await info.evaluate(e=>({scroll:e.scrollTop,client:e.clientHeight,max:e.scrollHeight}));
+    // Capture anonymous node identities and geometry, without recording documentation text.
+    // Reuse the original reads around PageDown and PageUp; log only on failure.
+    const scrollSample=()=>info.evaluate(el=>{
+     const doc=el.ownerDocument,w=doc.defaultView;
+     const ids=w.__scDocScrollFixtureIds??=(new WeakMap());
+     const getId=node=>{
+      if(!node)return null;
+      if(!ids.has(node))ids.set(node,(w.__scDocScrollFixtureSeq=(w.__scDocScrollFixtureSeq??0)+1));
+      return ids.get(node);
+     };
+     const active=doc.activeElement,selected=active?.getAttribute('aria-activedescendant');
+     return {scroll:el.scrollTop,client:el.clientHeight,max:el.scrollHeight,
+      pane:getId(el),body:getId(el.querySelector('[data-completion-documentation]')),
+      row:getId(selected?doc.getElementById(selected):null),
+      focused:active?.classList.contains('cm-content')??false};
+    });
+    const starting=await scrollSample();
     assert(starting.max>starting.client,'long documentation fixture must be actually scrollable');
     const count=pending.length;
     assert(await input.evaluate(e=>document.activeElement===e),'manual reveal must keep editor focus');
     await page.keyboard.press('Alt+PageDown');
-    assert(await info.evaluate((el,previous)=>el.scrollTop>previous,starting.scroll),'keyboard must scroll only the current documentation');
+    const down=await scrollSample();
+    assert(down.scroll>starting.scroll,'keyboard must scroll only the current documentation');
     assert(await input.evaluate(e=>document.activeElement===e));
     assert(await row.filter({hasText:items[0].label}).isVisible(),'scrolling documentation must not change selected completion');
+    const beforeUp=await scrollSample();
     await page.keyboard.press('Alt+PageUp');
-    assert.equal(await info.evaluate(e=>e.scrollTop),starting.scroll,'keyboard must be able to return through the document');
+    const returnedInitial=await scrollSample();
+    if(returnedInitial.scroll!==starting.scroll)
+     console.log('documentation initial page return '+JSON.stringify({starting,down,beforeUp,returned:returnedInitial}));
+    assert.equal(returnedInitial.scroll,starting.scroll,'keyboard must be able to return through the document');
     // CodeMirror can remeasure the available popup height after a keypress (font or parent layout).
     // Stabilize the two sizes in a synthetic browser so the return target remains deterministic.
     const pane=await info.evaluate(el=>{
@@ -199,6 +220,28 @@ async function mobileSelectedDetails(browser,base,artifacts){
     const shifted=await info.evaluate(el=>{el.scrollTop+=17;return {before:el.scrollTop,step:Math.max(24,el.clientHeight-24)};});
     await page.keyboard.press('Alt+PageUp');
     assert.equal(await info.evaluate(el=>el.scrollTop),Math.max(0,shifted.before-shifted.step),'after independent scrolling the key must not jump to the old marker');
+    // Growing a viewport at its last page legitimately clamps the current scroll
+    // offset. It is not independent scrolling, so the earlier page marker survives.
+    const bottomStart=await info.evaluate(el=>{
+     const max=el.scrollHeight-el.clientHeight;
+     el.scrollTop=max-80;
+     return {top:el.scrollTop,max,height:el.clientHeight,original:el.getAttribute('style')};
+    });
+    assert(bottomStart.top>0&&bottomStart.max-bottomStart.top===80,'fixture has a final partial page');
+    await page.keyboard.press('Alt+PageDown');
+    assert.equal(await info.evaluate(el=>el.scrollTop),bottomStart.max,'page-down reaches the final page');
+    const grown=await info.evaluate((el,height)=>{
+     el.style.setProperty('max-height',height+'px','important');
+     return {top:el.scrollTop,max:el.scrollHeight-el.clientHeight,height:el.clientHeight};
+    },bottomStart.height+32);
+    assert(grown.height>bottomStart.height&&grown.max<bottomStart.max&&grown.max>bottomStart.top,
+     'fixture must actually grow and clamp while the previous marker remains reachable');
+    assert.equal(grown.top,grown.max,'viewport growth legitimately clamps the final-page offset');
+    await page.keyboard.press('Alt+PageUp');
+    const bottomReturned=await info.evaluate(el=>el.scrollTop);
+    console.log('documentation final-page clamp '+JSON.stringify({starting:bottomStart.top,oldMax:bottomStart.max,newMax:grown.max,returned:bottomReturned}));
+    assert.equal(bottomReturned,bottomStart.top,'a clamped final page must return to the earlier page marker');
+    await info.evaluate((el,style)=>style===null?el.removeAttribute('style'):el.setAttribute('style',style),bottomStart.original);
     assert(await input.evaluate(e=>document.activeElement===e));
     assert(await row.filter({hasText:items[0].label}).isVisible());
     assert.equal(pending.length,count,'scrolling must not re-resolve or request documentation');

@@ -74,7 +74,7 @@ export default memo(function MobileCodeEditor({positions,semantic,filename,comma
  colorRef.current=colorSnapshot;
  const colorPlugin=useMemo(()=>mobileCodeColoring(()=>colorRef.current),[]);
  const currentView=useRef<EditorView|null>(null);
- const lastDocumentationPage=useRef<{pane:HTMLElement;from:number;to:number}|null>(null);
+ const lastDocumentationPage=useRef<{pane:HTMLElement;body:Element;row:HTMLElement;from:number;to:number}|null>(null);
  const diagnosticSnapshot=useRef(diagnostics);diagnosticSnapshot.current=diagnostics;
  const diagnosticExtension=useMobileStaticDiagnostics(currentView,documentKey,diagnostics,diagnosticJump,language==='java'&&!!semantic&&!!filename);
  const requestSignature=useRef<(view:EditorView)=>void>(()=>{});
@@ -264,9 +264,11 @@ export default memo(function MobileCodeEditor({positions,semantic,filename,comma
    const content=currentView.current?.contentDOM;
    if(!content||e.target!==content)return;
    const doc=content.ownerDocument,active=content.getAttribute('aria-activedescendant');
-   const info=active&&doc.getElementById(active)?.getAttribute('aria-describedby');
+   const row=active?doc.getElementById(active):null;
+    const info=row?.getAttribute('aria-describedby');
    const pane=info?doc.getElementById(info):null;
-   if(!pane?.classList.contains('cm-mobile-completion-doc')||!pane.querySelector('[data-completion-documentation]')||
+   const body=pane?.querySelector('[data-completion-documentation]');
+    if(!row||!pane?.classList.contains('cm-mobile-completion-doc')||!body||
       pane.clientHeight<=0||pane.scrollHeight<=pane.clientHeight+1)return;
    // Keep native row navigation, focus, acceptance and Escape with the editor.
    e.preventDefault();e.stopPropagation();
@@ -274,11 +276,14 @@ export default memo(function MobileCodeEditor({positions,semantic,filename,comma
    const previous=lastDocumentationPage.current;
    if(e.key==='PageDown'){
     pane.scrollTop=before+step;
-    if(pane.scrollTop!==before)lastDocumentationPage.current={pane,from:before,to:pane.scrollTop};
+    if(pane.scrollTop!==before)lastDocumentationPage.current={pane,body,row,from:before,to:pane.scrollTop};
    }else{
     // A remeasured viewport can change the page step between the two keys.
     // Return to the last marker only for this pane, if it has not been scrolled elsewhere.
-    pane.scrollTop=previous?.pane===pane&&Math.abs(previous.to-before)<=1?previous.from:before-step;
+    const max=Math.max(0,pane.scrollHeight-pane.clientHeight);
+    const samePage=previous?.pane===pane&&previous.body===body&&previous.row===row&&
+     Math.abs(Math.min(previous.to,max)-before)<=1;
+    pane.scrollTop=samePage?previous.from:before-step;
     lastDocumentationPage.current=null;
    }
   }} onKeyDown={e=>{
