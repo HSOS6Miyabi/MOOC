@@ -23,6 +23,7 @@ html:has(.sc-ppt-presentation[open]) { overflow:hidden; }
 }
 .sc-ppt-stage canvas[hidden] { display:none; }
 .sc-ppt-stage :is(p,[role=alert]) { margin:0; padding:12px; text-align:center; }
+.sc-ppt-stage .sc-ppt-pending-caption { position:absolute; inset-block-start:8px; inset-inline-start:50%; transform:translateX(-50%); max-inline-size:calc(100% - 16px); padding:6px 10px; border-radius:6px; background:#242b36; color:#f5f7fb; pointer-events:none; }
 .sc-ppt-controls {
  justify-self:start; display:flex; align-items:center; flex-wrap:wrap; gap:3px;
  max-inline-size:100%; border-radius:9px;

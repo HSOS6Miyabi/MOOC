@@ -22,7 +22,7 @@ type PageSize={width:number;height:number};
 function PresentationSlide({pdf,page}:{pdf:PDFDocumentProxy;page:number}){
  const stage=useRef<HTMLDivElement>(null),canvas=useRef<HTMLCanvasElement>(null);
  const [available,setAvailable]=useState<PageSize|null>(null);
- const [frame,setFrame]=useState<PageSize|null>(null),[failed,setFailed]=useState(false),[retry,tryAgain]=useState(0);
+ const [frame,setFrame]=useState<(PageSize&{page:number})|null>(null),[failed,setFailed]=useState(false),[retry,tryAgain]=useState(0);
  useLayoutEffect(()=>{
   const el=stage.current;if(!el)return;
   const measure=()=>{
@@ -63,7 +63,7 @@ function PresentationSlide({pdf,page}:{pdf:PDFDocumentProxy;page:number}){
     if(!display)throw new Error('Canvas unavailable');
     element.width=backing.width;element.height=backing.height;
     display.drawImage(staging,0,0);
-    setFrame({width:viewport.width,height:viewport.height});
+    setFrame({width:viewport.width,height:viewport.height,page});
    }finally{
     staging.width=0;staging.height=0;
    }
@@ -77,9 +77,9 @@ function PresentationSlide({pdf,page}:{pdf:PDFDocumentProxy;page:number}){
  const fit=frame&&available?Math.min(1,available.width/frame.width,available.height/frame.height):1;
  const displaySize=frame?{width:frame.width*fit,height:frame.height*fit}:undefined;
  return <div ref={stage} className="sc-ppt-stage">
-  <canvas ref={canvas} hidden={!frame||failed} role="img" aria-label={'第 '+page+' 张幻灯片'}
+  <canvas ref={canvas} hidden={!frame||failed} role="img" aria-label={'第 '+(frame?.page??page)+' 张幻灯片'}
    style={displaySize}/>
-  {!frame&&!failed&&<p role="status">正在加载第 {page} 张幻灯片…</p>}
+  {!failed&&(!frame||frame.page!==page)&&<p role="status" className={frame?'sc-ppt-pending-caption':undefined}>正在加载第 {page} 张幻灯片…</p>}
   {failed&&<div role="alert">第 {page} 张幻灯片加载失败。
    <button type="button" onClick={()=>tryAgain(value=>value+1)}>重新加载</button>
   </div>}
@@ -247,7 +247,7 @@ function PowerPointPresentation({pdf,getPage,onReturn}:PdfPresentationState){
         surface.current?.focus({preventScroll:true});move(1);
        }
       }}>
-      <PresentationSlide key={page} pdf={pdf} page={page}/>
+      <PresentationSlide pdf={pdf} page={page}/>
      </div>
      <div className="sc-ppt-controls" role="group" aria-label="幻灯片控制">
       <button ref={previousButton} type="button" aria-label="上一张幻灯片" title="上一张（←）" disabled={page<=1} onClick={()=>move(-1)}><ChevronLeft size={19} aria-hidden="true"/></button>
