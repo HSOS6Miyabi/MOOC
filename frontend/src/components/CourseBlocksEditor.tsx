@@ -293,7 +293,7 @@ function SourceFiles({block,update,disabled,historyScope}:{block:Extract<AuthorC
     <label>文件名<input key={nameEdit.index} autoFocus value={nameEdit.value} disabled={disabled}
      aria-invalid={!!error} aria-describedby={error?editorId+'-error':undefined}
      onChange={e=>{setNameEdit({...nameEdit,value:e.currentTarget.value});setError('');}}
-     onKeyDown={e=>{if(e.nativeEvent.isComposing)return;if(e.key==='Enter'){e.preventDefault();e.stopPropagation();rename();}
+     onKeyDown={e=>{if(e.nativeEvent.isComposing||e.keyCode===229)return;if(e.key==='Enter'){e.preventDefault();e.stopPropagation();rename();}
       else if(e.key==='Escape'){e.preventDefault();e.stopPropagation();finishName();}}}/></label>
     <button type="button" className="secondary" disabled={disabled} onClick={rename}>{nameEdit.index<0?'创建':'保存'}</button>
     <button type="button" className="secondary" onClick={()=>finishName()}>取消</button>
