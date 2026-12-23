@@ -91,6 +91,26 @@ async function one(browser,base,width,role){
    const value=JSON.parse(await page.getByTestId('question-fixture').textContent());
    assert.match(value.starter_files[0].content,/class Main/);
    assert(!value.starter_files[0].content.includes('Mentor'));
+   // Closing a teacher authoring editor must preserve its own file caret,
+   // just as a student lab's navigation view does. No server write is used.
+   const original=value.starter_files[0].content,marker='syntheticCaretFixture';
+   await input.focus();
+   await page.keyboard.press('Control+End');
+   await page.keyboard.insertText(marker);
+   await page.waitForFunction(expected=>JSON.parse(document.querySelector('[data-testid="question-fixture"]').textContent).starter_files[0].content===expected,original+marker,{timeout:4000});
+   await page.keyboard.press('Control+z');
+   await page.waitForFunction(expected=>JSON.parse(document.querySelector('[data-testid="question-fixture"]').textContent).starter_files[0].content===expected,original,{timeout:4000});
+   await page.keyboard.press('Control+End');
+   const starter=page.locator('[data-source-kind="starter_files"]');
+   await starter.getByRole('button',{name:'收起代码编辑器',exact:true}).click();
+   await editor.waitFor({state:'detached'});
+   await starter.getByRole('button',{name:'编辑源码（1 个文件）',exact:true}).click();
+   await input.waitFor({timeout:16000});
+   await input.focus();
+   await page.keyboard.insertText(marker);
+   await page.waitForFunction(expected=>JSON.parse(document.querySelector('[data-testid="question-fixture"]').textContent).starter_files[0].content===expected,original+marker,{timeout:4000});
+   await page.keyboard.press('Control+z');
+   await page.waitForFunction(expected=>JSON.parse(document.querySelector('[data-testid="question-fixture"]').textContent).starter_files[0].content===expected,original,{timeout:4000});
   }
   assert.deepEqual(errors,[]);assert.deepEqual(nonLocal,[]);
   assert.deepEqual(writes,role==='student'?

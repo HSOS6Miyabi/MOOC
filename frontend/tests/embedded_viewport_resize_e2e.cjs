@@ -300,6 +300,23 @@ async function main(){
    await dragHeight(page,ctx,vg,width!==1440);
    assert.ok(await video.evaluate(e=>e.getBoundingClientRect().height)>=start+42,'pointer/touch drag expands video');
    await vg.press('Enter');assert.equal(await video.evaluate(e=>e.closest('.embedded-video-viewport').classList.contains('embedded-video-custom')),false);
+    const capture=page.getByRole('region',{name:'合成程序窗口截图',exact:true}),invalid=page.getByRole('region',{name:'无效程序截图',exact:true});
+    const ca=capture.getByRole('region',{name:'程序窗口截图显示区'}),cg=capture.getByRole('separator',{name:'调整程序窗口截图高度'}),ci=ca.getByRole('img',{name:'Java 程序运行时的窗口截图'});
+    await ci.scrollIntoViewIfNeeded();await page.waitForFunction(e=>e.complete&&e.naturalWidth===640&&e.naturalHeight===360,await ci.elementHandle());
+    const capNode=await ci.elementHandle(),capSource=await ci.getAttribute('src'),capDefault=await pixels(ca);
+    assert.equal(await ca.evaluate(e=>e.style.height),'');assert.equal(await invalid.getByRole('img').count(),0);assert.equal(await invalid.getByRole('separator').count(),0);
+    const broken=page.getByRole('region',{name:'不能解码的程序截图',exact:true}),brokenImg=broken.getByRole('img');
+    await brokenImg.scrollIntoViewIfNeeded();await page.waitForFunction(e=>e.complete&&e.naturalWidth===0&&e.naturalHeight===0,await brokenImg.elementHandle());
+    assert.equal(await broken.getByRole('separator').count(),0,'an undecodable PNG signature has no resize grip');
+    assert.ok(await pixels(cg)>=(width===1440?24:44));
+    const keepVideoHeight=await pixels(video);
+    const checkCapture=async size=>{assert.ok(Math.abs(await pixels(ca)-size)<=2);assert.equal(await ci.getAttribute('src'),capSource);assert.ok(await ci.evaluate((e,old)=>{const r=e.getBoundingClientRect(),p=e.parentElement.getBoundingClientRect();return e===old&&Math.abs(r.width/r.height-16/9)<.025&&r.width<=p.width+1&&r.height<=p.height+1;},capNode));};
+    await cg.press('Home');await checkCapture(180);assert.ok(await cg.evaluate(e=>document.activeElement===e));
+    await cg.press('ArrowDown');await checkCapture(212);assert.ok(await cg.evaluate(e=>document.activeElement===e));
+    await dragHeight(page,ctx,cg,width!==1440);await checkCapture(276);
+    assert.ok(Math.abs(await pixels(video)-keepVideoHeight)<=1,'screenshot resize must not resize video');
+    await cg.press('Enter');assert.ok(await cg.evaluate(e=>document.activeElement===e),'reset keeps grip focus');assert.equal(await ca.evaluate(e=>e.style.height),'');assert.ok(Math.abs(await pixels(ca)-capDefault)<=2);
+    assert.ok(await ci.evaluate((e,old)=>e===old,capNode));assert.equal(await ci.getAttribute('src'),capSource);
 
    await openZoom();
    const link=pdfView.getByRole('link',{name:'打开原文件',exact:true});
