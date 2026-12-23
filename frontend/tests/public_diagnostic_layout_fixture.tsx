@@ -29,6 +29,20 @@ function Fixture(){
    {code:'compile_error',file:'Public.java',line:3,message:'Unmapped public compiler explanation'},
    {message:'Unmapped public result explanation'},
   ]}}/></section>
+  <section className="grade-feedback" aria-label="合成旧版编译结果"><JudgeDiagnostics result={{verdict:'compile_error',diagnostics:[
+   {code:'compiler_rejected',file:'Main.java',line:12,column:4,message:'编译器指出此处有错误；未返回可公开的详细原因。'},
+   {message:'编译器指出此处有错误；未返回可公开的详细原因。'},
+   {code:null,message:'编译器指出此处有错误；未返回可公开的详细原因。'},
+   {code:'compiler_rejected',message:'A different synthetic compiler explanation.'},
+  ]}}/></section>
+  <section className="grade-feedback" aria-label="合成其他编译诊断"><JudgeDiagnostics result={{verdict:'compile_error',diagnostics:[
+   {code:'syntax',message:'编译器指出此处有错误；未返回可公开的详细原因。'},
+   {code:'compiler_rejected',message:'编译器指出此处有错误；未返回可公开的详细原因。 (synthetic suffix)'},
+  ]}}/></section>
+  <section className="grade-feedback" aria-label="合成其他旧版结果"><JudgeDiagnostics result={{verdict:'wrong_answer',diagnostics:[
+   {message:'编译器指出此处有错误；未返回可公开的详细原因。'},
+   {code:null,message:'编译器指出此处有错误；未返回可公开的详细原因。'},
+  ]}}/></section>
  </main>;
 }
 createRoot(document.getElementById('root')!).render(<Fixture/>);

@@ -66,6 +66,18 @@ const original='Unmapped artificial diagnostic\n'+ 'PublicIdentifier'.repeat(23)
     assert.equal(await legacyList.getByText('Unmapped public compiler explanation',{exact:false}).count(),1);
     assert.equal(await legacyList.getByText('Public.java:3',{exact:true}).count(),1);
     assert.equal(await legacyList.getByText('Unmapped public result explanation',{exact:true}).count(),1);
+    const oldCompiler='编译器指出此处有错误；未返回可公开的详细原因。';
+    const newCompiler='编译器在此处报告错误，请检查代码。';
+    const compileList=page.getByRole('region',{name:'合成旧版编译结果'}).getByRole('list',{name:'判题诊断'});
+    assert.equal(await compileList.getByText(newCompiler,{exact:false}).count(),3,'only the exact compiler fallback is made clear');
+    assert.equal(await compileList.getByText(oldCompiler,{exact:false}).count(),0);
+    assert.equal(await compileList.getByText('Main.java:12:4',{exact:true}).count(),1,'location remains intact');
+    assert.equal(await compileList.getByText('A different synthetic compiler explanation.',{exact:true}).count(),1,'other public explanations are unchanged');
+    const otherCompile=page.getByRole('region',{name:'合成其他编译诊断'}).getByRole('list',{name:'判题诊断'});
+    assert.equal(await otherCompile.getByText(oldCompiler,{exact:true}).count(),1,'different explicit code is not inferred');
+    assert.equal(await otherCompile.getByText(oldCompiler+' (synthetic suffix)',{exact:true}).count(),1,'nonexact compiler text is unchanged');
+    const otherLegacy=page.getByRole('region',{name:'合成其他旧版结果'}).getByRole('list',{name:'判题诊断'});
+    assert.equal(await otherLegacy.getByText(oldCompiler,{exact:true}).count(),2,'legacy diagnostics under another verdict remain untouched');
     assert.deepEqual(outside,[]);assert.deepEqual(errors,[]);
     console.log('public diagnostic layout '+width+' '+JSON.stringify(layout)+'; input intact, safe row/column and static translation/original');
    }finally{await page.close();}

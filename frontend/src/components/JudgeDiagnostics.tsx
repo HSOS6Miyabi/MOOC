@@ -5,7 +5,10 @@ const verdicts: Record<string,string> = {
 
 const oldJUnitFailure='有测试断言未通过。隐藏测试的断言内容不会显示。';
 const oldStdioFailure='有测试的输出不符合要求。隐藏测试的输入和期望输出不会显示。';
+const oldCompilerRejected='编译器指出此处有错误；未返回可公开的详细原因。';
 function diagnosticText(code:unknown,message:string,verdict?:string){
+ if(message===oldCompilerRejected&&(code==='compiler_rejected'||((code===undefined||code===null)&&verdict==='compile_error')))
+  return '编译器在此处报告错误，请检查代码。';
  // Old stored public diagnostics may lack their code. Only the exact legacy
  // fallback text under a wrong-answer verdict is normalized in that case.
  if(code!=='wrong_answer'&&!((code===undefined||code===null)&&verdict==='wrong_answer'))return message;
