@@ -75,7 +75,8 @@ function PresentationSlide({pdf,page}:{pdf:PDFDocumentProxy;page:number}){
 
  // Keep the last rendered image fitted without stretching it while the new pixels render.
  const fit=frame&&available?Math.min(1,available.width/frame.width,available.height/frame.height):1;
- const displaySize=frame?{width:frame.width*fit,height:frame.height*fit}:undefined;
+ const immediateFit=typeof CSS!=='undefined'&&CSS.supports('container-type','size')&&CSS.supports('width','1cqh');
+ const displaySize=frame?(immediateFit?{width:`min(${frame.width*fit}px, 100cqw, ${100*frame.width/frame.height}cqh)`,height:'auto',aspectRatio:`${frame.width} / ${frame.height}`}:{width:frame.width*fit,height:frame.height*fit}):undefined;
  return <div ref={stage} className="sc-ppt-stage">
   <canvas ref={canvas} hidden={!frame||failed} role="img" aria-label={'第 '+(frame?.page??page)+' 张幻灯片'}
    style={displaySize}/>
