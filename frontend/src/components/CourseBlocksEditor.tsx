@@ -251,7 +251,7 @@ function SourceFiles({block,update,disabled,historyScope}:{block:Extract<AuthorC
   <div className="java-files-toolbar course-code-toolbar">
    <div className="code-tabs course-code-file-tabs" ref={tabs} role="group" aria-label="代码文件">
     {block.files.map((f,i)=><div key={editorKey(f)} className={i===index?'selected':''}>
-     <button type="button" aria-pressed={i===index} aria-keyshortcuts={!disabled?'F2':undefined} title={f.name} disabled={disabled}
+     <button type="button" aria-pressed={i===index} aria-keyshortcuts={!disabled?'F2':undefined} title={f.name}
       onClick={()=>{setSelected(i);setNameEdit(undefined);setError('');}}
       onKeyDown={e=>{if(courseRenameKeyAllowed(e,disabled)){e.preventDefault();setSelected(i);beginName({index:i,value:f.name},e.currentTarget);}}}
       onContextMenu={e=>{if(courseRenameContextAllowed(e,disabled)){e.preventDefault();setSelected(i);beginName({index:i,value:f.name},e.currentTarget);}}}>
@@ -306,7 +306,7 @@ function SourceFiles({block,update,disabled,historyScope}:{block:Extract<AuthorC
   {file&&<div ref={stage} className="java-workspace-editor-stage">
    <CodeEditor value={file.content} documentKey={editorKey(file)} filename={file.name} readOnly={disabled}
     language={language} label={`源码：${file.name}`} fitHeight={focused?focusHeight:undefined}
-    onChange={content=>update({...block,files:block.files.map((f,i)=>i===index?{...f,content}:f)})}/>
+    onChange={content=>{if(!disabled)update({...block,files:block.files.map((f,i)=>i===index?{...f,content}:f)});}}/>
   </div>}
   <small className="muted">读者可查看这组文件，不会在课程页面自动执行代码。</small>
  </div>;

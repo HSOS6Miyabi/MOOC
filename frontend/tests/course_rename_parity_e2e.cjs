@@ -37,7 +37,11 @@ async function commit(section,value){
     await tab(author,'Helper.kt').waitFor();await tab(reader,'Helper.kt').waitFor();
     const initial=await page.getByTestId('author-draft').textContent();
     if(readonly){
-     assert(await tab(author,'Helper.kt').isDisabled());
+     // Readonly permits browsing already-loaded files, never opening mutation controls.
+     assert(await tab(author,'Helper.kt').isEnabled());
+     assert(await tab(author,'新建文件').isDisabled());
+     assert.equal(await tab(author,'Helper.kt').getAttribute('aria-keyshortcuts'),null);
+     assert.equal(await author.getByRole('button',{name:'移除 Helper.kt',exact:true}).count(),0);
      for(const section of [author,reader]){
       await tab(section,'Helper.kt').dispatchEvent('keydown',{key:'F2',keyCode:113,bubbles:true,cancelable:true});
       assert.equal(await nameInput(section).count(),0);
