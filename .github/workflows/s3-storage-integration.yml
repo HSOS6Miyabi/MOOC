@@ -86,13 +86,48 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends ffmpeg libreoffice-writer libreoffice-calc libreoffice-impress fonts-noto-cjk
           python -m pip install boto3 requests -r tests/requirements-media.txt
-          docker run -d --name smartcourse-s3 -p 19000:9000 -e MINIO_ROOT_USER="$S3_TEST_ACCESS" -e MINIO_ROOT_PASSWORD="$S3_TEST_SECRET" -e MINIO_API_CORS_ALLOW_ORIGIN='*' ghcr.io/coollabsio/minio@sha256:a4938f37f1be1841b8e7b627ad0207b265345fd0d063e42d7410c78af0e63e68 server /data
-          for i in $(seq 1 90); do curl -fsS "$S3_TEST_ENDPOINT/minio/health/live" && break; sleep 1; done
           mkdir -p .local
+          docker run -d --name smartcourse-s3 -p 19000:9000 -e MINIO_ROOT_USER="$S3_TEST_ACCESS" -e MINIO_ROOT_PASSWORD="$S3_TEST_SECRET" -e MINIO_API_CORS_ALLOW_ORIGIN='*' ghcr.io/coollabsio/minio@sha256:a4938f37f1be1841b8e7b627ad0207b265345fd0d063e42d7410c78af0e63e68 server /data
+          startup_status() {
+            local code=-
+            if [[ $# -eq 3 ]]; then code=$3; fi
+            printf 'stage=%s outcome=%s exit_code=%s\n' "$1" "$2" "$code" | tee -a .local/s3-startup-status.txt
+          }
+          record_startup_exit() {
+            local code=0
+            wait "$2" || code=$?
+            startup_status "$1" child_exited "$code"
+          }
+          await_startup() {
+            local stage=$1 health_url=$2 pid=""
+            if [[ $# -eq 3 ]]; then pid=$3; fi
+            for i in $(seq 1 90); do
+              if curl -fsS "$health_url" >/dev/null 2>&1; then break; fi
+              if [[ -n "$pid" ]] && ! kill -0 "$pid" 2>/dev/null; then
+                record_startup_exit "$stage" "$pid"
+                return 1
+              fi
+              sleep 1
+            done
+            if curl -fsS "$health_url" >/dev/null 2>&1; then
+              startup_status "$stage" ready
+              return 0
+            fi
+            if [[ -n "$pid" ]] && ! kill -0 "$pid" 2>/dev/null; then
+              record_startup_exit "$stage" "$pid"
+            else
+              startup_status "$stage" readiness_failed
+            fi
+            return 1
+          }
+          : > .local/s3-startup-status.txt
+          await_startup minio "$S3_TEST_ENDPOINT/minio/health/live"
           target/debug/smartcourse > .local/s3-server.log 2>&1 &
-          for i in $(seq 1 90); do curl -fsS "$SMARTCOURSE_API_ROOT/api/v1/health" && break; sleep 1; done
-          curl -fsS "$SMARTCOURSE_API_ROOT/api/v1/health"
+          api_pid=$!
+          startup_status api started
+          await_startup api "$SMARTCOURSE_API_ROOT/api/v1/health" "$api_pid"
           env WORKER_ROLE=media STORAGE_PATH="$S3_WORKER_STORAGE_PATH" target/debug/smartcourse worker > .local/s3-worker.log 2>&1 &
+          startup_status worker started
           python tests/s3_storage.integration.py
       - name: Browser storage administration and real direct transfer
         run: |
@@ -112,5 +147,6 @@ jobs:
           path: |
             .local/s3-ui
             .local/s3-server.log
+            .local/s3-startup-status.txt
             .local/s3-vite.log
             .local/s3-worker.log
