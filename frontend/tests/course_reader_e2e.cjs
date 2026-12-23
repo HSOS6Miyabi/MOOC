@@ -147,7 +147,7 @@ async function run(browser,mobile){
  assert.equal(await one.locator('.shared-code-editor').getAttribute('data-code-language'),'plaintext');
  await primary.click();
  await waitText(one,mobile,new RegExp(marker));
- await one.getByRole('button',{name:'新建',exact:true}).click();
+ await one.getByRole('button',{name:'新建文件',exact:true}).click();
  const filename=one.getByRole('textbox',{name:'新文件名'});
  await filename.fill('NOTES.TXT');await filename.press('Enter');
  await one.getByRole('alert').filter({hasText:'同名文件'}).waitFor();
