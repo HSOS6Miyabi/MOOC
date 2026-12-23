@@ -185,6 +185,20 @@ createRoot(document.getElementById('root')).render(<main className="workspace" s
      await page.setViewportSize({width:1440,height:800});
      await wideSearch.waitFor();
      assert(await pageNo.evaluate(el=>el===document.activeElement),'resizing does not steal focus from persistent pagination');
+     // The original wide text action is unmounted and recreated during responsive layout.
+     // Closing its still-open dialog should restore that logical action, not the search action.
+     await pageTextAction.click();
+     const reopenedText=page.getByRole('dialog',{name:'查看本页文本',exact:true});
+     await reopenedText.waitFor();
+     await page.setViewportSize({width:390,height:800});
+     await more.waitFor();
+     await page.setViewportSize({width:1440,height:800});
+     await wideSearch.waitFor();
+     await reopenedText.waitFor();
+     await page.keyboard.press('Escape');
+     await reopenedText.waitFor({state:'hidden'});
+     assert(await pageTextAction.evaluate(el=>el===document.activeElement),
+      'text dialog closed after compact/wide transition returns to recreated text action');
     }
     if(process.env.SMARTCOURSE_DOC_READER_SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.SMARTCOURSE_DOC_READER_SCREENSHOT_DIR,`toolbar-${width}-${ppt?'ppt':'pdf'}.png`) });
     assert.deepEqual(errors,[]);

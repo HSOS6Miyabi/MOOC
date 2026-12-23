@@ -16,6 +16,7 @@ const DocumentToolbar = forwardRef<DocumentToolbarHandle,Props>(function Documen
 }, ref) {
  const toolbar = useRef<HTMLDivElement>(null), dialog = useRef<HTMLDialogElement>(null), opener = useRef<HTMLElement | null>(null);
  const [wide, setWide] = useState(false), [panel, setPanel] = useState<Panel | null>(null);
+ const openerPanel = useRef<Panel | null>(null);
  const committedWide = useRef(wide), layoutFocus = useRef<HTMLElement | null>(null);
  const id = useId();
  useLayoutEffect(() => {
@@ -54,15 +55,19 @@ const DocumentToolbar = forwardRef<DocumentToolbarHandle,Props>(function Documen
   replacement?.focus({ preventScroll: true });
  }, [wide]);
  function open(next: Panel, target: HTMLElement) {
-  if (!dialog.current?.open) opener.current = target;
+  if (!dialog.current?.open) { opener.current = target; openerPanel.current = next; }
   setPanel(next);
  }
  function close() {
   dialog.current?.close();
   setPanel(null);
-  const target = opener.current?.isConnected ? opener.current : toolbar.current?.querySelector<HTMLElement>('[data-document-panel-trigger]');
+  const bar = toolbar.current, original = opener.current;
+  // Breakpoint changes may recreate a toolbar button while its dialog stays open.
+  // Prefer the same logical action; otherwise return to the available compact/wide trigger.
+  const restored = openerPanel.current && bar?.querySelector<HTMLElement>('[data-document-return-action="'+openerPanel.current+'"]:not(:disabled)');
+  const target = original?.isConnected && !original.matches(':disabled') ? original : restored || bar?.querySelector<HTMLElement>('[data-document-panel-trigger]:not(:disabled)');
   target?.focus({ preventScroll: true });
-  opener.current = null;
+  opener.current = null; openerPanel.current = null;
  }
  useImperativeHandle(ref, () => ({
   finishSearch() {
@@ -83,11 +88,11 @@ const DocumentToolbar = forwardRef<DocumentToolbarHandle,Props>(function Documen
   const fullscreenLabel = fullscreen ? '退出全屏' : '全屏阅读';
   return <>
    <button type="button" className="document-tool-button" aria-label={titles.search} title={titles.search} aria-haspopup="dialog" aria-controls={id}
-    data-document-panel-trigger disabled={disabled} onClick={event => open('search', event.currentTarget)}>
+    data-document-panel-trigger data-document-return-action="search" disabled={disabled} onClick={event => open('search', event.currentTarget)}>
     <Search size={18} aria-hidden="true"/><span className="document-tool-label">搜索</span>
    </button>
    <button type="button" className="document-tool-button" aria-label={titles.text} title={titles.text} aria-haspopup="dialog" aria-controls={id}
-    disabled={disabled} onClick={event => open('text', event.currentTarget)}>
+    data-document-return-action="text" disabled={disabled} onClick={event => open('text', event.currentTarget)}>
     <Text size={18} aria-hidden="true"/><span className="document-tool-label">本页文本</span>
    </button>
    {downloadUrl && <a className="document-tool-button" aria-label="打开原文件" title="打开原文件" href={downloadUrl} target="_blank" rel="noopener noreferrer">
@@ -107,7 +112,7 @@ const DocumentToolbar = forwardRef<DocumentToolbarHandle,Props>(function Documen
     {wide&&<>{zoom}{actions()}</>}
     {presentationAction&&<div className="document-toolbar-presentation">{presentationAction}</div>}
     {!wide&&<button type="button" className="document-tool-button" title={titles.tools} aria-label={titles.tools} aria-haspopup="dialog" aria-controls={id}
-     aria-expanded={panel!==null} data-document-panel-trigger onClick={event => open('tools', event.currentTarget)}>
+     aria-expanded={panel!==null} data-document-panel-trigger data-document-return-action="tools" onClick={event => open('tools', event.currentTarget)}>
      <Ellipsis size={20} aria-hidden="true"/>
     </button>}
    </div>
