@@ -4,6 +4,7 @@ import {NavigationGuardContext} from '../lib/navigationGuard';
 import {BookOpen,ClipboardList,Download,FileText,Lightbulb,Presentation,Sparkles} from 'lucide-react';
 import {request,type ApiRequestPath} from '../lib/api';
 import {Panel,ErrorMessage,Empty} from '../components/ui';
+import {ResizableCourseText} from '../components/EmbeddedViewportResize';
 import QuestionEditor,{newQuestion} from '../components/QuestionEditor';
 
 const tools=[
@@ -88,7 +89,7 @@ export default function TeachingWorkspace({classId,onDirtyChange,readOnly=false,
      {!!draft.context?.sources?.length&&<p className="muted">引用资料：{draft.context.sources.map(s=>s.title).join('、')}</p>}
      {draft.kind==='questions'?<fieldset disabled={busy||!!draft.applied||readOnly} className="workspace-fieldset">{questions.map((q,i)=><div key={q.id}><QuestionEditor draftMode disabled={busy||!!draft.applied||readOnly} historyContext={'construction:'+draft.id} value={q} judgeRuntimes={data?.judge_runtimes} onChange={value=>editQuestions(questions.map((v,j)=>j===i?value:v))} onRemove={()=>editQuestions(questions.filter((_,j)=>j!==i))}/><label>参考解析与评分要点<textarea rows={3} value={q.explanation||''} onChange={e=>editQuestions(questions.map((v,j)=>j===i?{...v,explanation:e.target.value}:v))}/></label></div>)}<button className="secondary" type="button" disabled={questions.length>=30} onClick={()=>editQuestions([...questions,newQuestion()])}>添加题目</button></fieldset>:<>
       <div className="section-actions"><strong>Markdown 正文</strong><button type="button" className="secondary" disabled={busy} onClick={()=>void togglePreview()}>{preview?'返回编辑':'预览内容'}</button></div>
-      {preview?<div className="workspace-preview">{rendered.map((html,i)=><section className="markdown-body workspace-rendered" key={i} dangerouslySetInnerHTML={{__html:html}}/>)}</div>:<textarea aria-label="草稿正文" rows={20} value={draft.body} disabled={busy||!!draft.applied||readOnly} onChange={e=>editBody(e.target.value)}/>}
+      {preview?<div className="workspace-preview">{rendered.map((html,i)=><ResizableCourseText title={draft.title+(draft.kind==='slides'?' · 第 '+(i+1)+' 页':'')} key={i}><section className="markdown-body workspace-rendered" dangerouslySetInnerHTML={{__html:html}}/></ResizableCourseText>)}</div>:<textarea aria-label="草稿正文" rows={20} value={draft.body} disabled={busy||!!draft.applied||readOnly} onChange={e=>editBody(e.target.value)}/>}
      </>}
      <div className="actions workspace-actions">
       {!readOnly&&!draft.applied&&<button type="button" disabled={busy||!dirty||!draft.title.trim()} onClick={()=>void save()}>保存草稿</button>}
