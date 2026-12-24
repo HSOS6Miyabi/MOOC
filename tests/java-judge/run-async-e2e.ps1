@@ -166,8 +166,9 @@ if ($teacherCompileResult.status -ne 'completed' -or $teacherCompileResult.resul
 $report.checks['real_teacher_junit_compile_diagnostics'] = 'ok'
 
 
-$collectionRunSource = 'public class Main { public static void main(String[] args) throws Exception { System.out.print(new String(System.in.readAllBytes())); } }'
-$collectionRunInput = 'teacher collection run input'
+$collectionRunSource = 'public class Main { public static void main(String[] args) throws Exception { java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(System.in)); System.out.print(reader.readLine() + "\n" + reader.readLine() + "\n"); } }'
+$collectionRunInput = "teacher collection line one`nteacher collection line two"
+$collectionRunOutput = "teacher collection line one`nteacher collection line two`n"
 $collectionRunBody = @{
     language = 'java'
     entrypoint = 'Main'
@@ -181,7 +182,7 @@ $collectionRunJob = [string]$ownCollectionRun.Json.job_id
 if (-not $collectionRunJob) { throw 'Collection run did not return a job id' }
 try { [void][Guid]::Parse($collectionRunJob) } catch { throw 'Collection run returned an invalid job id' }
 $collectionRunResult = Wait-Task -Job $collectionRunJob -Cookie $collectionTeacherCookie
-if ($collectionRunResult.status -ne 'completed' -or [string]$collectionRunResult.result.stdout -cne $collectionRunInput) {
+if ($collectionRunResult.status -ne 'completed' -or [string]$collectionRunResult.result.stdout -cne $collectionRunOutput) {
     throw "Collection run returned an unexpected task result: $($collectionRunResult | ConvertTo-Json -Depth 20 -Compress)"
 }
 $collectionJobJson = Invoke-DatabaseQuery "SELECT jsonb_build_object('kind',kind,'owner_id',owner_id::text,'payload',payload)::text FROM jobs WHERE id='$collectionRunJob'::uuid;"
