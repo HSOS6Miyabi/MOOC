@@ -1,6 +1,26 @@
 # 实施台账
 
-更新时间：2026-12-10。
+更新时间：2026-12-24。
+
+## SmartCourse 0.1.30（2026-12-24）
+
+### 代码与发行
+
+- 主线提交 [84aa06b4](https://github.com/HSOS6Miyabi/MOOC/commit/84aa06b4bc22e7f34afc29435b9d4acd84733332) 与正式发布 [v0.1.30](https://github.com/HSOS6Miyabi/MOOC/releases/tag/v0.1.30) 对应。[CI #1454](https://github.com/HSOS6Miyabi/MOOC/actions/runs/51536338523) 完成测试、Docker Hub 镜像发布和 GitHub Release 创建。
+- 放映交互测试来自 `286df64f`，已随 [v0.1.29](https://github.com/HSOS6Miyabi/MOOC/releases/tag/v0.1.29) 发布。[Java 与 Kotlin 互答 #221](https://github.com/HSOS6Miyabi/MOOC/pull/221) 已合并，教师试答和学生作答共用文件编辑器。窄屏工具栏固定显示运行和全屏按钮，手机端 Java 自动补全等待连续输入暂停 160 毫秒后发起请求。
+- 本次没有新增数据库迁移。放映、教学班专属集合、普通附件、头像策略、编辑器和独立 Windows 判题测试见[测试记录](TESTING.md)。
+
+### 生产部署
+
+主站、媒体 Worker、判题 Worker 和远程编码端使用 `kenvix/mooc:sha-84aa06b4bc22e7f34afc29435b9d4acd84733332` 对应的镜像。Docker 记录的运行镜像为 `kenvix/mooc@sha256:26cfc0a0170024476c6c9665990670223e937fd1c3117d522c62f75b247345d5`。部署沿用各项目的 Compose 配置、挂载、网络和设备。媒体 Worker 使用 `media` 配置组。
+
+| 组件 | 部署完成时的状态 |
+|---|---|
+| 主站 API、远程编码端 | 容器运行中，健康检查通过 |
+| 媒体 Worker、判题 Worker | 容器运行中，未配置 Docker 健康检查 |
+| Windows 判题服务 | 服务和转发通道均在运行，4 台虚拟机已就绪，2 个槽位待用，无正在执行的任务 |
+
+Windows 运行器版本目录为 `release-84aa06b4bc22`。Windows 模板保持不变，运行时包括 Java 21、Java 25、Kotlin 2.5.0 和 Python 3.15.3。生产服务配置为 `SMARTCOURSE_JVM_MIXED_VALIDATED=0`，教师和学生仍按原题语言作答。判题和视频队列在部署完成时均为空。
 
 ## 远程媒体节点（2026-12-10）
 
