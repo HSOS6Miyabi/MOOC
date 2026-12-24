@@ -263,15 +263,17 @@ export default memo(function JavaFileWorkspace({navigationView,history,historyDi
    {compactCollapsed&&files.length===0&&<span className="muted java-starter-empty">0 个文件</span>}
    {active&&(file||history&&!groupReadOnly)&&<div className="java-toolbar-actions">
     {!localReadOnly&&file&&toolbarActions}
-    {history&&<CodeHistoryControls config={history} value={{files,entrypoint:files.some(item=>item.name===history.reset.entrypoint)?history.reset.entrypoint:undefined}}
+    <div className="java-secondary-tools" role="group" aria-label="编辑工具">
+     {history&&<CodeHistoryControls config={history} value={{files,entrypoint:files.some(item=>item.name===history.reset.entrypoint)?history.reset.entrypoint:undefined}}
      apply={restoreFiles} validate={canRestore} disabled={groupReadOnly}/>}
-    {diagnostics.button}
-     {file&&<><EditorPreferencesButton codeLanguage={syntaxLanguage!=='plaintext'} canEdit={!localReadOnly} canRename={!localReadOnly&&allowRename}/>
-    <button ref={focusButton} type="button" className="secondary java-focus-toggle" disabled={focusDisabled&&!focused} onClick={toggleFocus}
+     {diagnostics.button}
+     {file&&<EditorPreferencesButton codeLanguage={syntaxLanguage!=='plaintext'} canEdit={!localReadOnly} canRename={!localReadOnly&&allowRename}/>}
+    </div>
+    {file&&<button ref={focusButton} type="button" className="secondary java-focus-toggle" disabled={focusDisabled&&!focused} onClick={toggleFocus}
      aria-label={focused?'退出全屏':'全屏编辑'} title={focused?'退出全屏':'全屏编辑'} aria-pressed={focused}>
      {focused?<Minimize2 size={18} aria-hidden="true"/>:<Maximize2 size={18} aria-hidden="true"/>}
      <span className="java-toolbar-button-text">{focused?'退出全屏':'全屏'}</span>
-    </button></>}
+    </button>}
    </div>}
   </div>}
   {diagnostics.panel}

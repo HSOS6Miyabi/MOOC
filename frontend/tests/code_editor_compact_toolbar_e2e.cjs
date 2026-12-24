@@ -20,6 +20,18 @@ async function fitAndFocus(page,width,toolbar,add,full){
  });
  assert(geometry.document<=geometry.width+1,JSON.stringify(geometry));
  if(width<500)assert(geometry.tabs>0&&geometry.fullTabs>geometry.tabs&&geometry.scrollable,JSON.stringify(geometry));
+ if(width<500){
+  const row=await toolbar.evaluate(el=>{
+   const rect=el.getBoundingClientRect();
+   const children=[...el.children].filter(child=>getComputedStyle(child).display!=='none').map(child=>{
+    const r=child.getBoundingClientRect();return {className:child.className,top:r.top,bottom:r.bottom,width:r.width};
+   });
+   return {left:rect.left,right:rect.right,width:rect.width,height:rect.height,children};
+  });
+  assert(row.left>=0&&row.right<=width+1&&row.width<=width&&row.height<=56,JSON.stringify(row));
+  const centers=row.children.map(child=>(child.top+child.bottom)/2);
+  assert(centers.length>=2&&Math.max(...centers)-Math.min(...centers)<=1,JSON.stringify(row));
+ }
 }
 
 async function main(){
@@ -39,17 +51,28 @@ async function main(){
    const mobile=width<500,page=await browser.newPage({viewport:{width,height:mobile?750:800},hasTouch:mobile,isMobile:mobile});
    const errors=[];page.on('pageerror',e=>errors.push(e.message));
    try{
+    const initialSource='public class Main {}';
+    await page.routeWebSocket('**/editor-ws/**',socket=>socket.onMessage(payload=>{
+     const message=JSON.parse(payload.toString());
+     if(!message.op){socket.send(JSON.stringify({type:'ready',role:'writer',capabilities:{diagnostics:true}}));return;}
+     if(message.op==='read')socket.send(JSON.stringify({type:'state',name:message.name,rev:1,text:initialSource}));
+     else if(message.op==='diagnostics')socket.send(JSON.stringify({type:'result',id:message.id,rev:message.rev,data:[]}));
+     else if(message.op==='update')socket.send(JSON.stringify({type:'ack',name:message.name,rev:2}));
+     else if(message.id)socket.send(JSON.stringify({type:'result',id:message.id,rev:message.rev,data:null}));
+    }));
     await page.route('**/api/v1/**',route=>route.fulfill({json:{
      id:'mock-attempt',title:'Compact toolbar regression',mode:'lab',status:'working',can_manage:false,
+     editor_gateway_enabled:true,
      deadline:new Date(Date.now()+3600000).toISOString(),config:{single_session:false,require_fullscreen:false},
      questions:[{id:'q1',type:'java',points:10,prompt:'Source file toolbar',entrypoint:'Main',judge_mode:'stdio',
-      starter_files:[{name:'Main.java',content:'public class Main {}'},
+      starter_files:[{name:'Main.java',content:initialSource},
        {name:'IntentionallyLongSupportFilenameForHorizontalNavigation.java',content:'class Support {}'}],
       samples:[{input:'4',expected:'8'}]}],answers:{}
     }}));
     await page.goto(base+'/tests/code_editor_mock.html?attempt=1');
     const workspace=page.locator('.java-file-workspace').first();
     const toolbar=workspace.locator('.java-files-toolbar');
+    const actionSurface=toolbar.locator('.java-toolbar-actions');
     const add=toolbar.getByRole('button',{name:'新建',exact:true});
     const full=toolbar.getByRole('button',{name:'全屏编辑',exact:true});
     const mainRun=page.locator('.java-primary-run');
@@ -85,10 +108,44 @@ async function main(){
     await page.keyboard.press('Escape');
     await field.waitFor({state:'hidden'});
     assert(await add.evaluate(b=>b===document.activeElement));
+    await page.waitForFunction(()=>document.querySelector('.java-static-diagnostics-toggle')?.getAttribute('aria-label')==='错误（0）');
+    const ordered=actionSurface.locator('button:visible:enabled');
+    const actions=await ordered.evaluateAll(buttons=>buttons.map(button=>({
+     element:button.className,
+     name:button.getAttribute('aria-label')||button.getAttribute('title')||button.innerText.trim()
+    })));
+    assert(actions[0]?.element.includes('java-toolbar-run'),JSON.stringify(actions));
+    assert(actions.some(action=>action.element.includes('code-history-button')&&action.name==='代码历史'),JSON.stringify(actions));
+    assert(actions.some(action=>action.element.includes('java-static-diagnostics-toggle')&&/^错误(?:（\d+）)?$/.test(action.name)),JSON.stringify(actions));
+    assert(actions.some(action=>action.element.includes('editor-preferences-trigger')&&action.name==='编辑器设置'),JSON.stringify(actions));
+    assert(actions.at(-1)?.element.includes('java-focus-toggle')&&actions.at(-1).name==='全屏编辑',JSON.stringify(actions));
+    if(mobile){
+     const layout=await actionSurface.evaluate(el=>{
+      const secondary=el.querySelector('.java-secondary-tools'),style=getComputedStyle(secondary),rect=el.getBoundingClientRect();
+      return {left:rect.left,right:rect.right,width:rect.width,scrollWidth:document.documentElement.scrollWidth,
+       viewportWidth:innerWidth,secondaryClientWidth:secondary.clientWidth,secondaryScrollWidth:secondary.scrollWidth,
+       secondaryOverflowX:style.overflowX};
+     });
+     assert(layout.left>=0&&layout.right<=width+1&&layout.scrollWidth<=layout.viewportWidth+1,JSON.stringify(layout));
+     assert(layout.secondaryClientWidth>0&&layout.secondaryScrollWidth>=layout.secondaryClientWidth&&
+      ['auto','scroll'].includes(layout.secondaryOverflowX),JSON.stringify(layout));
+     const touchTargets=await ordered.evaluateAll(buttons=>buttons.map(button=>{
+      const r=button.getBoundingClientRect();return {name:button.getAttribute('aria-label')||button.title||button.innerText.trim(),width:r.width,height:r.height};
+     }));
+     for(const target of touchTargets)assert(target.width>=44&&target.height>=44,JSON.stringify({layout,target}));
+    }
+    const reset=toolbar.getByRole('button',{name:'重置代码',exact:true});
+    if(await reset.count())assert(await reset.isDisabled(),'disabled reset stays out of the Tab sequence');
     await page.keyboard.press('Tab');
-    assert(await innerRun.evaluate(b=>b===document.activeElement),'the first fixed action is run');
-    await page.keyboard.press('Tab');
-    assert(await full.evaluate(b=>b===document.activeElement),'next Tab reaches full-screen button');
+    assert(await ordered.nth(0).evaluate(b=>b===document.activeElement),'the first toolbar action is run');
+    for(let index=1;index<actions.length;index++){
+     await page.keyboard.press('Tab');
+     const current=await ordered.nth(index).evaluate(button=>({focused:button===document.activeElement,
+      name:button.getAttribute('aria-label')||button.getAttribute('title')||button.innerText.trim()}));
+     assert(current.focused,JSON.stringify({index,actions,current}));
+     assert.equal(current.name,actions[index].name);
+    }
+    assert(await full.evaluate(b=>b===document.activeElement),'Tab reaches full-screen after every enabled secondary action');
     await page.keyboard.press('Enter');
     const close=toolbar.getByRole('button',{name:'退出全屏',exact:true});
     await close.waitFor();
