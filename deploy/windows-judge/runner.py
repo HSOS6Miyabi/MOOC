@@ -18,7 +18,9 @@ RUNTIMES = {"java":("21.0.0","25.0.5.1+2"),"kotlin":("2.5.0",),"python":("3.15.3
 POOL = None
 MAX_RUN_MEMORY_BYTES = 2 * 1024**3
 BOOT_LOCK=threading.Lock()
-SSH = ["ssh", "-i", "state/windows-key", "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
+SSH = ["/usr/bin/ssh", "-F", "/dev/null", "-o", "GlobalKnownHostsFile=/dev/null",
+       "-o", "HostKeyAlgorithms=ssh-ed25519", "-o", "ClearAllForwardings=yes",
+       "-i", "state/windows-key", "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
        "-o", "UserKnownHostsFile=state/guest_known_hosts", "-o", "HostKeyAlias=smartcourse-guest", "-o", "StrictHostKeyChecking=yes",
        "-o", "ConnectTimeout=3", "-o", "LogLevel=ERROR"]
 
@@ -146,7 +148,7 @@ def _boot_locked(slot,disk,port,ssh,start):
            "-no-reboot"], stdin=subprocess.DEVNULL)
         while time.monotonic() - start < 60 and vm.poll() is None:
             time.sleep(2)
-            if ISOLATED_GUEST_PORT is not None and not owns_ssh_listener(vm, port):
+            if not owns_ssh_listener(vm, port):
                 continue
             try:
                 ready = subprocess.run(ssh + ["python --version"], timeout=6, capture_output=True)
@@ -177,8 +179,8 @@ def _boot_locked(slot,disk,port,ssh,start):
 def run_job(request, guest):
         vm,disk,ssh = guest
         if vm.poll() is not None: raise RuntimeError("guest exited")
-        if ISOLATED_GUEST_PORT is not None and not owns_ssh_listener(vm, int(ssh[-2])):
-            raise RuntimeError("isolated guest no longer owns the SSH listener")
+        if not owns_ssh_listener(vm, int(ssh[-2])):
+            raise RuntimeError("guest no longer owns the SSH listener")
         start=time.monotonic()
         for name in ("runner.jar", "junit.jar", "sandbox.exe"):
             request[name] = base64.b64encode((BUNDLE/name).read_bytes()).decode()
