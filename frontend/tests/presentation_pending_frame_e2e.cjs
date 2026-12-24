@@ -7,7 +7,7 @@ const pixels=canvas=>canvas.evaluate(async e=>[...new Uint8Array(await crypto.su
 (async()=>{
  const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH,args:['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1','--no-proxy-server']});
  let failures=0;
- try{for(const [width,mode] of [[320,'normal'],[1440,'normal'],[320,'race'],[1440,'fail'],[1440,'revoke'],[1440,'replace']]){
+ try{for(const [width,mode] of [[320,'normal'],[1440,'normal'],[320,'race'],[320,'fail'],[1440,'fail'],[1440,'revoke'],[1440,'replace']]){
   const ctx=await browser.newContext({viewport:{width,height:900},hasTouch:width<500,isMobile:width<500,serviceWorkers:'block'}),p=await ctx.newPage(),unexpected=[],errors=[];
   p.on('pageerror',e=>errors.push(e.message));p.setDefaultTimeout(12000);
   if(width===320)await p.addInitScript(()=>Object.defineProperty(document,'fullscreenEnabled',{configurable:true,value:false}));
@@ -16,12 +16,15 @@ const pixels=canvas=>canvas.evaluate(async e=>[...new Uint8Array(await crypto.su
   try{
    await p.goto(origin+'/tests/presentation_pending_frame_fixture.html'+(mode==='fail'?'?fail':''));
    await p.locator('[data-pdf-page-count]').getByText('2',{exact:true}).waitFor();
-   const trigger=p.getByRole('button',{name:'放映',exact:true});await trigger.click();
+   const trigger=p.getByRole('button',{name:'放映',exact:true});
+   const touchFailure=width===320&&mode==='fail';
+   if(touchFailure)await trigger.tap();else await trigger.click();
    const show=p.getByRole('dialog',{name:'幻灯片放映',exact:true});
    await show.waitFor();const canvas=show.locator('canvas');
    await show.getByRole('img',{name:'第 1 张幻灯片',exact:true}).waitFor();
    const painted=await pixels(canvas),old=await canvas.elementHandle();
-   await show.getByRole('button',{name:'下一张幻灯片'}).click();
+   const nextButton=show.getByRole('button',{name:'下一张幻灯片'});
+   if(touchFailure)await nextButton.tap();else await nextButton.click();
    await p.waitForFunction(()=>document.documentElement.dataset.fixturePendingSlide==='2');
    assert.equal(await canvas.isVisible(),true,'prior painted pixels remain available');
    assert.equal(await pixels(canvas),painted,'delayed second render must preserve previous complete pixels');
@@ -56,14 +59,31 @@ const pixels=canvas=>canvas.evaluate(async e=>[...new Uint8Array(await crypto.su
     if(mode==='fail'){
      await show.getByRole('alert').filter({hasText:'第 2 张幻灯片加载失败'}).waitFor();
      assert.equal(await canvas.isVisible(),false,'failed new page must not masquerade as rendered page');
-     await show.getByRole('button',{name:'重新加载',exact:true}).click();
+     const reload=show.getByRole('button',{name:'重新加载',exact:true});
+     if(touchFailure){
+      await reload.tap();
+     }else{
+      const full=show.getByRole('button',{name:/^(进入浏览器全屏|退出浏览器全屏)$/});
+      const last=await full.isEnabled()?full:show.getByRole('button',{name:'退出放映',exact:true});
+      await last.focus();
+      assert.equal(await last.evaluate(e=>e===document.activeElement),true,'start at last enabled presentation control');
+      await p.keyboard.press('Tab');
+      assert.equal(await reload.evaluate(e=>e===document.activeElement),true,'Tab wraps from the last control to retry');
+      await p.keyboard.press('Shift+Tab');
+      assert.equal(await last.evaluate(e=>e===document.activeElement),true,'Shift+Tab wraps from retry to the last control');
+      await p.keyboard.press('Tab');
+      assert.equal(await reload.evaluate(e=>e===document.activeElement),true,'retry stays keyboard reachable');
+      await p.keyboard.press('Enter');
+     }
     }
    }
    await show.getByRole('img',{name:'第 2 张幻灯片',exact:true}).waitFor();
    assert.notEqual(await pixels(canvas),painted,'new actual page pixels are painted before new label');
    assert.equal(await canvas.evaluate((e,prior)=>e===prior,old),true);
    assert.equal(await show.getByRole('status').filter({hasText:'正在加载第 2 张幻灯片'}).count(),0);
-   await p.keyboard.press('Escape');await show.waitFor({state:'hidden'});
+   if(touchFailure)await show.getByRole('button',{name:'退出放映',exact:true}).tap();
+   else await p.keyboard.press('Escape');
+   await show.waitFor({state:'hidden'});
    await p.waitForFunction(el=>document.activeElement===el,await trigger.elementHandle());
    assert.equal(await p.getByRole('spinbutton',{name:'文档页码'}).inputValue(),'2');
    assert.equal(await p.getByRole('link',{name:'打开原文件'}).count(),0);
