@@ -124,7 +124,7 @@ export default memo(function MobileCodeEditor({positions,semantic,filename,comma
  const extensions=useMemo(()=>{
   const colors=[TYPOGRAPHY,diagnosticExtension,...modes[language],...(language==='plaintext'?[]:[codeMirrorSyntaxColor,colorPlugin])];
   if(language==='plaintext')return colors;
-  const completionOptions={activateOnTyping:autoCompletion,activateOnTypingDelay:55};
+  const completionOptions={activateOnTyping:autoCompletion,activateOnTypingDelay:semantic&&language==='java'?160:55};
   if(!semantic||!filename)return [...colors,autocompletion(completionOptions)];
   return [...colors,autocompletion({
    ...completionOptions,
