@@ -768,6 +768,11 @@ jobs:
           cat .local/browser-vite.log || true
           cat .local/ai-mock.log || true
           exit 1
+      - name: Verify presentation frame transitions and keyboard and touch retry
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          EDITOR_BASE: http://127.0.0.1:5174
+        run: node frontend/tests/presentation_pending_frame_e2e.cjs
       - name: Verify course assistant and multi-source evaluation
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
@@ -1103,6 +1108,7 @@ jobs:
             --outdir "$fixtures/toolbar" "$fixtures/toolbar/course-three-slides.pptx"
           test -s "$fixtures/toolbar/course-three-slides.pdf"
           SMARTCOURSE_PPT_PREVIEW_PDF="$fixtures/toolbar/course-three-slides.pdf" node tests/document_toolbar_e2e.cjs
+          SMARTCOURSE_PPT_PREVIEW_PDF="$fixtures/toolbar/course-three-slides.pdf" node tests/course_document_viewer_e2e.cjs
           "$GITHUB_WORKSPACE/.local/visual-python/bin/python" tests/make_powerpoint_presentation_fixture.py "$fixtures/slideshow"
           test -s "$fixtures/slideshow/sc-slides.pdf"
           test -s "$fixtures/slideshow/legacy-pdf/sc-slides.pdf"
@@ -1149,6 +1155,7 @@ jobs:
         working-directory: frontend
         run: |
           node --test tests/java_documentation_display.test.mjs
+          python3 ../deploy/editor-analysis/test_java_binary_search_diagnostics.py "$JAVA_HOME_21_X64"
           node tests/java_hover_presentation_e2e.cjs
       - name: Verify administrator compound UTC date filters and CSV
         env:
