@@ -4,6 +4,7 @@ const fs=require('node:fs');
 const os=require('node:os');
 const path=require('node:path');
 const {chromium}=require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE||'playwright');
+const keyboardContextMenu=process.platform==='win32'?'ContextMenu':'Shift+F10';
 
 
 async function checkJavaCompletion(browser,width,artifactDir){
@@ -68,7 +69,7 @@ async function checkWorkspaceActions(browser,width,artifacts){
  const named=(name)=>page.getByRole('button',{name,exact:true});
  const files=async()=>JSON.parse(await page.getByTestId('workspace-files').textContent());
  const showMenu=async(readonly=false)=>{
-  if(touch)await named(readonly?'查看与复制':'编辑操作').tap();else{await input.focus();await page.keyboard.press('Shift+F10');}
+  if(touch)await named(readonly?'查看与复制':'编辑操作').tap();else{await input.focus();await page.keyboard.press(keyboardContextMenu);}
   await (readonly?page.getByRole('group',{name:'查看与复制菜单',exact:true}):menu).waitFor();
  };
  try{
@@ -79,10 +80,10 @@ async function checkWorkspaceActions(browser,width,artifacts){
    const auxiliary=document.createElement('input');auxiliary.id='editor-auxiliary-test';
    document.querySelector('.code-command-surface').append(auxiliary);
    window.auxiliaryMenuKeys=[];
-   window.addEventListener('keydown',e=>{if(e.target===auxiliary&&e.key==='F10')setTimeout(()=>window.auxiliaryMenuKeys.push([e.isTrusted,e.defaultPrevented]),0);},true);
+   window.addEventListener('keydown',e=>{if(e.target===auxiliary&&(e.key==='F10'||e.key==='ContextMenu'))setTimeout(()=>window.auxiliaryMenuKeys.push([e.isTrusted,e.defaultPrevented]),0);},true);
   });
   const auxiliary=page.locator('#editor-auxiliary-test');
-  await auxiliary.focus();await page.keyboard.press('Shift+F10');
+  await auxiliary.focus();await page.keyboard.press(keyboardContextMenu);
   await page.waitForFunction(()=>window.auxiliaryMenuKeys.length===1);
   assert.deepEqual(await page.evaluate(()=>window.auxiliaryMenuKeys[0]),[true,false]);
   assert.equal(await menu.count(),0,'the non-code field must not show the editor action menu');
@@ -118,7 +119,7 @@ async function checkWorkspaceActions(browser,width,artifacts){
   await page.screenshot({path:path.join(artifacts,'smartcourse-file-toolbar-'+(touch?'mobile':'desktop')+'.png'),animations:'disabled'});
   for(const flag of ['restricted','readonly','browser']){
    await page.goto(base+'&'+flag+'=1');await input.waitFor({state:'attached'});
-   if(flag==='browser'){await input.focus();await page.keyboard.press('Shift+F10');assert.equal(await menu.count(),0);assert.equal(await named('编辑操作').count(),0);continue;}
+   if(flag==='browser'){await input.focus();await page.keyboard.press(keyboardContextMenu);assert.equal(await menu.count(),0);assert.equal(await named('编辑操作').count(),0);continue;}
    if(flag==='restricted'){
     await input.focus();await page.keyboard.press('Control+a');await page.keyboard.press('Control+c');await page.keyboard.press('Control+v');
     const blocked=await input.evaluate(el=>['copy','cut','paste'].every(type=>!el.dispatchEvent(new Event(type,{bubbles:true,cancelable:true}))));
@@ -160,7 +161,7 @@ async function checkActualAttempt(browser,width,artifacts){
     const refused=await editor.evaluate(el=>['copy','paste','cut'].every(type=>!el.dispatchEvent(new Event(type,{bubbles:true,cancelable:true}))));
     assert(refused);
    }
-   if(touch)await button('编辑操作').tap();else await page.keyboard.press('Shift+F10');
+   if(touch)await button('编辑操作').tap();else await page.keyboard.press(keyboardContextMenu);
    await menu.waitFor();
    if(mode==='clipboard'){
     assert(await button('复制').isDisabled());assert(await button('粘贴').isDisabled());
