@@ -321,6 +321,7 @@ async function checkReturnCollectionFocus(browser){
   const teacher=view==='owner',classId='completion-'+view,prefix='/api/v1/classes/'+classId;
   const collection=(id,name,kind='course')=>({id,name,kind,published:true,allow_download:false,description:'',owner_id:'fixture-teacher'});
   const first=collection('focus-first','甲合成课程'),second=collection('focus-second','乙合成课程'),resource=collection('focus-resource','合成资料','resource');
+  const resourceItem={id:'focus-resource-item',title:'合并目录中的资料',chapter:'资料目录/单元一',kind:'content',description:'',body_markdown:'合成目录内容'};
   const single=view==='single-auto',integrated=view==='integrated',sets=single?[first,resource]:[first,second,resource],target=single?first:second;
   const reads=[],writes=[],external=[],errors=[];
   try{
@@ -335,7 +336,7 @@ async function checkReturnCollectionFocus(browser){
     if(p===prefix+'/collections'||p==='/api/v1/collections')return j({items:sets});
     if(p===prefix+'/progress')return j({items:[]});
     const set=sets.find(set=>p==='/api/v1/collections/'+set.id+'/items');
-    if(set){assert.equal(url.searchParams.get('class_id'),classId);reads.push(set.id);return j({items:[]});}
+    if(set){assert.equal(url.searchParams.get('class_id'),classId);reads.push(set.id);return j({items:set.kind==='resource'?[resourceItem]:[]});}
     return route.fulfill({status:404,json:{message:'synthetic unused endpoint'}});
    });
    await page.goto(origin+'/tests/course_reader_fixture.html?completion-context='+view);
@@ -350,17 +351,139 @@ async function checkReturnCollectionFocus(browser){
    else{await back.focus();await page.keyboard.press('Enter');}
    await entry.waitFor();await back.waitFor({state:'detached'});
    if(integrated)for(const set of [first,second])await page.getByRole('region',{name:set.name,exact:true}).getByText('暂无课程章节',{exact:true}).waitFor();
+   if(integrated)await page.getByRole('region',{name:resource.name,exact:true}).getByRole('navigation',{name:'资料目录',exact:true}).getByRole('button',{name:'打开目录 资料目录',exact:true}).waitFor();
    const finalTarget=view==='without-focus'?contentTab:entry;
    await page.waitForFunction(el=>document.activeElement===el,await finalTarget.elementHandle());
-   const dataCard=page.locator('.class-card').filter({hasText:resource.name});await dataCard.waitFor();
+   const dataCard=page.locator('.class-card').filter({hasText:resource.name});
+   if(integrated)assert.equal(await dataCard.count(),0,'integrated resource is shown through its directory region');
+   else await dataCard.waitFor();
+   if(single){
+    const mergeButton=page.getByRole('button',{name:'整合显示课程集',exact:true});
+    await mergeButton.waitFor();
+    assert.equal(await mergeButton.getAttribute('aria-pressed'),'false','one course and one resource keep the default card view');
+    const preferenceKey='smartcourse:merged:reader-a:'+classId;
+    assert.equal(await page.evaluate(key=>localStorage.getItem(key),preferenceKey),null,'the new student and class have no stored merged preference');
+    await mergeButton.click();
+    const mergedResource=page.getByRole('region',{name:resource.name,exact:true});
+    const resourceFolder=mergedResource.getByRole('button',{name:'打开目录 资料目录',exact:true});
+    await resourceFolder.waitFor();
+    assert.equal(await page.evaluate(key=>localStorage.getItem(key),preferenceKey),'true','merged presentation is stored by student and class');
+    await mergedResource.getByRole('button',{name:'查看资料集 '+resource.name,exact:true}).click();
+    const selectedDirectory=page.getByRole('navigation',{name:'资料目录',exact:true});
+    await selectedDirectory.getByRole('button',{name:'打开目录 资料目录',exact:true}).click();
+    await selectedDirectory.getByRole('button',{name:'打开目录 单元一',exact:true}).click();
+    await selectedDirectory.getByRole('button',{name:'合并目录中的资料',exact:true}).waitFor();
+    await page.getByRole('button',{name:'← 全部集合',exact:true}).click();
+    await mergedResource.getByRole('navigation',{name:'资料目录',exact:true}).waitFor();
+    assert.equal(await mergeButton.getAttribute('aria-pressed'),'true','student return retains the selected merged presentation');
+   }
    assert.equal(await page.locator('summary').filter({hasText:'创建课程专属集合'}).count(),teacher?1:0,
     'the collapsed exclusive collection disclosure remains available to classroom managers');
-   assert.deepEqual(reads.sort(),integrated?[first.id,first.id,second.id,second.id,second.id].sort():[target.id],
+   assert.deepEqual(reads.sort(),integrated?[first.id,first.id,second.id,second.id,second.id,resource.id,resource.id].sort():
+    single?[first.id,first.id,first.id,resource.id,resource.id,resource.id].sort():[target.id],
     'focus, auto-open and leaving must not add course reads beyond the existing rendering path');
    assert.deepEqual(writes,[]);assert.deepEqual(external,[]);assert.deepEqual(errors,[]);
    console.log('PASS classroom return focus',width,view);
   }finally{await ctx.close();}
  }
+}
+
+async function checkMergedDisplayThreshold(browser){
+ const scenarios=[
+  {view:'merge-only-course',collections:[{id:'merge-only-course',name:'唯一合成课程',kind:'course'}],auto:true},
+  {view:'merge-resources-only',collections:[{id:'merge-resource-one',name:'合成资料一',kind:'resource'},{id:'merge-resource-two',name:'合成资料二',kind:'resource'}],auto:false},
+ ];
+ for(const scenario of scenarios){
+  const ctx=await browser.newContext({viewport:{width:390,height:820},isMobile:true,hasTouch:true,serviceWorkers:'block'});
+  const page=await ctx.newPage(),classId='completion-'+scenario.view,prefix='/api/v1/classes/'+classId,errors=[],external=[],writes=[];
+  try{
+   page.on('pageerror',error=>errors.push(error.message));
+   await page.route('**/*',route=>{
+    const req=route.request(),url=new URL(req.url()),p=url.pathname,j=json=>route.fulfill({json});
+    if(url.origin!==origin){external.push(url.origin);return route.abort();}
+    if(!p.startsWith('/api/'))return route.continue();
+    if(req.method()!=='GET'){writes.push(p);return route.fulfill({status:405,json:{}});}
+    if(p===prefix+'/features')return j({modules:[{id:'content',enabled:true}]});
+    if(p===prefix)return j({id:classId,name:'整合阈值合成班',description:'',owner_id:'fixture-teacher',my_role:'student',archived:false});
+    if(p===prefix+'/collections')return j({items:scenario.collections});
+    if(p==='/api/v1/collections')return j({items:scenario.collections});
+    if(scenario.collections.some(collection=>p==='/api/v1/collections/'+collection.id+'/items'))return j({items:[]});
+    return route.fulfill({status:404,json:{message:'synthetic unused endpoint'}});
+   });
+   await page.goto(origin+'/tests/course_reader_fixture.html?completion-context='+scenario.view);
+   if(scenario.auto){
+    await page.getByRole('button',{name:'← 全部集合',exact:true}).waitFor();
+    await page.getByRole('button',{name:'← 全部集合',exact:true}).click();
+    await page.locator('.class-card').filter({hasText:scenario.collections[0].name}).waitFor();
+   }else{
+    await page.locator('.class-card').filter({hasText:scenario.collections[0].name}).waitFor();
+   }
+   assert.equal(await page.getByRole('button',{name:'整合显示课程集',exact:true}).count(),0,
+    'integration stays unavailable without two collections and at least one course');
+   assert.deepEqual(writes,[]);assert.deepEqual(external,[]);assert.deepEqual(errors,[]);
+   console.log('PASS merged display threshold',scenario.view);
+  }finally{await ctx.close();}
+ }
+}
+
+async function checkMergedPreference(browser){
+ const ctx=await browser.newContext({viewport:{width:390,height:820},isMobile:true,hasTouch:true,serviceWorkers:'block'});
+ const course={id:'preference-course',name:'偏好合成课程',kind:'course',published:true,allow_download:false,description:'',owner_id:'fixture-teacher'};
+ const resource={id:'preference-resource',name:'偏好合成资料',kind:'resource',published:true,allow_download:false,description:'',owner_id:'fixture-teacher'};
+ const resourceItem={id:'preference-resource-item',title:'偏好目录资料',chapter:'教学资料/单元一',kind:'content',description:'',body_markdown:'合成目录正文'};
+ const sets=[course,resource],errors=[],external=[],writes=[];
+ async function pageFor(view){
+  const page=await ctx.newPage();page.on('pageerror',error=>errors.push(error.message));
+  await page.route('**/*',route=>{
+   const req=route.request(),url=new URL(req.url()),p=url.pathname,j=json=>route.fulfill({json});
+   if(url.origin!==origin){external.push(url.origin);return route.abort();}
+   if(!p.startsWith('/api/'))return route.continue();
+   if(req.method()!=='GET'){writes.push(p);return route.fulfill({status:405,json:{}});}
+   const match=/^\/api\/v1\/classes\/([^/]+)(?:\/|$)/.exec(p),classId=match?.[1];
+   if(classId&&p==='/api/v1/classes/'+classId+'/features')return j({modules:[{id:'content',enabled:true}]});
+   if(classId&&p==='/api/v1/classes/'+classId)return j({id:classId,name:'偏好范围合成班',description:'',owner_id:'fixture-teacher',my_role:'student',archived:false});
+   if(classId&&p==='/api/v1/classes/'+classId+'/collections')return j({items:sets});
+   if(p==='/api/v1/collections')return j({items:sets});
+   const set=sets.find(value=>p==='/api/v1/collections/'+value.id+'/items');
+   if(set){assert.match(url.searchParams.get('class_id')??'',/^completion-preference-[ab]$/);return j({items:set.kind==='resource'?[resourceItem]:[]});}
+   return route.fulfill({status:404,json:{message:'synthetic unused endpoint'}});
+  });
+  await page.goto(origin+'/tests/course_reader_fixture.html?completion-context='+view);
+  return page;
+ }
+ async function returnToCollections(page){
+  const back=page.getByRole('button',{name:'← 全部集合',exact:true});
+  await back.waitFor();await back.focus();await page.keyboard.press('Enter');
+ }
+ try{
+  const first=await pageFor('preference-a'),classA='completion-preference-a';
+  await returnToCollections(first);
+  const toggleA=first.getByRole('button',{name:'整合显示课程集',exact:true}),keyA='smartcourse:merged:reader-a:'+classA;
+  await toggleA.waitFor();
+  assert.equal(await toggleA.getAttribute('aria-pressed'),'false','new user and class start with cards');
+  assert.equal(await first.evaluate(key=>localStorage.getItem(key),keyA),null);
+  await toggleA.click();
+  assert.equal(await first.evaluate(key=>localStorage.getItem(key),keyA),'true','the preference key includes the active user and class');
+  await first.getByRole('region',{name:resource.name,exact:true}).getByRole('button',{name:'打开目录 教学资料',exact:true}).waitFor();
+
+  await first.getByRole('button',{name:'切换测试账号',exact:true}).click();
+  await returnToCollections(first);
+  const readerB=first.getByRole('button',{name:'整合显示课程集',exact:true}),keyB='smartcourse:merged:reader-b:'+classA;
+  assert.equal(await readerB.getAttribute('aria-pressed'),'false','a second user in the same class starts with cards');
+  assert.equal(await first.evaluate(key=>localStorage.getItem(key),keyB),null,'the second user has an independent preference key');
+
+  await first.getByRole('button',{name:'切换测试账号',exact:true}).click();
+  await returnToCollections(first);
+  assert.equal(await toggleA.getAttribute('aria-pressed'),'true','the original user preference remains available after switching accounts');
+
+  const secondClass=await pageFor('preference-b'),keyOtherClass='smartcourse:merged:reader-a:completion-preference-b';
+  await returnToCollections(secondClass);
+  const toggleOtherClass=secondClass.getByRole('button',{name:'整合显示课程集',exact:true});
+  assert.equal(await toggleOtherClass.getAttribute('aria-pressed'),'false','the same user starts with cards in another class');
+  assert.equal(await secondClass.evaluate(key=>localStorage.getItem(key),keyOtherClass),null,'another class has an independent preference key');
+  assert.deepEqual(writes,[]);assert.deepEqual(external,[]);assert.deepEqual(errors,[]);
+  console.log('PASS merged display preference is isolated by user and class');
+ }finally{await ctx.close();}
 }
 
 async function checkCompletionByClassroomRole(browser){
@@ -434,5 +557,5 @@ async function checkCompletionByClassroomRole(browser){
 }
 (async()=>{
  const browser=await chromium.launch({headless:true,executablePath:process.env.SMARTCOURSE_CHROMIUM||undefined});
- try{await checkCompletionByClassroomRole(browser);await checkReturnCollectionFocus(browser);if(process.env.SMARTCOURSE_READER_COMPLETION_ONLY!=='1'){await run(browser,false);await run(browser,true);await checkImages(browser);await checkLegacyImageAuthorization(browser);}}finally{await browser.close();}
+ try{await checkCompletionByClassroomRole(browser);await checkReturnCollectionFocus(browser);await checkMergedDisplayThreshold(browser);await checkMergedPreference(browser);if(process.env.SMARTCOURSE_READER_COMPLETION_ONLY!=='1'){await run(browser,false);await run(browser,true);await checkImages(browser);await checkLegacyImageAuthorization(browser);}}finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

@@ -773,6 +773,11 @@ jobs:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
           EDITOR_BASE: http://127.0.0.1:5174
         run: node frontend/tests/presentation_pending_frame_e2e.cjs
+      - name: Verify course code execution and compiler diagnostics
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          EDITOR_BASE: http://127.0.0.1:5174
+        run: node frontend/tests/course_code_toolbar_e2e.cjs
       - name: Verify course assistant and multi-source evaluation
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright

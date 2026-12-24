@@ -12,6 +12,7 @@ import {Check,Clock3,LoaderCircle,Play,TriangleAlert,X} from 'lucide-react';
 import UploadPicker from './UploadPicker';
 import './question-upload.css';
 import './jvm-answer-language.css';
+import {CodeRunButton,runVerdicts} from './CodeWorkspaceTools';
 import JavaFileWorkspace,{type JavaFile} from './JavaFileWorkspace';
 import {ApiError,request} from '../lib/api';
 import {ErrorMessage} from './ui';
@@ -19,8 +20,7 @@ import JudgeDiagnostics from './JudgeDiagnostics';
 import {connectJobEvents,judgeProgress,terminalJob,watchJobStatus,type JudgeProgress} from '../lib/jobStatus';
 const trialVerdicts:Record<string,string>={accepted:'测试全部通过',wrong_answer:'测试样例未通过',compile_error:'编译错误',
  runtime_error:'运行异常',time_or_memory_limit:'达到时间或内存限制'};
-const runVerdicts:Record<string,string>={completed:'运行完成',compile_error:'编译错误',runtime_error:'运行异常',
- time_or_memory_limit:'达到时间或内存限制',failed:'执行服务暂不可用',cancelled:'运行已取消'};
+
 const resultFailures=new Set(['wrong_answer','compile_error','runtime_error','time_or_memory_limit','failed','cancelled']);
 const sourceSnapshot=(files:JavaFile[])=>JSON.stringify(files.map(({name,content})=>[name,content]).sort(([a],[b])=>a<b?-1:a>b?1:0));
 const historyTime=(value?:string)=>{
@@ -235,10 +235,8 @@ export default memo(function JavaAnswer({navigationView,attemptId,semanticEnable
  useJudgeProgressOverlay(progressId,runNumber&&!historical?String(runNumber):undefined,'代码运行',phase,phaseLabel);
  const Icon=phase==='failed'||phase==='cancelled'||phase==='unavailable'?TriangleAlert:phase==='finished'?Check:
   phase==='queued'?Clock3:phase==='idle'?Play:LoaderCircle;
- const toolbarRun=allowRun&&<><button type="button" ref={toolbarRunButton} className="java-toolbar-run" aria-label={runLabel} title={runLabel+(phaseLabel?' · '+phaseLabel:'')}
-  aria-describedby={progressId} aria-busy={busy||!!job} data-run-phase={phase} disabled={disabledRun} onClick={()=>void run(stdin,null,'editor')}>
-  <Icon size={18} aria-hidden="true"/><span className="java-toolbar-button-text">运行</span>
- </button><span id={progressId} className="java-toolbar-run-status" role="status">{phaseLabel}</span></>;
+ const toolbarRun=allowRun&&<><CodeRunButton buttonRef={toolbarRunButton} icon={Icon} aria-label={runLabel} title={runLabel+(phaseLabel?' · '+phaseLabel:'')}
+  aria-describedby={progressId} aria-busy={busy||!!job} data-run-phase={phase} disabled={disabledRun} onClick={()=>void run(stdin,null,'editor')}/><span id={progressId} className="java-toolbar-run-status" role="status">{phaseLabel}</span></>;
  const outputNote=result?.output_hidden?'教师私有测试的原始输出不显示。':
   result?.output_unavailable?'此旧记录的原始输出不可用，可以重新运行。':'';
  const dismissFeedback=()=>{setFeedbackDismissed(true);if(!toolbarRunButton.current?.disabled)toolbarRunButton.current?.focus({preventScroll:true});};

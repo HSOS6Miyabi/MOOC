@@ -22,6 +22,7 @@ pub fn routes() -> Router<Arc<App>> {
             "/collections/{id}/collaborators",
             get(collaborators).post(collaborator),
         )
+        .route("/collections/{id}/run", axum::routing::post(run_code))
         .route("/collections/{id}/items", get(items).post(create_item))
         .route("/collections/{id}/items/{item}", patch(update_item))
         .route("/collections/{id}/items/{item}/revisions", get(revisions))
@@ -33,6 +34,77 @@ pub fn routes() -> Router<Arc<App>> {
             "/classes/{id}/collections/{collection}",
             axum::routing::delete(unlink),
         )
+}
+
+async fn run_code(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>> {
+    use crate::assessment::{Language, validate_language_files};
+    use crate::domain::Error;
+    use axum::http::StatusCode;
+
+    let user = auth::current(&app, &headers).await?;
+    if !matches!(user.platform_role.as_str(), "admin" | "teacher") {
+        return Err(forbidden());
+    }
+    manage(&app, &user, id).await?;
+    let lang = Language::of(&body)?;
+    validate_language_files(&body["files"], lang)?;
+    let entry = required(&body, "entrypoint")?;
+    if !lang.valid_entry(entry) {
+        return Err(bad("请检查程序入口名称"));
+    }
+    let stdin = body["stdin"].as_str().ok_or(bad("运行输入格式无效"))?;
+    if stdin.len() > 65536 {
+        return Err(bad("运行输入不能超过 64 KiB"));
+    }
+    let runtime = crate::judging::answer_runtime(&json!({"language":lang.id()}), &body, false)?.key;
+    let files: Vec<_> = body["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| json!({"name":f["name"],"content":f["content"]}))
+        .collect();
+    let payload = json!({
+        "collection_id":id, "language":lang.id(), "jdk_target":21, "files":files,
+        "entrypoint":entry, "stdin":stdin, "judge_runtimes":[runtime],
+        "time_limit_ms":3000, "memory_limit_mb":512
+    });
+    let mut tx = app.db.begin().await?;
+    sqlx::query("SELECT id FROM users WHERE id=$1 FOR UPDATE")
+        .bind(user.id)
+        .execute(&mut *tx)
+        .await?;
+    let active: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM collections WHERE id=$1 AND NOT deleted AND purged_at IS NULL)")
+        .bind(id).fetch_one(&mut *tx).await?;
+    if !active {
+        return Err(forbidden());
+    }
+    if !crate::judging::compatible_worker(&mut tx, "java_run", &[runtime]).await? {
+        return Err(Error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "所选运行环境暂时不可用。".into(),
+        ));
+    }
+    let queued:i64=sqlx::query_scalar("SELECT count(*) FROM jobs WHERE owner_id=$1 AND kind IN ('java_run','teacher_trial') AND status IN ('queued','running')").bind(user.id).fetch_one(&mut *tx).await?;
+    if queued >= 3 {
+        return Err(Error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "请等待已有运行任务完成".into(),
+        ));
+    }
+    let job = Uuid::new_v4();
+    sqlx::query("INSERT INTO jobs(id,kind,payload,owner_id) VALUES($1,'java_run',$2,$3)")
+        .bind(job)
+        .bind(payload)
+        .bind(user.id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(Json(json!({"job_id":job})))
 }
 
 pub async fn manage(app: &App, user: &auth::User, collection: Uuid) -> Result<()> {

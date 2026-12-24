@@ -59,6 +59,7 @@ POST /collections|Create a shared content collection|name:string!,kind:string!,d
 PATCH /collections/{id}|Update supplied collection settings or delete/restore a shared collection. Omitted settings are preserved.|name:string,description:string,published:boolean,deleted:boolean|
 GET /collections/{id}/collaborators|List collection collaborators||
 POST /collections/{id}/collaborators|Add or remove a collection collaborator by username|username:string!,remove:boolean|
+POST /collections/{id}/run|Run an editable collection's Java, Kotlin or Python source with standard input and return the job ID.|language:string!,entrypoint:string!,files:array!,stdin:string!|
 GET /collections/{id}/items|List content items and revisions available in the selected context||class_id:uuid,include_deleted:boolean
 POST /collections/{id}/items|Create a content item. Upload referenced assets first and use returned asset IDs.|title:string!,kind:string!,description:string,body_markdown:string,asset_id:uuid,subtitle_asset_id:uuid,chapter:string,position:integer,reading_seconds:integer,completion_ratio:number|
 PATCH /collections/{id}/items/{item}|Update a content item or delete/restore it; preserve fields for a full edit|title:string,kind:string,description:string,body_markdown:string,asset_id:uuid,subtitle_asset_id:uuid,chapter:string,position:integer,reading_seconds:integer,completion_ratio:number,deleted:boolean|

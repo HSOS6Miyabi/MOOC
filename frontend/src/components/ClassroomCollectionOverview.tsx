@@ -26,20 +26,19 @@ function MergedCourseIndex({classId,collection,onOpen}:Pick<Props,'classId'|'onO
  return <section className="panel" aria-label={collection.name} style={{gridColumn:'1 / -1'}}>
   <div className="section-actions"><div style={{minWidth:0,overflowWrap:'anywhere'}}><h2>{collection.name}</h2>
    <span className="muted">{collectionOwnership(collection)}</span></div><button type="button" className="secondary"
-   data-collection-entry={collection.id} aria-label={'进入课程集 '+collection.name} onClick={()=>onOpen(collection)}>进入课程集</button></div>
+   data-collection-entry={collection.id} aria-label={(collection.kind==='course'?'进入课程集 ':'查看资料集 ')+collection.name} onClick={()=>onOpen(collection)}>{collection.kind==='course'?'进入课程集':'查看资料集'}</button></div>
   {error?<><ErrorMessage message={error}/><button type="button" className="secondary" onClick={()=>retry(n=>n+1)}>重新读取课程章节</button></>:
-   <CourseCollectionNavigation kind="course" items={items} loading={loading} onSelect={item=>onOpen(collection,item)} onDirectoryChange={()=>false}/>}
+   <CourseCollectionNavigation kind={collection.kind} items={items} loading={loading} onSelect={item=>onOpen(collection,item)} onDirectoryChange={()=>true}/>}
  </section>;
 }
 
 export default function ClassroomCollectionOverview({classId,collections,loaded,integrated,overviewRef,onIntegratedChange,onOpen}:Props){
- // Both modes retain the existing collection order and leave resource groups separate.
- const canIntegrate=collections.filter(c=>c.kind==='course').length>1;
+ const canIntegrate=collections.length>1&&collections.some(c=>c.kind==='course');
  const merge=integrated&&canIntegrate;
  return <>{canIntegrate&&<div className="section-actions">
   <button type="button" className="secondary" aria-pressed={merge} onClick={()=>onIntegratedChange(!merge)}>整合显示课程集</button>
  </div>}
- <div className="grid classroom-grid" aria-label="课程与资料集合" role="region" tabIndex={-1} ref={overviewRef}>{collections.map(collection=>merge&&collection.kind==='course'?
+ <div className="grid classroom-grid" aria-label="课程与资料集合" role="region" tabIndex={-1} ref={overviewRef}>{collections.map(collection=>merge?
   <MergedCourseIndex key={collection.id} classId={classId} collection={collection} onOpen={onOpen}/>:
   <button type="button" key={collection.id} className="class-card" data-collection-entry={collection.id} onClick={()=>onOpen(collection)}>
    <div className="card-body"><BookOpen color="#2563eb"/><h2>{collection.name}</h2>

@@ -92,7 +92,13 @@ function MemberClassroom({classroom,userId,admin,onBack,initialTab,initialAssess
  },[tab,manage,featureQuery.data,refreshIndex,info.id]);
  const [collectionReadFailure,setCollectionReadFailure]=useState<{collectionId:string;targetItem?:string;retryRoute:boolean}>();
  const collectionRequests=useRef(new LatestRequest()).current;
- const [coursesLoading,setCoursesLoading]=useState(false),[collectionsLoaded,setCollectionsLoaded]=useState(false),[integratedCollections,setIntegratedCollections]=useState(false);
+ const [coursesLoading,setCoursesLoading]=useState(false),[collectionsLoaded,setCollectionsLoaded]=useState(false),[viewPreference,setViewPreference]=useState<{key:string;merged:boolean}>();
+ const viewKey='smartcourse:merged:'+userId+':'+info.id;
+ const integratedCollections=viewPreference?.key===viewKey?viewPreference.merged:readMergedPreference(viewKey);
+ function setIntegratedCollections(merged:boolean){
+  setViewPreference({key:viewKey,merged});
+  try{localStorage.setItem(viewKey,String(merged));}catch{/* Keep the current view in memory. */}
+ }
  const [directoryFailure,setDirectoryFailure]=useState<{transient:boolean}>();
  const defaultCollectionDecided=useRef(false);
  const collectionReturnFocus=useRef<{id:string;origin:HTMLButtonElement}|null>(null);
@@ -189,6 +195,9 @@ function MemberClassroom({classroom,userId,admin,onBack,initialTab,initialAssess
 }
 
 
+function readMergedPreference(key:string){
+ try{return localStorage.getItem(key)==='true';}catch{return false;}
+}
 export default function Classroom(props:Parameters<typeof MemberClassroom>[0]){
  const [delegated,setDelegated]=useState(props.classroom.my_role==='delegate'||!!props.initialDelegated),[dirty,setDirty]=useState(false);
  const onDirtyChange=props.onDirtyChange,navigation=useContext(NavigationGuardContext);

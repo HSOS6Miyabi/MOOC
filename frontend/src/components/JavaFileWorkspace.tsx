@@ -2,9 +2,9 @@ import {runtimes,type Language} from './programming';
 import {courseCodeNamesConflict,courseRenameKeyAllowed,courseRenameContextAllowed,renameCourseCodeFile} from '../lib/courseBlocks';
 import {jvmSourceLanguage,jvmSourceExtensions,type JvmAnswerLanguage} from '../lib/jvmAnswerLanguage';
 import {memo,useCallback,useEffect,useId,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from 'react';
-import {FileCode,Maximize2,Minimize2,MoreHorizontal,Plus,X} from 'lucide-react';
-import CodeEditor,{type CodeEditorProps} from './CodeEditor';
-import EditorPreferencesButton from './EditorPreferencesButton';
+import {FileCode,MoreHorizontal,Plus,X} from 'lucide-react';
+import type {CodeEditorProps} from './CodeEditor';
+import {CodeFullscreen,CodeTools,CodeWorkspaceStage} from './CodeWorkspaceTools';
 import CodeHistoryControls from './CodeHistoryControls';
 import {useStaticCodeDiagnostics} from '../lib/staticCodeDiagnostics';
 import {useCodeDiagnosticsPanel} from './CodeDiagnosticsPanel';
@@ -279,16 +279,12 @@ export default memo(function JavaFileWorkspace({navigationView,history,historyDi
    {active&&(file||history&&!groupReadOnly)&&<div className="java-toolbar-actions">
     {!localReadOnly&&file&&toolbarActions}
     <div className="java-secondary-tools" role="group" aria-label="编辑工具">
-     {history&&<CodeHistoryControls config={history} value={{files,entrypoint:files.some(item=>item.name===history.reset.entrypoint)?history.reset.entrypoint:undefined}}
+     <CodeTools history={history&&<CodeHistoryControls config={history} value={{files,entrypoint:files.some(item=>item.name===history.reset.entrypoint)?history.reset.entrypoint:undefined}}
      apply={restoreFiles} validate={canRestore} disabled={groupReadOnly}/>}
-     {diagnostics.button}
-     {file&&<EditorPreferencesButton codeLanguage={syntaxLanguage!=='plaintext'} canEdit={!localReadOnly} canRename={!localReadOnly&&allowRename}/>}
+     diagnostics={diagnostics.button}
+     preferences={file?{codeLanguage:syntaxLanguage!=='plaintext',canEdit:!localReadOnly,canRename:!localReadOnly&&allowRename}:undefined}/>
     </div>
-    {file&&<button ref={focusButton} type="button" className="secondary java-focus-toggle" disabled={focusDisabled&&!focused} onClick={toggleFocus}
-     aria-label={focused?'退出全屏':'全屏编辑'} title={focused?'退出全屏':'全屏编辑'} aria-pressed={focused}>
-     {focused?<Minimize2 size={18} aria-hidden="true"/>:<Maximize2 size={18} aria-hidden="true"/>}
-     <span className="java-toolbar-button-text">{focused?'退出全屏':'全屏'}</span>
-    </button>}
+    {file&&<CodeFullscreen buttonRef={focusButton} focused={focused} disabled={focusDisabled} toggle={toggleFocus}/>}
    </div>}
   </div>}
   {diagnostics.panel}
@@ -310,10 +306,8 @@ export default memo(function JavaFileWorkspace({navigationView,history,historyDi
     公开类型 {publicType} 应保存在 {suggestedName} 中。
     {!files.some(item=>conflicts(item.name,suggestedName))&&<button type="button" className="text-button" onClick={()=>rename(file.name,suggestedName)}>修正文件名</button>}
    </div>}
-   <div ref={stage} className="java-workspace-editor-stage">
-    <CodeEditor diagnostics={diagnosticsState.phase==='ready'?diagnosticsState.snapshot:undefined} diagnosticJump={diagnostics.jump} positions={navigationView?.positions} semantic={analysis} filename={file.name} language={syntaxLanguage} documentKey={docId(file.name)} value={remote?.role==='reader'&&state?.canonical!=null?state.canonical:file.content} onChange={updateContent} readOnly={localReadOnly} label={jvmAnswerLanguage&&syntaxLanguage==='kotlin'?'Kotlin 源代码编辑器':jvmAnswerLanguage?'Java 源代码编辑器':editorLabel} fitHeight={focused?focusHeight:undefined}/>
-    {(focused||!editorFeedbackRequireVisible||feedbackVisible)&&editorFeedback}
-   </div>
+   <CodeWorkspaceStage stage={stage} diagnostics={diagnosticsState.phase==='ready'?diagnosticsState.snapshot:undefined} diagnosticJump={diagnostics.jump} positions={navigationView?.positions} semantic={analysis} filename={file.name} language={syntaxLanguage} documentKey={docId(file.name)} value={remote?.role==='reader'&&state?.canonical!=null?state.canonical:file.content} onChange={updateContent} readOnly={localReadOnly} label={jvmAnswerLanguage&&syntaxLanguage==='kotlin'?'Kotlin 源代码编辑器':jvmAnswerLanguage?'Java 源代码编辑器':editorLabel} fitHeight={focused?focusHeight:undefined}
+    feedback={(focused||!editorFeedbackRequireVisible||feedbackVisible)&&editorFeedback}/>
    {onDeactivate&&<button type="button" className="text-button java-close-editor" onClick={onDeactivate}>收起代码编辑器</button>}
   </>}
   {!compactCollapsed&&!active&&files.length>0&&<button type="button" className="secondary" onClick={onActivate}>编辑源码（{files.length} 个文件）</button>}

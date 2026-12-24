@@ -41,6 +41,8 @@ const item={id:'fixture-chapter',title:'合成章节',chapter:'第一章',type:'
      release();await page.getByRole('button',{name:/合成章节/}).waitFor();assert.equal(reads.length,1,'one automatic entry after successful collection read');
      assert.equal(await page.locator('html').getAttribute('data-route-callbacks'),'0','automatic entry does not create history');
      await page.getByRole('button',{name:/全部集合/}).click();await page.getByRole('button',{name:/合成资料集.*查看资料集/}).waitFor();assert.equal(reads.length,1);
+     const merge=page.getByRole('button',{name:'整合显示课程集',exact:true});
+     await merge.waitFor();assert.equal(await merge.getAttribute('aria-pressed'),'false','one course plus a resource enables the option but preserves default cards');
     }
     assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);console.log('PASS',width,status);
    }finally{release();await ctx.close();}

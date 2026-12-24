@@ -10,7 +10,11 @@ $adminSession = $env:SMARTCOURSE_JAVA_ASYNC_ADMIN_SESSION
 if ([string]::IsNullOrWhiteSpace($studentSession) -or [string]::IsNullOrWhiteSpace($adminSession)) { throw 'Set SMARTCOURSE_JAVA_ASYNC_STUDENT_SESSION and SMARTCOURSE_JAVA_ASYNC_ADMIN_SESSION.' }
 $studentCookie = "smartcourse_session=$studentSession"
 $adminCookie = "smartcourse_session=$adminSession"
+$collectionTeacherCookie = 'smartcourse_session=java-async-collection-teacher-session-ci'
+$peerTeacherCookie = 'smartcourse_session=java-async-peer-teacher-session-ci'
 $assessment = '33333333-3333-4333-8333-333333333333'
+$collectionTeacherId = '44444444-4444-4444-8444-444444444444'
+$collectionId = '66666666-6666-4666-8666-666666666666'
 $report = [ordered]@{ started = (Get-Date).ToUniversalTime().ToString('o'); checks = [ordered]@{} }
 
 function Invoke-Api {
@@ -36,14 +40,20 @@ function Wait-ApiJob { param([string]$Attempt,[string]$Job,[string]$Cookie,[int]
     } while ((Get-Date).ToUniversalTime() -lt $until)
     throw "java_run job timeout $Job"
 }
-function Wait-Task { param([string]$Job,[int]$TimeoutSeconds=120)
+function Wait-Task { param([string]$Job,[int]$TimeoutSeconds=120,[string]$Cookie=$adminCookie)
     $until=(Get-Date).ToUniversalTime().AddSeconds($TimeoutSeconds)
     do {
-        $r=Invoke-Api GET "/jobs/$Job" $adminCookie
+        $r=Invoke-Api GET "/jobs/$Job" $Cookie
         if ($r.Status -eq 200 -and $r.Json.status -in @('completed','failed','cancelled')) { return $r.Json }
         Start-Sleep -Milliseconds 400
     } while ((Get-Date).ToUniversalTime() -lt $until)
     throw "judge job timeout $Job"
+}
+function Invoke-DatabaseQuery { param([string]$Sql)
+    if ([string]::IsNullOrWhiteSpace($env:DATABASE_URL) -or -not ([Uri]$env:DATABASE_URL).IsLoopback) { throw 'Collection run fixture requires a loopback database' }
+    $output = & psql $env:DATABASE_URL -X -q -t -A -v ON_ERROR_STOP=1 -c $Sql
+    if ($LASTEXITCODE -ne 0) { throw 'Collection run database query failed' }
+    return (($output -join [Environment]::NewLine).Trim())
 }
 
 function Require-JudgePhaseEvidence {
@@ -154,6 +164,71 @@ if ($teacherCompileResult.status -ne 'completed' -or $teacherCompileResult.resul
     throw 'real teacher JUnit preview omitted the student source location or safe compiler reason'
 }
 $report.checks['real_teacher_junit_compile_diagnostics'] = 'ok'
+
+
+$collectionRunSource = 'public class Main { public static void main(String[] args) throws Exception { System.out.print(new String(System.in.readAllBytes())); } }'
+$collectionRunInput = 'teacher collection run input'
+$collectionRunBody = @{
+    language = 'java'
+    entrypoint = 'Main'
+    files = @(@{ name = 'Main.java'; content = $collectionRunSource })
+    stdin = $collectionRunInput
+}
+$initialCollectionRunCount = [int](Invoke-DatabaseQuery "SELECT count(*) FROM jobs WHERE kind='java_run' AND owner_id='$collectionTeacherId' AND payload->>'collection_id'='$collectionId';")
+$ownCollectionRun = Invoke-Api POST "/collections/$collectionId/run" $collectionTeacherCookie $collectionRunBody
+Require-Status $ownCollectionRun 200 'teacher_own_collection_run_enqueue'
+$collectionRunJob = [string]$ownCollectionRun.Json.job_id
+if (-not $collectionRunJob) { throw 'Collection run did not return a job id' }
+try { [void][Guid]::Parse($collectionRunJob) } catch { throw 'Collection run returned an invalid job id' }
+$collectionRunResult = Wait-Task -Job $collectionRunJob -Cookie $collectionTeacherCookie
+if ($collectionRunResult.status -ne 'completed' -or [string]$collectionRunResult.result.stdout -cne $collectionRunInput) {
+    throw "Collection run returned an unexpected task result: $($collectionRunResult | ConvertTo-Json -Depth 20 -Compress)"
+}
+$collectionJobJson = Invoke-DatabaseQuery "SELECT jsonb_build_object('kind',kind,'owner_id',owner_id::text,'payload',payload)::text FROM jobs WHERE id='$collectionRunJob'::uuid;"
+if (-not $collectionJobJson) { throw 'Collection run job was not persisted' }
+$collectionJob = ConvertFrom-Json $collectionJobJson -AsHashtable
+$collectionFiles = @($collectionJob.payload.files)
+$incorrectCollectionJob =
+    $collectionJob.kind -ne 'java_run' -or
+    $collectionJob.owner_id -ne $collectionTeacherId -or
+    $collectionJob.payload.collection_id -ne $collectionId -or
+    $collectionJob.payload.entrypoint -ne 'Main' -or
+    $collectionJob.payload.stdin -cne $collectionRunInput -or
+    $collectionFiles.Count -ne 1 -or
+    $collectionFiles[0].name -ne 'Main.java' -or
+    $collectionFiles[0].content -cne $collectionRunSource -or
+    $collectionJob.payload.ContainsKey('attempt_id')
+if ($incorrectCollectionJob) {
+    throw 'Collection run persisted an incorrect task payload or attached it to an assessment attempt'
+}
+$report.checks['teacher_collection_run_task_payload_and_result'] = 'ok'
+
+Require-Status (Invoke-Api POST "/collections/$collectionId/run" '' $collectionRunBody) 401 'collection_run_requires_session'
+Require-Status (Invoke-Api POST "/collections/$collectionId/run" $studentCookie $collectionRunBody) 403 'student_cannot_run_collection_code'
+Require-Status (Invoke-Api POST "/collections/$collectionId/run" $peerTeacherCookie $collectionRunBody) 403 'other_teacher_cannot_run_collection_code'
+
+$badLanguageBody = $collectionRunBody.Clone()
+$badLanguageBody.language = 'javascript'
+$badEntrypointBody = $collectionRunBody.Clone()
+$badEntrypointBody.entrypoint = 'Main/invalid'
+$badFileBody = $collectionRunBody.Clone()
+$badFileBody.files = @(@{ name = 'Main.txt'; content = $collectionRunSource })
+$badStdinBody = $collectionRunBody.Clone()
+$badStdinBody.stdin = [string]::new([char]'x', 65537)
+foreach ($case in @(
+    @{ Label = 'collection_run_rejects_unknown_language'; Body = $badLanguageBody },
+    @{ Label = 'collection_run_rejects_invalid_entrypoint'; Body = $badEntrypointBody },
+    @{ Label = 'collection_run_rejects_invalid_file'; Body = $badFileBody },
+    @{ Label = 'collection_run_rejects_oversized_stdin'; Body = $badStdinBody }
+)) {
+    Require-Status (Invoke-Api POST "/collections/$collectionId/run" $collectionTeacherCookie $case.Body) 400 $case.Label
+}
+$finalCollectionRunCount = [int](Invoke-DatabaseQuery "SELECT count(*) FROM jobs WHERE kind='java_run' AND owner_id='$collectionTeacherId' AND payload->>'collection_id'='$collectionId';")
+$teacherAttemptCount = [int](Invoke-DatabaseQuery "SELECT count(*) FROM attempts WHERE user_id='$collectionTeacherId';")
+if ($finalCollectionRunCount -ne ($initialCollectionRunCount + 1) -or $teacherAttemptCount -ne 0) {
+    throw 'Rejected collection runs created jobs or the collection run created a grade attempt'
+}
+$report.checks['collection_run_permissions_invalid_inputs_and_no_grade'] = 'ok'
 
 
 

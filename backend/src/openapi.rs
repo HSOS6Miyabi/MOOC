@@ -252,6 +252,7 @@ fn build() -> Value {
         ("/collections", "get post", "Content"),
         ("/collections/{id}", "patch", "Content"),
         ("/collections/{id}/collaborators", "get post", "Content"),
+        ("/collections/{id}/run", "post", "Content"),
         ("/collections/{id}/items", "get post", "Content"),
         ("/collections/{id}/items/{item}", "patch", "Content"),
         ("/collections/{id}/items/{item}/revisions", "get", "Content"),

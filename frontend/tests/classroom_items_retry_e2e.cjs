@@ -10,6 +10,7 @@ const exclusive={id:'fixture-exclusive',name:'合成专属课程',kind:'course',
 const shared={...exclusive,id:'fixture-shared',name:'合成共享课程',exclusive_class_id:null};
 const files={...shared,id:'fixture-shared-resource',name:'合成共享资料',kind:'resource'};
 const newlyAvailable={...shared,id:'fixture-shared-refresh',name:'刷新后可关联课程'};
+const resourceItem={...item,id:'fixture-directory-item',title:'合成目录资料',chapter:'实验讲义'};
 const assetId='00000000-0000-4000-8000-000000000101';
 const publishedItem={...item,id:'fixture-merged-lesson',title:'合成专属章节',blocks:[
  {id:'intro',kind:'markdown',markdown:'仅合成章节正文'},
@@ -39,7 +40,7 @@ async function collectionPresentation(browser,origin,width,theme){
    if(m){
     assert.equal(u.searchParams.get('class_id'),classroomId,'collection scope unchanged');
     reads.push({id:m[1],item:u.searchParams.get('item_id')});
-    return j({items:m[1]===exclusive.id?[publishedItem]:[]});
+    return j({items:m[1]===exclusive.id?[publishedItem]:m[1]===files.id?[resourceItem]:[]});
    }
    unexpected.push(p);return route.fulfill({status:404,json:{error:'route not in synthetic scope'}});
   });
@@ -71,19 +72,41 @@ async function collectionPresentation(browser,origin,width,theme){
   assert.equal(await refresh.isEnabled(),true,'refresh is available again after the request completes');
   assert(await page.getByRole('button',{name:'创建专属集合',exact:true}).isDisabled(),'empty synthetic author form is not submitted');
   const integrate=page.getByRole('button',{name:'整合显示课程集',exact:true});
+  const preferenceKey='smartcourse:merged:fixture-owner:'+classroomId;
+  assert.equal(await integrate.getAttribute('aria-pressed'),'false','default preference keeps the collection cards');
+  assert.equal(await page.evaluate(key=>localStorage.getItem(key),preferenceKey),null,'a new user and class start in card view');
   await integrate.focus();await page.keyboard.press('Enter');
   assert.equal(await integrate.getAttribute('aria-pressed'),'true');
-  const e=page.getByRole('region',{name:exclusive.name,exact:true}),s=page.getByRole('region',{name:shared.name,exact:true});
+  assert.equal(await page.evaluate(key=>localStorage.getItem(key),preferenceKey),'true','merged view is stored for this user and class');
+  const e=page.getByRole('region',{name:exclusive.name,exact:true}),s=page.getByRole('region',{name:shared.name,exact:true}),r=page.getByRole('region',{name:files.name,exact:true});
   const chapter=e.getByRole('button',{name:/合成专属章节/});
   await chapter.waitFor();await s.getByText('暂无课程章节',{exact:true}).waitFor();
-  assert.equal(await page.getByRole('region',{name:files.name,exact:true}).count(),0,'resource groups stay separate cards');
-  await page.getByRole('button',{name:/合成共享资料.*查看资料集/}).waitFor();
-  assert.deepEqual(reads.map(r=>r.id).sort(),[exclusive.id,shared.id].sort());
+  await r.getByRole('navigation',{name:'资料目录',exact:true}).getByRole('button',{name:'打开目录 实验讲义',exact:true}).waitFor();
+  const resourceEntry=page.getByRole('button',{name:'查看资料集 '+files.name,exact:true});
+  await resourceEntry.waitFor();
+  assert.deepEqual(reads.map(r=>r.id).sort(),[exclusive.id,shared.id,files.id].sort());
   assert.equal(await e.getByText(ownershipLabel,{exact:true}).isVisible(),true,'integrated dedicated group must retain ownership meaning');
   assert.equal(await s.getByText(sharedLabel,{exact:true}).isVisible(),true,'integrated shared group must retain ownership meaning');
+  assert.equal(await r.getByText(sharedLabel,{exact:true}).isVisible(),true,'integrated resource directory retains ownership meaning');
+  const folder=r.getByRole('button',{name:'打开目录 实验讲义',exact:true});
+  await folder.click();await r.getByRole('button',{name:'合成目录资料',exact:true}).waitFor();
+  await r.getByRole('button',{name:'根目录',exact:true}).click();
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'collection ownership text must fit viewport');
   const artifacts=process.env.SMARTCOURSE_COLLECTION_ARTIFACT_DIR;
   if(artifacts){fs.mkdirSync(artifacts,{recursive:true});await page.getByRole('region',{name:'课程与资料集合'}).screenshot({path:path.join(artifacts,'integrated-'+width+'-'+theme+'.png')});}
+  await page.reload();
+  await chapter.waitFor();await s.getByText('暂无课程章节',{exact:true}).waitFor();
+  await r.getByRole('navigation',{name:'资料目录',exact:true}).getByRole('button',{name:'打开目录 实验讲义',exact:true}).waitFor();
+  assert.equal(await integrate.getAttribute('aria-pressed'),'true','the user and class preference survives reload');
+  await resourceEntry.click();
+  await page.getByRole('button',{name:'← 全部集合',exact:true}).waitFor();
+  const selectedResources=page.getByRole('navigation',{name:'资料目录',exact:true});
+  await selectedResources.getByRole('button',{name:'打开目录 实验讲义',exact:true}).click();
+  await selectedResources.getByRole('button',{name:'合成目录资料',exact:true}).waitFor();
+  await page.getByRole('button',{name:'← 全部集合',exact:true}).press('Enter');
+  await chapter.waitFor();await s.getByText('暂无课程章节',{exact:true}).waitFor();
+  await r.getByRole('navigation',{name:'资料目录',exact:true}).getByRole('button',{name:'打开目录 实验讲义',exact:true}).waitFor();
+  assert.equal(await integrate.getAttribute('aria-pressed'),'true','returning from a resource directory retains integrated presentation');
   await chapter.focus();await page.keyboard.press('Enter');
   const attachment=page.locator('[data-course-block="attachment"]');
   const download=attachment.getByRole('link',{name:'下载附件：合成原始说明.txt（第 2 个内容块）',exact:true});
@@ -91,9 +114,11 @@ async function collectionPresentation(browser,origin,width,theme){
   assert.equal(await attachment.locator('iframe,video,audio,embed,img').count(),0,'ordinary attachment stays download-only');
   assert(reads.some(r=>r.id===exclusive.id&&r.item===publishedItem.id),'ordinary reader kept class and item scope');
   await page.getByRole('button',{name:/全部集合/}).press('Enter');
+  await chapter.waitFor();await s.getByText('暂无课程章节',{exact:true}).waitFor();
   await e.getByText(ownershipLabel,{exact:true}).waitFor();
   assert.equal(await integrate.getAttribute('aria-pressed'),'true','explicit return retains integrated presentation');
   assert(await e.getByRole('button',{name:'进入课程集 '+exclusive.name}).evaluate(el=>document.activeElement===el),'keyboard return restores the same collection entry');
+  assert.deepEqual([...new Set(reads.map(r=>r.id))].sort(),[exclusive.id,shared.id,files.id].sort(),'merged navigation only reads the visible course and resource collections');
   assert.deepEqual(mutations,[]);assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
   console.log('PASS teacher',width,theme,'ownership in list and integrated view, separate creation and sharing, read-only ordinary attachment, restored collection focus');
  }finally{await ctx.close();}
@@ -118,6 +143,7 @@ async function integratedTargetRetry(browser,origin){
    if(p===cls+'/collections')return j({items:[course,other,resource]});
    if(p==='/api/v1/collections')return j({items:[course,other,resource]});
    if(p==='/api/v1/collections/'+other.id+'/items')return j({items:[]});
+   if(p==='/api/v1/collections/'+resource.id+'/items')return j({items:[]});
    if(p==='/api/v1/collections/'+course.id+'/items'){
     const id=u.searchParams.get('item_id');assert.equal(u.searchParams.get('class_id'),classId);reads.push(id);
     if(!id&&reads.filter(x=>x===null).length===2)return route.fulfill({status:503,json:{error:'合成目标章节暂不可用'}});
@@ -220,7 +246,7 @@ async function integratedTargetRetry(browser,origin){
     assert.equal(await page.locator('html').getAttribute('data-route-callbacks'),String(baselineCallbacks+1),'ordinary explicit return still emits one route');
     assert.equal(await page.evaluate(()=>history.length),baselineHistory+1);
     assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
-    console.log('PASS '+width+' single collection 503 causes one keyboard retry with unchanged scope; same collection recovers, resources still separate');
+    console.log('PASS '+width+' single collection 503 causes one keyboard retry with unchanged scope; same collection recovers in card view');
    }finally{finishRetry();await ctx.close();}
   }
   await integratedTargetRetry(browser,origin);

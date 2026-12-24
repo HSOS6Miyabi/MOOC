@@ -1,13 +1,13 @@
-import {ArrowDown,ArrowUp,ChevronDown,ChevronRight,FileCode,FileText,GripVertical,Maximize2,Minimize2,MoreHorizontal,Paperclip,Plus,Trash2,Video,X} from 'lucide-react';
+import {ArrowDown,ArrowUp,ChevronDown,ChevronRight,FileCode,FileText,GripVertical,MoreHorizontal,Paperclip,Plus,Trash2,Video,X} from 'lucide-react';
 import {lazy,Suspense,useCallback,useContext,useEffect,useId,useLayoutEffect,useRef,useState,type ComponentType,type CSSProperties,type ReactNode} from 'react';
 import {upload,type Asset} from '../lib/api';
 import type {CourseDraftAttachments} from '../lib/courseDraftAttachments';
 import {BLOCK_LABEL,COURSE_ATTACHMENT_ACCEPT,COURSE_BLOCK_KINDS,isCourseAttachmentMedia,isCourseAttachmentName,MAX_CODE_FILES,MAX_COURSE_BLOCKS,makeCourseBlock,moveCourseBlock,unusedCourseCodeName,validCourseCodeFilename,courseCodeNamesConflict,courseCodeSyntax,courseRenameKeyAllowed,courseRenameContextAllowed,renameCourseCodeFile,
  type AuthorCourseBlock,type CourseCodeFile} from '../lib/courseBlocks';
-import CodeEditor from './CodeEditor';
 import {enterEditorFocus,focusEditorText,hasEditorPopup} from './editorFocusMode';
 import CodeHistoryControls from './CodeHistoryControls';
-import EditorPreferencesButton from './EditorPreferencesButton';
+import {CodeFullscreen,CodeTools,CodeWorkspaceStage} from './CodeWorkspaceTools';
+import CourseCodeRun,{useCourseRunDiagnostics} from './CourseCodeRun';
 import {CurrentAvatarContext} from './UserAvatar';
 import {makeCodeHistory} from '../lib/codeHistory';
 import UploadPicker from './UploadPicker';
@@ -263,6 +263,7 @@ function SourceFiles({block,update,disabled,historyScope,titleField}:{titleField
   update({...block,files,entrypoint:lastRemoved.restoreEntrypoint&&!block.entrypoint?lastRemoved.file.name:block.entrypoint});
   setSelected(restoredIndex);setRemoval({scope:removalScope,items:removed.slice(0,-1)});finishName(true);
  }
+ const diagnostics=useCourseRunDiagnostics(block.files,file);
  const language=file?courseCodeSyntax(file,block.language):'plaintext';
  return <>
   <div className="course-code-meta">{titleField}
@@ -274,7 +275,7 @@ function SourceFiles({block,update,disabled,historyScope,titleField}:{titleField
   role={focused?'dialog':undefined} aria-modal={focused||undefined} aria-label={focused?'代码编辑器全屏模式':undefined}
   onKeyDownCapture={event=>{
    if(!focused||event.key!=='Escape'||event.defaultPrevented||event.nativeEvent.isComposing||event.keyCode===229||
-    (event.target instanceof Element&&event.target.closest('dialog[open],.course-code-more[data-open="true"],.course-code-rename'))||
+    (event.target instanceof Element&&event.target.closest('dialog[open],.java-static-diagnostics-panel,.course-code-more[data-open="true"],.course-code-rename'))||
     hasEditorPopup(shell.current))return;
    const root=shell.current;
    requestAnimationFrame(()=>{if(root?.isConnected&&!hasEditorPopup(root))setFocused(false);});
@@ -296,30 +297,28 @@ function SourceFiles({block,update,disabled,historyScope,titleField}:{titleField
       <X size={14} aria-hidden="true"/></button>}
     </div>)}
    </div>
-   {file&&<button ref={focusButton} type="button" className="secondary java-focus-toggle"
-    aria-label={focused?'退出全屏':'全屏编辑'} title={focused?'退出全屏':'全屏编辑'} aria-pressed={focused}
-    onClick={()=>{
-     if(!focused){focusScroll.current={x:window.scrollX,y:window.scrollY};setNameEdit(undefined);opener.current=null;}
-     setFocused(!focused);
-    }}>
-    {focused?<Minimize2 size={18} aria-hidden="true"/>:<Maximize2 size={18} aria-hidden="true"/>}
-    <span className="java-toolbar-button-text">{focused?'退出全屏':'全屏'}</span>
-   </button>}
    <button type="button" className="java-new-file" aria-label="新建文件" title="新建文件"
     aria-expanded={nameEdit?.index===-1} aria-controls={nameEdit?.index===-1?editorId:undefined}
     disabled={disabled||block.files.length>=MAX_CODE_FILES}
     onClick={e=>beginName({index:-1,value:unusedCourseCodeName(block.files)},e.currentTarget)}>
     <Plus size={18} aria-hidden="true"/><span className="java-toolbar-button-text">新建文件</span>
    </button>
+   {!disabled&&file&&historyScope?.collectionId&&<CourseCodeRun report={diagnostics.report} collectionId={historyScope.collectionId} files={block.files}
+    file={block.files.find(f=>f.name===block.entrypoint)??file}/>}
    <CourseCodeToolbarMore>
-    <CodeHistoryControls config={history} value={{files:block.files,entrypoint:block.entrypoint}} disabled={disabled}
+    <CodeTools history={<CodeHistoryControls config={history} value={{files:block.files,entrypoint:block.entrypoint}} disabled={disabled}
      validate={next=>next.files.length>0&&next.files.length<=MAX_CODE_FILES&&next.files.every((item,i)=>validCourseCodeFilename(item.name)&&
       !next.files.slice(0,i).some(early=>courseCodeNamesConflict(early.name,item.name)))}
      apply={next=>{if(!disabled){const same=next.files.findIndex(item=>item.name===file?.name);setSelected(Math.max(0,same));setNameEdit(undefined);setError('');setRemoval({scope:removalScope,items:[]});
-      update({...block,files:next.files.slice(),entrypoint:next.entrypoint});}}}/>
-    {file&&<EditorPreferencesButton codeLanguage={language!=='plaintext'} canEdit={!disabled} canRename={!disabled}/>}
+      update({...block,files:next.files.slice(),entrypoint:next.entrypoint});}}}/>}
+    diagnostics={diagnostics.button} preferences={file?{codeLanguage:language!=='plaintext',canEdit:!disabled,canRename:!disabled}:undefined}/>
    </CourseCodeToolbarMore>
+   {file&&<CodeFullscreen buttonRef={focusButton} focused={focused} toggle={()=>{
+    if(!focused){focusScroll.current={x:window.scrollX,y:window.scrollY};setNameEdit(undefined);opener.current=null;}
+    setFocused(!focused);
+   }}/>}
   </div>
+  {diagnostics.panel}
   {file&&nameEdit&&<div className="course-code-commands" data-editing="true">
    <div id={editorId} className="course-code-rename">
     <label>文件名<input key={nameEdit.index} autoFocus value={nameEdit.value} disabled={disabled}
@@ -332,11 +331,9 @@ function SourceFiles({block,update,disabled,historyScope,titleField}:{titleField
     {error&&<small id={editorId+'-error'} className="error" role="alert">{error}</small>}
    </div>
   </div>}
-  {file&&<div ref={stage} className="java-workspace-editor-stage">
-   <CodeEditor value={file.content} documentKey={editorKey(file)} filename={file.name} readOnly={disabled}
+  {file&&<CodeWorkspaceStage stage={stage} diagnostics={diagnostics.snapshot} diagnosticJump={diagnostics.jump} value={file.content} documentKey={editorKey(file)} filename={file.name} readOnly={disabled}
     language={language} label={`源码：${file.name}`} fitHeight={focused?focusHeight:undefined}
-    onChange={content=>{if(!disabled)update({...block,files:block.files.map((f,i)=>i===index?{...f,content}:f)});}}/>
-  </div>}
+    onChange={content=>{if(!disabled)update({...block,files:block.files.map((f,i)=>i===index?{...f,content}:f)});}}/>}
   <small className="muted">读者可查看这组文件，不会在课程页面自动执行代码。</small>
  </div></>;
 }

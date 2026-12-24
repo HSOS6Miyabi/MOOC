@@ -67,7 +67,7 @@
 .course-code-toolbar .java-toolbar-actions{min-width:0;max-width:100%;justify-content:flex-end}
 .course-code-more{display:contents}
 .course-code-more-trigger{display:none}
-@container editor-toolbar (max-width:440px){
+@container editor-toolbar (max-width:520px){
  .course-code-toolbar .course-code-file-tabs{flex:1 1 0}
  .course-code-more{display:block;position:relative;flex:none;z-index:4}
  .course-code-more .course-code-more-trigger{display:flex;inline-size:44px;block-size:44px;padding:0;border-radius:8px}
@@ -80,7 +80,7 @@
   border:1px solid var(--workspace-theme-border,#dce3ee);border-radius:10px;
   background:var(--workspace-theme-raised,#fff);color:var(--workspace-theme-text,#182b43);box-shadow:0 8px 24px #15294026;
  }
- .course-code-more[data-open=true]>.java-toolbar-actions,.course-code-more:has(dialog[open])>.java-toolbar-actions{display:flex}
+ .course-code-more[data-open=true]>.java-toolbar-actions,.course-code-more:has(dialog[open],.java-static-diagnostics-toggle[aria-expanded=true])>.java-toolbar-actions{display:flex}
  .course-code-more[data-above=true]>.java-toolbar-actions{inset-block:auto calc(100% + 4px)}
  .course-code-more[data-overlay]>.java-toolbar-actions{
   inset-block:var(--course-code-overlay-top) auto;
@@ -157,4 +157,16 @@
 }
 :is(.course-author-condition-body,.collection-settings-card,.collection-create-form) .editor-height-grip:is(:hover,:focus-visible,:active)::before{
  background:var(--workspace-theme-accent,#2563eb);
+}
+
+.course-run-dialog{box-sizing:border-box;width:min(36rem,94vw);max-height:90dvh;overflow:auto;border:1px solid var(--workspace-theme-border,#d9e3f0);border-radius:14px;padding:20px;color:inherit;background:var(--workspace-theme-raised,#fff)}
+.course-run-dialog::backdrop{background:#101c3366}
+.course-run-dialog label{display:grid;gap:6px;margin:12px 0;min-width:0}
+.course-run-dialog :is(input,textarea){width:100%;font-family:monospace}
+.course-run-dialog textarea{resize:vertical}
+.course-run-dialog pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.course-run-dialog p:empty{display:none}
+@container editor-toolbar (max-width:600px){
+ .course-code-toolbar>.java-toolbar-run,.course-code-toolbar>.java-focus-toggle,.course-code-toolbar>.java-new-file{width:44px;padding:0;flex:none}
+ .course-code-toolbar>:is(.java-toolbar-run,.java-focus-toggle,.java-new-file) .java-toolbar-button-text{display:none}
 }
