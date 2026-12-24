@@ -128,9 +128,11 @@ pub fn timestamp(config: &Value, key: &str) -> Result<Option<DateTime<Utc>>> {
 }
 
 pub fn validate_question(question: &mut Value) -> Result<()> {
-    if !question.is_object() {
+    let Some(fields) = question.as_object_mut() else {
         return Err(bad("题目必须是对象"));
-    }
+    };
+    // Availability is a fresh worker projection, never authored data.
+    fields.remove("jvm_answer_languages");
     if question["id"].is_null() {
         question["id"] = json!(Uuid::new_v4());
     }
@@ -397,7 +399,8 @@ pub fn validate_question(question: &mut Value) -> Result<()> {
     Ok(())
 }
 
-// The legacy question type stays "java" on disk. Language is authoritative on the question, never on the submitted answer.
+// The stored question stays authoritative for JDK, grading and the default
+// language. An explicit answer choice may only switch Java and Kotlin.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Language {
     Java,
@@ -434,6 +437,12 @@ impl Language {
             Self::Python => "main.py",
         }
     }
+    pub(crate) fn workspace_extension(self, name: &str) -> bool {
+        name.ends_with(self.ext())
+            || (matches!(self, Self::Java | Self::Kotlin)
+                && (name.ends_with(Self::Java.ext()) || name.ends_with(Self::Kotlin.ext())))
+    }
+
     pub fn valid_entry(self, v: &str) -> bool {
         if self == Self::Python {
             v.strip_suffix(".py").is_some_and(|p| {
@@ -447,6 +456,39 @@ impl Language {
             java_identifier(v)
         }
     }
+}
+
+pub(crate) fn answer_language(question: &Value, answer: &Value) -> Result<Language> {
+    let original = Language::of(question)?;
+    let Some(selected) = answer.get("language") else {
+        return Ok(original);
+    };
+    let selected = match selected.as_str() {
+        Some("java") => Language::Java,
+        Some("kotlin") => Language::Kotlin,
+        Some("python") if original == Language::Python => Language::Python,
+        _ => return Err(bad("不支持的作答语言")),
+    };
+    if (selected == Language::Python) != (original == Language::Python) {
+        return Err(bad("只允许 Java 与 Kotlin 编程题互选作答语言"));
+    }
+    Ok(selected)
+}
+
+pub(crate) fn answer_entrypoint(question: &Value, selected: Language) -> Result<&str> {
+    let original = Language::of(question)?;
+    let entry = question["entrypoint"].as_str().unwrap_or(original.entry());
+    // Do not guess a new name for custom entrypoints: JVM binary names apply
+    // to either language. Only switch the established default Main/MainKt.
+    let entry = if selected != original && entry == original.entry() {
+        selected.entry()
+    } else {
+        entry
+    };
+    if !selected.valid_entry(entry) {
+        return Err(bad("入口名称无效"));
+    }
+    Ok(entry)
 }
 
 pub fn jdk_target(q: &Value) -> Result<i64> {
@@ -479,6 +521,14 @@ pub fn validate_files(value: &Value) -> Result<()> {
     validate_language_files(value, Language::Java)
 }
 pub fn validate_language_files(value: &Value, lang: Language) -> Result<()> {
+    validate_source_files(value, |name| name.ends_with(lang.ext()))
+}
+
+pub(crate) fn validate_workspace_files(value: &Value, lang: Language) -> Result<()> {
+    validate_source_files(value, |name| lang.workspace_extension(name))
+}
+
+fn validate_source_files(value: &Value, accepts_ext: impl Fn(&str) -> bool) -> Result<()> {
     let files = value.as_array().ok_or(bad("代码文件列表无效"))?;
     if files.is_empty() || files.len() > 50 {
         return Err(bad("需要 1 至 50 份源文件"));
@@ -488,7 +538,7 @@ pub fn validate_language_files(value: &Value, lang: Language) -> Result<()> {
     for file in files {
         let name = crate::domain::required(file, "name")?;
         if file["name"].as_str() != Some(name)
-            || !name.ends_with(lang.ext())
+            || !accepts_ext(name)
             || name.len() > 240
             || name.contains('\\')
             || name.split('/').any(|s| {
@@ -1207,6 +1257,35 @@ async fn update(
     tx.commit().await?;
     Ok(Json(json!({"ok":true})))
 }
+async fn project_jvm_answer_languages(app: &App, questions: &mut Value, teacher: bool) {
+    let Some(items) = questions.as_array_mut() else {
+        return;
+    };
+    let eligible = |q: &Value| {
+        q["type"] == "java" && matches!(Language::of(q), Ok(Language::Java | Language::Kotlin))
+    };
+    let capabilities = if items.iter().any(eligible) {
+        crate::judging::jvm_workspace_options(&app.db, teacher)
+            .await
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    for q in items {
+        if let Some(fields) = q.as_object_mut() {
+            fields.remove("jvm_answer_languages");
+        }
+        let mixed = match jdk_target(q) {
+            Ok(21) => "jvm-mixed:21",
+            Ok(25) => "jvm-mixed:25",
+            _ => continue,
+        };
+        if eligible(q) && capabilities.iter().any(|key| key == mixed) {
+            q["jvm_answer_languages"] = json!(["java", "kotlin"]);
+        }
+    }
+}
+
 async fn detail(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
@@ -1223,8 +1302,16 @@ async fn detail(
     if !manager && !row.get::<bool, _>("published") {
         return Err(forbidden());
     }
+    let mut presented_questions = if manager {
+        row.get::<Value, _>("questions")
+    } else {
+        json!([])
+    };
+    if manager {
+        project_jvm_answer_languages(&app, &mut presented_questions, true).await;
+    }
     Ok(Json(
-        json!({"editor_gateway_enabled":std::env::var("SMARTCOURSE_EDITOR_ENABLED").as_deref()==Ok("1"),"id":id,"class_id":row.get::<Uuid,_>("class_id"),"title":row.get::<String,_>("title"),"mode":row.get::<String,_>("mode"),"config":if manager{row.get::<Value,_>("config")}else{public_config(&row.get::<Value,_>("config"))},"published":row.get::<bool,_>("published"),"deleted":row.get::<bool,_>("deleted"),"revision":row.get::<i32,_>("revision"),"questions":if manager{row.get::<Value,_>("questions")}else{json!([])},"question_count":row.get::<Value,_>("questions").as_array().map_or(0,Vec::len),"can_manage":manager}),
+        json!({"editor_gateway_enabled":std::env::var("SMARTCOURSE_EDITOR_ENABLED").as_deref()==Ok("1"),"id":id,"class_id":row.get::<Uuid,_>("class_id"),"title":row.get::<String,_>("title"),"mode":row.get::<String,_>("mode"),"config":if manager{row.get::<Value,_>("config")}else{public_config(&row.get::<Value,_>("config"))},"published":row.get::<bool,_>("published"),"deleted":row.get::<bool,_>("deleted"),"revision":row.get::<i32,_>("revision"),"questions":presented_questions,"question_count":row.get::<Value,_>("questions").as_array().map_or(0,Vec::len),"can_manage":manager}),
     ))
 }
 
@@ -1321,7 +1408,14 @@ fn trial_runtimes(questions: &Value, body: &Value) -> Result<Vec<&'static str>> 
             && let Some(question) = by_id.get(key)
             && question["type"] == "java"
         {
-            required.insert(crate::judging::required_runtime(question)?);
+            required.insert(
+                crate::judging::answer_runtime(
+                    question,
+                    &body["answers"][key],
+                    question["judge_mode"] == "junit",
+                )?
+                .key,
+            );
         }
     }
     Ok(required.into_iter().collect())
@@ -1457,7 +1551,12 @@ async fn evaluate_trial(
             return Err(bad("输入过长"));
         }
         let mut payload = by_id[key].clone();
-        validate_language_files(&answers[key]["files"], Language::of(&payload)?)?;
+        let spec = crate::judging::answer_runtime(
+            &payload,
+            &answers[key],
+            payload["judge_mode"] == "junit",
+        )?;
+        validate_workspace_files(&answers[key]["files"], spec.language)?;
         if validate_only {
             return Ok(Json(Value::Null));
         }
@@ -1466,6 +1565,19 @@ async fn evaluate_trial(
                 .await
                 .map(Json)
                 .map_err(trial_error);
+        }
+        let entry = answer_entrypoint(&payload, spec.language)?.to_owned();
+        if let Some(fields) = payload.as_object_mut() {
+            fields.remove("jvm_mixed");
+            fields.remove("dependency_language");
+        }
+        if spec.language != Language::of(&payload)? {
+            payload["dependency_language"] = json!(Language::of(&payload)?.id());
+            payload["language"] = json!(spec.language.id());
+        }
+        payload["entrypoint"] = json!(entry);
+        if spec.mixed {
+            payload["jvm_mixed"] = json!(true);
         }
         payload["files"] = answers[key]["files"].clone();
         payload["stdin"] = json!(input);
@@ -1909,6 +2021,9 @@ async fn attempt_detail(
             && timestamp(&config, "answer_release_at")?.is_some_and(|v| v <= Utc::now()));
     let questions: Value = row.get("questions");
     let mut visible_questions = crate::domain::public_questions(&questions, manager);
+    if status == "working" && row.get::<Uuid, _>("user_id") == user.id {
+        project_jvm_answer_languages(&app, &mut visible_questions, false).await;
+    }
     if !manager && mode == "exam" {
         if let (Some(original), Some(visible)) =
             (questions.as_array(), visible_questions.as_array_mut())
@@ -2306,7 +2421,10 @@ fn validate_answers(questions: &Value, answers: &Value) -> Result<()> {
                     return Err(bad("文本答案无效或过长"));
                 }
             }
-            "java" => validate_language_files(&answer["files"], Language::of(question)?)?,
+            "java" => {
+                let lang = answer_language(question, answer)?;
+                validate_workspace_files(&answer["files"], lang)?;
+            }
             _ => return Err(bad("题型无效")),
         }
     }
@@ -2426,7 +2544,7 @@ async fn grade_submission(
             // The runtime requirement comes from the immutable attempt question snapshot.
             .bind(json!({
                 "attempt_id":id,"question_id":key,"generation":generation,
-                "judge_runtimes":[crate::judging::required_runtime(question).unwrap_or("unsupported")]
+                "judge_runtimes":[crate::judging::answer_runtime(question, answer, question["judge_mode"] == "junit").map(|plan| plan.key).unwrap_or("unsupported")]
             }))
             .bind(row.get::<Uuid, _>("user_id"))
             .bind(class)
@@ -2825,8 +2943,9 @@ async fn run(
     if row.get::<String, _>("mode") == "exam" && has_private_dependencies(question) {
         return Err(bad("当前题目不支持在线运行"));
     }
-    let lang = Language::of(question)?;
-    validate_language_files(&body["files"], lang)?;
+    let spec = crate::judging::answer_runtime(question, &body, false)?;
+    let lang = spec.language;
+    validate_workspace_files(&body["files"], lang)?;
     let stdin = body["stdin"].as_str().unwrap_or("");
     if stdin.len() > 65536 {
         return Err(bad("输入过长"));
@@ -2853,7 +2972,7 @@ async fn run(
         return Err(forbidden());
     }
     check_bound_session(&locked, required, &headers)?;
-    let runtime = crate::judging::required_runtime(question)?;
+    let runtime = spec.key;
     let files = if request_id.is_some() {
         let validated = body["files"].as_array().ok_or(bad("代码文件列表无效"))?;
         Value::Array(
@@ -2873,10 +2992,16 @@ async fn run(
     let mut payload = json!({
         "attempt_id":id,"question_id":key,"files":files,"dependencies":question["dependencies"],
         "runtime_files":question["runtime_files"],"stdin":stdin,"language":lang.id(),"jdk_target":jdk_target(question)?,
-        "judge_runtimes":[runtime],"entrypoint":question["entrypoint"].as_str().unwrap_or(lang.entry()),
+        "judge_runtimes":[runtime],"entrypoint":answer_entrypoint(question, lang)?,
         "time_limit_ms":question["time_limit_ms"].as_i64().unwrap_or(3000),
         "memory_limit_mb":question["memory_limit_mb"].as_i64().unwrap_or(512)
     });
+    if lang != Language::of(question)? {
+        payload["dependency_language"] = json!(Language::of(question)?.id());
+    }
+    if spec.mixed {
+        payload["jvm_mixed"] = json!(true);
+    }
     let class_id: Uuid = row.get("class_id");
     if let Some(request_id) = request_id {
         payload["run_request_id"] = json!(request_id);
@@ -3286,7 +3411,7 @@ fn append_imported_files(
             let file = archive
                 .by_index(index)
                 .map_err(|_| bad("ZIP 文件读取失败"))?;
-            if file.is_dir() || !file.name().ends_with(lang.ext()) {
+            if file.is_dir() || !lang.workspace_extension(file.name()) {
                 continue;
             }
             if files.len() >= 50 {
@@ -3307,7 +3432,7 @@ fn append_imported_files(
                 String::from_utf8(content).map_err(|_| bad("源文件必须使用 UTF-8 编码"))?;
             files.push(json!({"name":name,"content":content}));
         }
-    } else if name.ends_with(lang.ext()) {
+    } else if lang.workspace_extension(name) {
         if files.len() >= 50 {
             return Err(bad("源文件数量过多"));
         }
@@ -3389,7 +3514,7 @@ async fn import_code(
         .map_err(anyhow::Error::from)??;
     }
     let files = json!(files);
-    validate_language_files(&files, Language::of(question)?)?;
+    validate_workspace_files(&files, Language::of(question)?)?;
     // Recheck permissions after reading and decompressing the uploaded source files.
     let mut tx = app.db.begin().await?;
     let (required, block_import) =

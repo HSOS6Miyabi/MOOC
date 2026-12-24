@@ -64,6 +64,13 @@ def validate_result(request, result):
     lang=request["language"];target=request.get("jdk_target",21)
     actual={21:"21.0.13.1+2-LTS",25:"25.0.5.1+2"}[target]
     result["runtime"]={"language":lang,"version":actual if lang=="java" else RUNTIMES[lang][0],"jdk_target":None if lang=="python" else target,"jdk_version":None if lang=="python" else actual}
+    mixed_receipt = result.pop("jvm_mixed_receipt", None)
+    if request.get("jvm_mixed") is True:
+        if type(mixed_receipt) is not int or mixed_receipt != 1:
+            raise RuntimeError("Missing mixed JVM guest receipt")
+        result["runtime"]["jvm_mixed"] = 1
+    elif mixed_receipt is not None:
+        raise RuntimeError("Unexpected mixed JVM guest receipt")
     return result
 
 
@@ -152,7 +159,10 @@ def _boot_locked(slot,disk,port,ssh,start):
         # An old Java-only template must not be advertised as multilingual.
         probe=subprocess.run(ssh + ['C:\\SmartCourseRuntime\\python\\python.exe -I C:\\SmartCourseRuntime\\smoke-python.py'],capture_output=True,timeout=35)
         if probe.returncode or b"science imports and operations passed" not in probe.stdout: raise RuntimeError("Python snapshot probe failed")
-        probe=subprocess.run(ssh + ['C:\\SmartCourseRuntime\\kotlinc\\bin\\kotlinc.bat -version'],capture_output=True,timeout=20)
+        kotlin_version = (r'C:\SmartCourseRuntime\jdk21\bin\java.exe '
+                          r'-cp "C:\SmartCourseRuntime\kotlinc\lib\*" '
+                          'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -version')
+        probe=subprocess.run(ssh + [kotlin_version],capture_output=True,timeout=20)
         if probe.returncode or b"kotlinc-jvm 2.5.0" not in probe.stdout+probe.stderr: raise RuntimeError("Kotlin snapshot probe failed")
         probe=subprocess.run(ssh+[r'C:\SmartCourseRuntime\jdk21\bin\java.exe -version'],capture_output=True,timeout=10)
         if probe.returncode or b"21.0.13.1" not in probe.stdout+probe.stderr: raise RuntimeError("JDK21 snapshot probe failed")
@@ -201,6 +211,12 @@ def run_job(request, guest):
                 proc.wait()
 
 
+def mixed_jvm_enabled():
+    # The Windows host must explicitly qualify its unchanged AppContainer,
+    # compiler and grading fixtures before advertising this protocol.
+    return os.environ.get("SMARTCOURSE_JVM_MIXED_VALIDATED") == "1"
+
+
 class Handler(BaseHTTPRequestHandler):
     def respond(self, status, obj, *, timing=()):
         data = json.dumps(obj).encode()
@@ -222,7 +238,12 @@ class Handler(BaseHTTPRequestHandler):
         if self.path != "/api/v2/runtimes":
             return self.respond(404, {})
         available = POOL is not None and any(POOL.snapshot()[k] for k in ("ready","busy","resetting"))
-        self.respond(200, [{"language":k,"version":v} for k,versions in RUNTIMES.items() for v in versions] if available else [])
+        offered = [{"language":k,"version":v} for k,versions in RUNTIMES.items() for v in versions]
+        # Installed Java and Kotlin versions alone are not a mixed capability.
+        # The matched runner/guest implementation uses the existing boot probes.
+        if mixed_jvm_enabled():
+            offered.append({"language":"jvm-mixed","version":"1"})
+        self.respond(200, offered if available else [])
 
     def do_POST(self):
         try:
@@ -240,6 +261,11 @@ class Handler(BaseHTTPRequestHandler):
         lang = req.get("language")
         if not isinstance(lang, str) or lang not in RUNTIMES or req.get("version") not in RUNTIMES[lang]:
             return self.respond(400, {})
+        mixed = req.get("jvm_mixed", False)
+        if type(mixed) is not bool or (mixed and lang not in ("java", "kotlin")):
+            return self.respond(400, {"error":"invalid_jvm_workspace"})
+        if mixed and not mixed_jvm_enabled():
+            return self.respond(503, {"error":"mixed_jvm_not_qualified"})
         # The application always sends an integer byte limit. Never turn an
         # omitted/invalid request into a guest-controller failure and a 502.
         memory = req.get("run_memory_limit")
