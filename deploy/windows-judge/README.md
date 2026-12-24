@@ -1,10 +1,21 @@
-# SmartCourse 多语言 Windows 判题（候选镜像）
+# SmartCourse 多语言 Windows 判题
 
-本目录的宿主 runner 与 guest、沙箱源码此前仅存于本地 checkout；不要直接替换生产服务。保留原 Java 21 快照和调度配置，待候选干净镜像在隔离 KVM 上通过验收再部署。
+## Java 与 Kotlin 互答
+
+判题服务默认关闭混合编译。只有已完成独立环境验收的服务才可配置 `SMARTCOURSE_JVM_MIXED_VALIDATED=1`。服务就绪后会在 `/api/v2/runtimes` 中列出 `jvm-mixed` 协议版本 1、Kotlin 和对应的 Java 版本。教学平台根据题目所需的 JDK 和当前可用的判题节点显示作答语言选项。教师试答还需要节点具备 `teacher_trial` 能力。
+
+使用独立的非 root 测试账户和只读的独立 qcow2 模板。候选目录采用 `/var/tmp/sc-judge-verify-<32 位小写十六进制字符>` 格式，权限为 0700。目录内应有模板、同名的 `.ready` 文件、专用的 `guest-key` 和已确认的 `guest_known_hosts`。在包含 `guest.py`、`runner.jar`、`junit.jar`、`sandbox.exe` 及 `test_candidate_mixed_cases.py` 的运行器目录执行以下命令。将 `ROOT` 替换为候选目录的绝对路径。
+
+```text
+python3 verify_isolated.py --root ROOT --base-image ROOT/windows.qcow2 --state ROOT/state --mixed-jvm
+```
+
+先在 Java 21 下运行单语言程序，然后为每个用例分别启动一台 Windows 虚拟机。在 JDK 21 和 25 下，Java 主程序调用 Kotlin 和 Kotlin 主程序调用 Java 均应输出 42。在 JDK 21 下，用两种语言交叉编写答案和 JUnit 测试，每组均应报告两个测试，其中一个通过、一个失败。运行器核对编译和运行状态、语言、JDK、混合编译回执及 JUnit 协议版本。验收过程不修改服务配置。
 
 ## 运行时与题目契约
-- 历史题型键仍为 `java`；无 language、jdk_target 的旧记录默认 Java 21。新题独立选择 Java / Kotlin / Python；试跑、提交的语言、入口、JDK 都由服务器按题决定。
-- Java、Kotlin 的标准 I/O 支持 JDK 21 与 Temurin 25.0.5.1+2。Kotlin 2.5.0 仅用随镜像预装的 kotlinc，学生和教师均提交 .kt 文件；无 Gradle、构建项目或运行期依赖下载。
+
+- 历史题型键仍为 `java`。没有 `language`、`jdk_target` 的旧记录默认使用 Java 21。学生和教师可在具备混合编译能力的节点上切换 Java 与 Kotlin。默认入口随语言切换为 Main 或 MainKt，自定义入口保持原名。Python 题仅接受 Python 答案。
+- Java、Kotlin 标准输入输出题可使用 JDK 21 或 Temurin 25.0.5.1+2。混合编译时先由 Kotlin 2.5.0 解析 Java 声明并生成 Kotlin 类，再由 javac 编译 Java 文件。学生代码和教师测试分别编译，各自的编译步骤共享同一组资源限额。
 - JUnit 5 教师测试仅用 JDK 21，保留独立测试输出目录、测试来源检查、评分回执和旧 SecurityManager 权限边界。JDK 25 已不接受该启动参数，禁止为适配它而关闭原隔离。Python 3.15.3 支持标准输入输出，不使用 JUnit。
 - Python 使用独立嵌入版和固定 SHA256 wheel；requirements-cp315-win64.lock 是 30 个 Windows x64 wheel 的完整依赖集合。无运行时 pip；无外部网络。真正的术语是“算法题所需已列包”，不是任意第三方库。
 - 版本核对：[Python 发布](https://www.python.org/downloads/release/python-3153/)、[Kotlin 发布](https://kotlinlang.org/docs/releases.html)、[Eclipse Adoptium](https://adoptium.net/temurin/releases/)。归档 URL 与 digest 在 runtime-lock.json。

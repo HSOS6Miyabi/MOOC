@@ -1,0 +1,9 @@
+.jvm-answer-language {
+ margin-block-end:.75rem;
+ display:flex;
+ flex-wrap:wrap;
+ align-items:center;
+ gap:.4rem .65rem;
+}
+.jvm-answer-language select { inline-size:auto; max-inline-size:100%; }
+.jvm-answer-language small { flex-basis:100%; }

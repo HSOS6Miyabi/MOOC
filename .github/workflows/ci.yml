@@ -1233,6 +1233,14 @@ jobs:
           SMARTCOURSE_EDITOR_ARTIFACT_DIR: ${{ github.workspace }}/.local/ui-visual/code-imports
         working-directory: frontend
         run: node tests/java_run_presentation_e2e.cjs
+      - name: Verify Java and Kotlin answer workspace contracts
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SC_JVM_ANSWER_ARTIFACTS: ${{ github.workspace }}/.local/ui-visual/jvm-answers
+        working-directory: frontend
+        run: |
+          node --experimental-strip-types --test tests/jvm_answer_language.test.mjs
+          node tests/jvm_answer_languages_e2e.cjs
       - name: Create isolated full-flow fixture
         shell: pwsh
         run: ./frontend/tests/setup_ui_final_e2e.ps1 -DatabaseUrl $env:DATABASE_URL -Origin 'http://localhost:5174'
@@ -1555,6 +1563,14 @@ jobs:
           done
           RESULT=$(psql "$DATABASE_URL" -Atc "SELECT result::text FROM jobs WHERE id='$JOB_ID';")
           echo "$RESULT" | jq -e '.status == "completed" and .stdout == "10\n"'
+      - name: Verify JVM switching with isolated HTTP, Timescale and judge dispatch
+        env:
+          SC_JVM_CONTROL_FIXTURE: ci-only
+        run: |
+          python3 -B deploy/windows-judge/test_mixed_jvm.py
+          python3 -B -m unittest discover -s deploy/windows-judge -p test_candidate_mixed_cases.py
+          python3 -B -m unittest discover -s deploy/windows-judge -p test_verify_isolated.py
+          python3 -B tests/jvm_switch_http_acceptance.py
       - name: Upload Java runtime results
         if: always()
         uses: actions/upload-artifact@v6

@@ -2,6 +2,7 @@ import {useJudgeProgressOverlay} from './JudgeProgressOverlay';
 import {withRequestTimeout} from '../lib/requestTimeout';
 import {randomUuid} from '../lib/uuid';
 import {languageOf,runtimes,template} from './programming';
+import {explicitAnswerLanguage,isJvmAnswerLanguage,jvmSourceLanguage,supportsJvmAnswers,type JvmAnswerLanguage} from '../lib/jvmAnswerLanguage';
 import JavaWindow from './JavaWindow';
 import {teacherTrial,storedTrial,readTrial} from '../lib/teacherTrial';
 import {memo,useCallback,useContext,useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
@@ -10,6 +11,7 @@ import {makeCodeHistory} from '../lib/codeHistory';
 import {Check,Clock3,LoaderCircle,Play,TriangleAlert,X} from 'lucide-react';
 import UploadPicker from './UploadPicker';
 import './question-upload.css';
+import './jvm-answer-language.css';
 import JavaFileWorkspace,{type JavaFile} from './JavaFileWorkspace';
 import {ApiError,request} from '../lib/api';
 import {ErrorMessage} from './ui';
@@ -26,10 +28,11 @@ const historyTime=(value?:string)=>{
  const parsed=new Date(value);
  return Number.isFinite(parsed.valueOf())?parsed:null;
 };
-type RunIntent={id:string;attemptId:string;question_id:string;files:JavaFile[];stdin:string};
+type SourceAnswer={files:JavaFile[];language?:JvmAnswerLanguage};
+type RunIntent=SourceAnswer&{id:string;attemptId:string;question_id:string;stdin:string};
 type PendingRunRecovery='check'|'retry';
 
-export default memo(function JavaAnswer({navigationView,attemptId,semanticEnabled=false,trialRevision,question,value,onChange,readOnly=false,allowImport=true,allowRun=true,exam=false}:{navigationView?:{selected:string;positions:Map<string,number>};attemptId:string;semanticEnabled?:boolean;trialRevision?:number;question:any;value:any;onChange:(questionId:string,value:{files:JavaFile[]})=>void;readOnly?:boolean;allowImport?:boolean;allowRun?:boolean;exam?:boolean}){
+export default memo(function JavaAnswer({navigationView,attemptId,semanticEnabled=false,trialRevision,question,value,onChange,readOnly=false,allowImport=true,allowRun=true,exam=false}:{navigationView?:{selected:string;positions:Map<string,number>};attemptId:string;semanticEnabled?:boolean;trialRevision?:number;question:any;value:any;onChange:(questionId:string,value:SourceAnswer)=>void;readOnly?:boolean;allowImport?:boolean;allowRun?:boolean;exam?:boolean}){
  const {userId}=useContext(CurrentAvatarContext);
  const [runProgress,setRunProgress]=useState<JudgeProgress|null>(null);
  const [runFailure,setRunFailure]=useState(false),[feedbackDismissed,setFeedbackDismissed]=useState(false);
@@ -41,26 +44,33 @@ export default memo(function JavaAnswer({navigationView,attemptId,semanticEnable
   setRunRecovery(null);
   return()=>{runRequest.current?.abort();runRequest.current=null;pendingRun.current=null;runInFlight.current=false;};
  },[attemptId,question.id]);
+ const languageId=useId();
  const progressId=useId(),toolbarRunButton=useRef<HTMLButtonElement>(null);
  const [runNumber,setRunNumber]=useState(0);
  const [resumeBusy,setResumeBusy]=useState(false);
- const [historical,setHistorical]=useState<{source:string;updatedAt?:string}|null>(null);
+ const [historical,setHistorical]=useState<{source:string;language:string;updatedAt?:string}|null>(null);
  const previous=trialRevision!==undefined?storedTrial(attemptId,question.id):null;
  async function resumeTrial(){
   if(!previous||resumeInFlight.current||runInFlight.current)return;
   resumeInFlight.current=true;setResumeBusy(true);setError('');setRunProgress(null);setRunFailure(false);try{
    let updatedAt:string|undefined;
    const restored=await readTrial(previous,()=>{},time=>{updatedAt=time;});
-   setHistorical({source:sourceSnapshot(latest.current.files),updatedAt});
+   setHistorical({source:sourceSnapshot(latest.current.files),language:restored?.runtime?.language??latest.current.answerLanguage,updatedAt});
    setExpectedSample(null);
    setResult(restored);
   }catch(e){setError((e as Error).message);}finally{resumeInFlight.current=false;setResumeBusy(false);}
  }
  const trialJUnit=trialRevision!==undefined&&question.judge_mode==='junit';
  const lang=languageOf(question),runtime=runtimes[lang];
+ const jvmAnswers=supportsJvmAnswers(lang,question.jvm_answer_languages);
+ const chosenLanguage=explicitAnswerLanguage(lang,value?.language);
+ const answerLanguage=chosenLanguage??lang;
+ const languageField=chosenLanguage?{language:chosenLanguage}:{};
  const fallback=[template(lang,question.entrypoint||runtime.entry)];
  const starter:JavaFile[]=question.starter_files?.length?question.starter_files:fallback;
  const files:JavaFile[]=value?.files?.length?value.files:readOnly?[]:starter;
+ const alternateUnavailable=!jvmAnswers&&isJvmAnswerLanguage(lang)&&
+  (!!chosenLanguage||files.some(file=>{const syntax=jvmSourceLanguage(file.name);return !!syntax&&syntax!==lang;}));
  const history=makeCodeHistory(trialRevision===undefined?'attempt':'trial',userId,
   [attemptId,String(question.id??''),lang,...(trialRevision===undefined?[]:[String(trialRevision)])],{files:starter},
   question.starter_files?.length?'恢复题目提供的初始文件':'恢复这道题的默认代码模板',exam);
@@ -104,10 +114,13 @@ export default memo(function JavaAnswer({navigationView,attemptId,semanticEnable
    }
   }
  },[exam,importing,importRevision]);
- const latest=useRef({value,readOnly,allowImport,files});latest.current={value,readOnly,allowImport,files};
+ const latest=useRef({value,readOnly,allowImport,files,answerLanguage,chosenLanguage});latest.current={value,readOnly,allowImport,files,answerLanguage,chosenLanguage};
  useEffect(()=>()=>{importRevealCleanup.current?.();importFocus.current?.cleanup();importFocus.current=null;const pending=importRequest.current;importRequest.current=null;pending?.abort();},[]);
  useEffect(()=>{if(readOnly||!allowImport){importRequest.current?.abort();setImportStatus('');setImportError('');}},[readOnly,allowImport]);
- const updateFiles=useCallback((files:JavaFile[])=>onChange(question.id,{files}),[onChange,question.id]);
+ const updateFiles=useCallback((files:JavaFile[])=>{
+  const language=latest.current.chosenLanguage;
+  onChange(question.id,language?{files,language}:{files});
+ },[onChange,question.id]);
  useEffect(()=>{
   if(!job)return;
   const endpoint=`/attempts/${attemptId}/jobs/${job}` as const;
@@ -124,7 +137,7 @@ export default memo(function JavaAnswer({navigationView,attemptId,semanticEnable
   });
  },[job,attemptId,jobRetry]);
  async function run(input=stdin,expected:string|null=null,origin:'editor'|'external'='external'){
-  if(!allowRun||readOnly||runInFlight.current||resumeInFlight.current||importRequest.current||pendingRun.current||job)return;
+  if(!allowRun||alternateUnavailable||readOnly||runInFlight.current||resumeInFlight.current||importRequest.current||pendingRun.current||job)return;
   runInFlight.current=true;
   setRunNumber(sequence=>sequence+1);
   setError('');setStatusUnavailable(false);setHistorical(null);setResult(null);setRunProgress(null);setRunFailure(false);
@@ -132,10 +145,10 @@ export default memo(function JavaAnswer({navigationView,attemptId,semanticEnable
   let handedOff=false;
   try{
    if(trialRevision!==undefined){
-    setResult(await teacherTrial(attemptId,{revision:trialRevision,run_question:question.id,question_ids:[question.id],answers:{[question.id]:{files}},stdin:input},()=>{},setRunProgress));
+    setResult(await teacherTrial(attemptId,{revision:trialRevision,run_question:question.id,question_ids:[question.id],answers:{[question.id]:{files,...languageField}},stdin:input},()=>{},setRunProgress));
     return;
    }
-   const intent={id:randomUuid(),attemptId,question_id:question.id,files:files.map(file=>({...file})),stdin:input};
+   const intent={id:randomUuid(),attemptId,question_id:question.id,files:files.map(file=>({...file})),...languageField,stdin:input};
    pendingRun.current=intent;
    handedOff=await performRunAction(intent,'submit');
   }catch(e){setRunFailure(true);setError((e as Error).message);}
@@ -169,7 +182,7 @@ export default memo(function JavaAnswer({navigationView,attemptId,semanticEnable
    if(action==='check')return await check();
    try{
     const reply=await withRequestTimeout(signal=>request(`/attempts/${attemptId}/run`,'POST',{
-     request_id:intent.id,question_id:intent.question_id,files:intent.files,stdin:intent.stdin
+     request_id:intent.id,question_id:intent.question_id,files:intent.files,...(intent.language?{language:intent.language}:{}),stdin:intent.stdin
     },signal),options);
     return accept(reply?.job_id,reply?.status,reply?.judge_phase);
    }catch(error){
@@ -205,12 +218,13 @@ export default memo(function JavaAnswer({navigationView,attemptId,semanticEnable
    const value=await request(`/attempts/${attemptId}/import-code?${new URLSearchParams({question_id:question.id})}`,'POST',form,controller.signal);
    if(controller.signal.aborted||latest.current.readOnly||!latest.current.allowImport)return;
    if(latest.current.value!==original){setImportStatus('');setImportError('导入期间源代码已修改，请重新导入。');return;}
-   onChange(question.id,value);setImportRevision(value=>value+1);setImportStatus('源码已导入。');
+   if(!Array.isArray(value?.files))throw new Error('服务器未返回导入的源码文件。');
+   updateFiles(value.files);setImportRevision(value=>value+1);setImportStatus('源码已导入。');
   }catch(e){if(!controller.signal.aborted){setImportStatus('');setImportError((e as Error).message);}}
   finally{if(importRequest.current===controller){importRequest.current=null;setImporting(false);}}
  }
  const runLabel=trialJUnit?'运行 JUnit 测试':'运行代码';
- const disabledRun=!allowRun||busy||resumeBusy||importing||!!job||!!runRecovery;
+ const disabledRun=!allowRun||alternateUnavailable||busy||resumeBusy||importing||!!job||!!runRecovery;
  const resultStatus=result&&(trialJUnit?result.verdict??result.status:result.status);
  const resultLabel=resultStatus&&((trialJUnit?trialVerdicts[resultStatus]:undefined)||runVerdicts[resultStatus]||'已取得运行结果');
  const failed=runFailure||resultFailures.has(resultStatus);
@@ -241,8 +255,28 @@ export default memo(function JavaAnswer({navigationView,attemptId,semanticEnable
  const historyBadge=historical&&<span className="run-result-context">
   <span className="run-result-history" title="历史结果未与当前源码核对。">上次运行{timestamp&&<> · <time dateTime={historical.updatedAt}>{timestamp.toLocaleString([],{dateStyle:'short',timeStyle:'short'})}</time></>}</span>
   {sourceSnapshot(files)!==historical.source&&<span className="run-result-dirty" title="打开上次运行结果后，当前源码发生了修改。">代码已修改</span>}
+  {answerLanguage!==historical.language&&<span className="run-result-dirty">作答语言已修改</span>}
  </span>;
- return <div className="java-answer"><JavaFileWorkspace navigationView={navigationView} history={history} historyDisabled={busy||importing} focusDisabled={importing} scope={semanticEnabled?{kind:trialRevision===undefined?'attempts':'assessments',id:attemptId,question:question.id}:undefined} language={lang} key={importRevision} files={files} onChange={updateFiles} readOnly={readOnly} toolbarActions={!readOnly?toolbarRun:undefined} editorFeedback={!readOnly?feedback:undefined} editorFeedbackRequireVisible={!editorInitiated} extraActions={allowImport&&!readOnly?<div className="java-import-actions"><UploadPicker buttonRef={importPicker} label={`导入 ${runtime.ext} / ZIP`} multiple accept={runtime.ext+',.zip'} compact drop={false} disabled={busy||importing||resumeBusy||!!job} onFiles={files=>void importFiles(files)}/>{importStatus&&<p className="muted" role="status">{importStatus}</p>}{importError&&<ErrorMessage message={exam&&trialRevision===undefined?'操作未完成，请重试或联系教师。':importError}/>} {importing&&<button type="button" className="text-button" onClick={event=>{rememberImportFocus(event.currentTarget);setImportStatus('已取消导入，原源码保留。');importRequest.current?.abort();}}>取消导入</button>}</div>:undefined}/>
+ const answerLanguageControl=(workspaceReadOnly:boolean)=>(jvmAnswers||alternateUnavailable)&&<div className="jvm-answer-language">
+  {(workspaceReadOnly||alternateUnavailable)?<p className="muted">作答语言：{answerLanguage==='java'?'Java':'Kotlin'}</p>:<>
+   <label htmlFor={languageId}>作答语言</label>
+   <select id={languageId} aria-describedby={languageId+'-help'} value={answerLanguage}
+    disabled={busy||importing||resumeBusy||!!job||!!runRecovery}
+    onChange={e=>{
+     const selected=e.target.value;
+     if(!jvmAnswers||!isJvmAnswerLanguage(selected)||selected===answerLanguage||runInFlight.current||resumeInFlight.current||!!importRequest.current||!!pendingRun.current)return;
+     const language=explicitAnswerLanguage(lang,selected);
+     if(result&&!historical)setHistorical({source:sourceSnapshot(files),language:answerLanguage});
+     onChange(question.id,language?{files,language}:{files});
+    }}>
+    <option value="java">Java{lang==='java'?'（题目默认）':''}</option>
+    <option value="kotlin">Kotlin{lang==='kotlin'?'（题目默认）':''}</option>
+   </select>
+   <small id={languageId+'-help'} className="muted">用于试运行和提交；切换不会更改现有文件。</small>
+  </>}
+  {alternateUnavailable&&<small className="muted" role="status">已保留作答语言和源文件。当前环境暂不支持此草稿的 Java/Kotlin 组合，无法试运行。</small>}
+ </div>;
+ return <div className="java-answer"><JavaFileWorkspace navigationView={navigationView} history={history} historyDisabled={busy||importing} focusDisabled={importing} scope={semanticEnabled?{kind:trialRevision===undefined?'attempts':'assessments',id:attemptId,question:question.id}:undefined} language={lang} workspaceHeader={answerLanguageControl} jvmAnswerLanguage={(jvmAnswers||alternateUnavailable)&&isJvmAnswerLanguage(answerLanguage)?answerLanguage:undefined} jvmFileEditing={jvmAnswers} key={importRevision} files={files} onChange={updateFiles} readOnly={readOnly||alternateUnavailable} toolbarActions={!readOnly?toolbarRun:undefined} editorFeedback={!readOnly?feedback:undefined} editorFeedbackRequireVisible={!editorInitiated} extraActions={allowImport&&!readOnly&&!alternateUnavailable?<div className="java-import-actions"><UploadPicker buttonRef={importPicker} label={jvmAnswers?'导入 .java / .kt / ZIP':`导入 ${runtime.ext} / ZIP`} multiple accept={(jvmAnswers?'.java,.kt':runtime.ext)+',.zip'} compact drop={false} disabled={busy||importing||resumeBusy||!!job} onFiles={files=>void importFiles(files)}/>{importStatus&&<p className="muted" role="status">{importStatus}</p>}{importError&&<ErrorMessage message={exam&&trialRevision===undefined?'操作未完成，请重试或联系教师。':importError}/>} {importing&&<button type="button" className="text-button" onClick={event=>{rememberImportFocus(event.currentTarget);setImportStatus('已取消导入，原源码保留。');importRequest.current?.abort();}}>取消导入</button>}</div>:undefined}/>
  {!readOnly&&<>{!allowRun&&<p className="muted">本题暂不支持在线运行。</p>}{!trialJUnit&&<label>运行输入<textarea rows={3} value={stdin} onChange={e=>setStdin(e.target.value)} placeholder="输入公开样例或自己的调试数据"/></label>}<div className="section-actions"><span className="muted">{exam?'提交后统一评分。':question.judge_mode==='junit'?'提交后通过教师提供的 JUnit 测试判分。':'提交后通过教师提供的测试用例判分。'}</span><button type="button" className="java-primary-run" aria-label={runLabel} title={runLabel+(phaseLabel?' · '+phaseLabel:'')}
   aria-busy={busy||!!job} data-compact-label={!job&&!busy||undefined} disabled={disabledRun} onClick={()=>void run()}>
   <Icon size={15} aria-hidden="true"/><span className="java-run-label">运行</span>
