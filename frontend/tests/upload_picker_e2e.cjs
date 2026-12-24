@@ -11,7 +11,7 @@ const output=process.env.SMARTCOURSE_EDITOR_ARTIFACT_DIR||process.env.SMARTCOURS
   fs.mkdirSync(output,{recursive:true});
   server=await createServer({configFile:false,root:path.resolve(__dirname,'..'),cacheDir,
    plugins:[react()],optimizeDeps:{noDiscovery:false,entries:['tests/upload_picker_mock.html']},
-   server:{host:'127.0.0.1',port:0,strictPort:true}});
+   server:{host:'127.0.0.1',port:0,strictPort:false}});
   await server.listen();
   const origin='http://127.0.0.1:'+server.httpServer.address().port;
   browser=await chromium.launch({headless:true,executablePath:process.env.SMARTCOURSE_CHROMIUM,args:['--no-sandbox']});

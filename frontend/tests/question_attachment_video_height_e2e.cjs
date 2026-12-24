@@ -6,8 +6,8 @@ async function syntheticWebm(browser){
  const page=await browser.newPage();try{return Buffer.from(await page.evaluate(async()=>{
   const canvas=document.createElement('canvas');canvas.width=96;canvas.height=54;const ctx=canvas.getContext('2d'),stream=canvas.captureStream(10),parts=[];
   if(!MediaRecorder.isTypeSupported('video/webm;codecs=vp8'))throw Error('fixture VP8 unsupported');
-  const rec=new MediaRecorder(stream,{mimeType:'video/webm;codecs=vp8'});rec.ondataavailable=e=>{if(e.data.size)parts.push(e.data);};const stopped=new Promise(r=>rec.onstop=r);
-  const paint=()=>{ctx.fillStyle='#183652';ctx.fillRect(0,0,96,54);ctx.fillStyle='#cadff3';ctx.fillRect(8,8,80,38);};paint();rec.start();const timer=setInterval(paint,100);await new Promise(r=>setTimeout(r,1500));rec.stop();await stopped;clearInterval(timer);stream.getTracks().forEach(t=>t.stop());return Array.from(new Uint8Array(await new Blob(parts,{type:'video/webm'}).arrayBuffer()));
+  const rec=new MediaRecorder(stream,{mimeType:'video/webm;codecs=vp8'});rec.ondataavailable=e=>{if(e.data.size)parts.push(e.data);};const stopped=new Promise(r=>rec.onstop=r);let frame=0;
+  const paint=()=>{ctx.fillStyle=frame++%2?'#183652':'#204862';ctx.fillRect(0,0,96,54);ctx.fillStyle='#cadff3';ctx.fillRect(8,8,80,38);};paint();rec.start(250);const timer=setInterval(paint,100);await new Promise(r=>setTimeout(r,3000));rec.stop();await stopped;clearInterval(timer);stream.getTracks().forEach(t=>t.stop());return Array.from(new Uint8Array(await new Blob(parts,{type:'video/webm'}).arrayBuffer()));
  }));}finally{await page.close();}
 }
 function metrics(video){return video.evaluate(v=>{const row=v.closest('.question-attachment,.question-attachment-editor .image-list>div'),vr=v.getBoundingClientRect(),rr=row.getBoundingClientRect();return {videoWidth:vr.width,rowWidth:rr.width,height:vr.height};});}
@@ -29,7 +29,7 @@ async function check(page,section,other,width,source){
 }
 async function main(){
  const {createServer}=await import('vite'),{default:react}=await import('@vitejs/plugin-react');const root=path.resolve(__dirname,'..'),deps=fs.realpathSync(path.join(root,'node_modules')),cacheDir=fs.mkdtempSync(path.join(os.tmpdir(),'smartcourse-question-video-height-'));
- const server=await createServer({configFile:false,root,cacheDir,plugins:[react()],optimizeDeps:{entries:['tests/question_attachment_video_height_fixture.html']},server:{host:'127.0.0.1',port:0,strictPort:true,hmr:false,fs:{allow:[root,deps]}}});let browser;
+ const server=await createServer({configFile:false,root,cacheDir,plugins:[react()],optimizeDeps:{entries:['tests/question_attachment_video_height_fixture.html']},server:{host:'127.0.0.1',port:0,strictPort:false,hmr:false,fs:{allow:[root,deps]}}});let browser;
  try{await server.listen();const origin='http://127.0.0.1:'+server.httpServer.address().port;browser=await chromium.launch({headless:true,executablePath:process.env.SMARTCOURSE_CHROMIUM_EXECUTABLE});const bytes=await syntheticWebm(browser),png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVR4nGP4z8DwHwgbGMA0EAEAPdkHevpJ8dsAAAAASUVORK5CYII=','base64');assert.ok(bytes.length>128);
   for(const width of [1440,390,320])for(const theme of ['light','dark']){
    const ctx=await browser.newContext({viewport:{width,height:width===1440?900:800},hasTouch:width!==1440,isMobile:width!==1440,serviceWorkers:'block'}),page=await ctx.newPage();

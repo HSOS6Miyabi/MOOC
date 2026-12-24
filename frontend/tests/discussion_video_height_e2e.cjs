@@ -12,10 +12,10 @@ async function syntheticWebm(browser){
   if(!MediaRecorder.isTypeSupported('video/webm;codecs=vp8'))throw Error('fixture VP8 recorder unavailable');
   const recorder=new MediaRecorder(stream,{mimeType:'video/webm;codecs=vp8'});
   recorder.ondataavailable=e=>{if(e.data.size)parts.push(e.data);};
-  const stopped=new Promise(resolve=>recorder.onstop=resolve);
-  const paint=()=>{ctx.fillStyle='#183652';ctx.fillRect(0,0,96,54);ctx.fillStyle='#cadff3';ctx.fillRect(8,8,80,38);};
-  paint();recorder.start();const timer=setInterval(paint,100);
-  await new Promise(resolve=>setTimeout(resolve,1500));recorder.stop();await stopped;clearInterval(timer);stream.getTracks().forEach(t=>t.stop());
+  const stopped=new Promise(resolve=>recorder.onstop=resolve);let frame=0;
+  const paint=()=>{ctx.fillStyle=frame++%2?'#183652':'#204862';ctx.fillRect(0,0,96,54);ctx.fillStyle='#cadff3';ctx.fillRect(8,8,80,38);};
+  paint();recorder.start(250);const timer=setInterval(paint,100);
+  await new Promise(resolve=>setTimeout(resolve,3000));recorder.stop();await stopped;clearInterval(timer);stream.getTracks().forEach(t=>t.stop());
   return Array.from(new Uint8Array(await new Blob(parts,{type:'video/webm'}).arrayBuffer()));
  }));}finally{await page.close();}
 }
@@ -50,7 +50,7 @@ async function checkPreview(page,container,{width,name,other}){
 async function main(){
  const {createServer}=await import('vite'),{default:react}=await import('@vitejs/plugin-react');
  const root=path.resolve(__dirname,'..'),deps=fs.realpathSync(path.join(root,'node_modules')),cacheDir=fs.mkdtempSync(path.join(os.tmpdir(),'smartcourse-discussion-video-height-'));
- const server=await createServer({configFile:false,root,cacheDir,plugins:[react()],optimizeDeps:{entries:['tests/discussion_upload_picker_mock.html']},server:{host:'127.0.0.1',port:0,strictPort:true,hmr:false,fs:{allow:[root,deps]}}});
+ const server=await createServer({configFile:false,root,cacheDir,plugins:[react()],optimizeDeps:{entries:['tests/discussion_upload_picker_mock.html']},server:{host:'127.0.0.1',port:0,strictPort:false,hmr:false,fs:{allow:[root,deps]}}});
  let browser;
  try{
   await server.listen();const origin='http://127.0.0.1:'+server.httpServer.address().port;
