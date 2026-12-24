@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import unittest
 import os
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import guest
 import runner
@@ -25,6 +25,17 @@ class MixedJvmWorkerTests(unittest.TestCase):
         self.assertEqual(len(responses), 1)
         return responses[0]
 
+    def get_runtimes(self):
+        handler = object.__new__(runner.Handler)
+        handler.path = "/api/v2/runtimes"
+        responses = []
+        handler.respond = lambda status, result, *, timing=(): responses.append(
+            (status, result, timing)
+        )
+        handler.do_GET()
+        self.assertEqual(len(responses), 1)
+        return responses[0]
+
     def valid_mixed_request(self, *, language="java", args=None):
         return {
             "language": language,
@@ -35,6 +46,21 @@ class MixedJvmWorkerTests(unittest.TestCase):
             "run_memory_limit": 256 * 1024**2,
             "files": [],
         }
+
+    def test_mixed_runtime_capability_is_advertised_only_when_qualified(self):
+        pool = Mock()
+        pool.snapshot.return_value = {"ready": 1, "busy": 0, "resetting": 0}
+        results = {}
+        for enabled in ("", "1"):
+            with self.subTest(enabled=enabled), \
+                    patch.dict(os.environ, {"SMARTCOURSE_JVM_MIXED_VALIDATED": enabled}), \
+                    patch.object(runner, "POOL", pool):
+                status, runtimes, _ = self.get_runtimes()
+            self.assertEqual(status, 200)
+            results[enabled] = runtimes
+
+        self.assertNotIn({"language": "jvm-mixed", "version": "1"}, results[""])
+        self.assertIn({"language": "jvm-mixed", "version": "1"}, results["1"])
 
     def test_mixed_post_request_dispatches_and_returns_validated_result(self):
         pool = Mock()
@@ -102,7 +128,8 @@ class MixedJvmWorkerTests(unittest.TestCase):
                 def dispatch(request, _guest):
                     return runner.validate_result(request, dict(guest_result))
 
-                with patch.dict(os.environ, {"SMARTCOURSE_JVM_MIXED_VALIDATED": "1"}), \
+                with patch("builtins.print"), \
+                        patch.dict(os.environ, {"SMARTCOURSE_JVM_MIXED_VALIDATED": "1"}), \
                         patch.object(runner, "POOL", pool), \
                         patch.object(runner, "run_job", side_effect=dispatch):
                     status, result, _ = self.post_request(self.valid_mixed_request())
@@ -116,6 +143,7 @@ class MixedJvmWorkerTests(unittest.TestCase):
         invalid = [
             (self.valid_mixed_request() | {"jvm_mixed": 1}, "1", 400),
             (self.valid_mixed_request(language="python"), "1", 400),
+            (self.valid_mixed_request(args=["junit", "128", "AnswerTest"]) | {"jdk_target": 25}, "1", 400),
             (self.valid_mixed_request(), "", 503),
         ]
         for request, enabled, expected_status in invalid:

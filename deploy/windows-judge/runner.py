@@ -157,7 +157,7 @@ def _boot_locked(slot,disk,port,ssh,start):
         else:
             raise RuntimeError("Windows startup failed")
         # An old Java-only template must not be advertised as multilingual.
-        probe=subprocess.run(ssh + ['C:\\SmartCourseRuntime\\python\\python.exe -I C:\\SmartCourseRuntime\\smoke-python.py'],capture_output=True,timeout=35)
+        probe=subprocess.run(ssh + ['C:\\SmartCourseRuntime\\python\\python.exe -I C:\\SmartCourseRuntime\\smoke-python.py'],capture_output=True,timeout=120 if ISOLATED_GUEST_PORT is not None else 35)
         if probe.returncode or b"science imports and operations passed" not in probe.stdout: raise RuntimeError("Python snapshot probe failed")
         kotlin_version = (r'C:\SmartCourseRuntime\jdk21\bin\java.exe '
                           r'-cp "C:\SmartCourseRuntime\kotlinc\lib\*" '
