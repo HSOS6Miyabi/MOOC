@@ -23,6 +23,31 @@ def system(*args):
                    stderr=subprocess.DEVNULL, timeout=15)
 
 
+def read_published_result(result):
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    # The rename notification can precede the publisher closing its DELETE handle.
+    # Share that handle while keeping concurrent writers out.
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    create = kernel.CreateFileW
+    create.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                       wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
+    create.restype = wintypes.HANDLE
+    generic_read, share_read_delete, open_existing = 0x80000000, 0x1 | 0x4, 3
+    handle = create(str(result), generic_read, share_read_delete, None, open_existing, 0, None)
+    if handle == ctypes.c_void_p(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        fd = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
+    except BaseException:
+        kernel.CloseHandle(wintypes.HANDLE(handle))
+        raise
+    with os.fdopen(fd, "r", encoding="utf8") as stream:
+        return stream.read()
+
+
 def wait_for_controller_result(result, launch, timeout=105.0):
     """Wait for an atomic publication without probing the filesystem on a timer."""
     import ctypes
@@ -57,7 +82,7 @@ def wait_for_controller_result(result, launch, timeout=105.0):
             if remaining <= 0:
                 raise TimeoutError("Controller timeout")
             if result.is_file():
-                return result.read_text("utf8")
+                return read_published_result(result)
             state = wait(handle, max(1, int(remaining * 1000 + 0.999999)))
             if state == 0x00000102:  # WAIT_TIMEOUT
                 raise TimeoutError("Controller timeout")
