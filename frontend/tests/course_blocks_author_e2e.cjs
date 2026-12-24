@@ -231,7 +231,26 @@ async function main(){
    await helperTab.press('F2');
    await code.getByLabel('文件名',{exact:true}).press('Escape');
    await page.waitForFunction(()=>document.activeElement?.textContent?.trim()==='helper/Example.py');
-   await code.getByLabel('入口文件（可选）').selectOption('helper/Example.py');
+   const entrypoint=code.getByLabel('入口文件（可选）');
+   const codeTitle=code.getByRole('textbox',{name:'块标题（可选）'});
+   const metaGeometry=await code.evaluate(node=>{
+    const meta=node.querySelector('.course-code-meta'),title=meta?.querySelector('.course-block-title'),entry=[...(meta?.querySelectorAll('label')??[])].find(label=>label.textContent.includes('入口文件（可选）')),
+     editor=node.querySelector('.course-block-code');
+    if(!meta||!title||!entry||!editor)return null;
+    const titleBox=title.getBoundingClientRect(),entryBox=entry.getBoundingClientRect(),metaBox=meta.getBoundingClientRect(),editorBox=editor.getBoundingClientRect();
+    return {sameGroup:title.parentElement===meta&&entry.parentElement===meta,metaBeforeEditor:!!(meta.compareDocumentPosition(editor)&Node.DOCUMENT_POSITION_FOLLOWING),
+     metadataBottom:metaBox.bottom,editorTop:editorBox.top,titleTop:titleBox.top,entryTop:entryBox.top,titleRight:titleBox.right,entryLeft:entryBox.left};
+   });
+   assert.equal(await code.locator('.course-code-meta').count(),1,'code title and entrypoint share one metadata group');
+   assert.equal(await codeTitle.count(),1,'code title remains editable in the metadata group');
+   assert.equal(await entrypoint.count(),1,'entrypoint selector remains available');
+   assert(metaGeometry?.sameGroup&&metaGeometry.metaBeforeEditor,'title and entrypoint are grouped before the code editor: '+JSON.stringify(metaGeometry));
+   assert(metaGeometry.metadataBottom<=metaGeometry.editorTop+1,'title and entrypoint appear above the code editor: '+JSON.stringify(metaGeometry));
+   if(width===1440){
+    assert(Math.abs(metaGeometry.titleTop-metaGeometry.entryTop)<=1,'desktop title and entrypoint share a row: '+JSON.stringify(metaGeometry));
+    assert(metaGeometry.titleRight<=metaGeometry.entryLeft,'desktop entrypoint sits beside the block title: '+JSON.stringify(metaGeometry));
+   }
+   await entrypoint.selectOption('helper/Example.py');
    const editor=code.locator('.cm-content, .monaco-editor textarea.inputarea, .monaco-editor .native-edit-context').first();
    await editor.waitFor({state:'visible'});
    await editor.focus();await page.keyboard.insertText('print(42)');

@@ -73,10 +73,23 @@ function MemberClassroom({classroom,userId,admin,onBack,initialTab,initialAssess
   void classMutation(async()=>{await request(`/classes/${info.id}/invites`,'POST',{approval:inviteSettings.approval,max_uses:max,expires_at:expiry?.toISOString()??null});await loadMembers();setNotice('入班链接已创建。');});
  }
  const [exclusiveForm,setExclusiveForm]=useState<{name:string;kind:'course'|'resource';description:string}>({name:'',kind:'course',description:''});
+ const [availableState,setAvailableState]=useState<'loading'|'ready'|'failed'>('loading');
+ const [refreshIndex,setRefreshIndex]=useState(0);
  const linkableCollections=available.filter(c=>!c.deleted&&!c.exclusive_class_id&&!collections.some(link=>link.id===c.id));
  function createExclusive(){const name=exclusiveForm.name.trim();if(!name)return;void classMutation(async()=>{await request(`/classes/${info.id}/collections`,'POST',{create_exclusive:true,name,kind:exclusiveForm.kind,description:exclusiveForm.description});setExclusiveForm({name:'',kind:'course',description:''});await load();setNotice('已创建课程专属集合，可在内容库编辑和发布。');});}
  useEffect(()=>{if(featureQuery.data)void load();},[classroom.id,featureQuery.data]);
- useEffect(()=>{if(tab==='members'&&manage)void loadMembers();if(tab==='content'&&manage&&featureEnabled('content'))void request('/collections').then(data=>setAvailable(data.items)).catch(e=>setError(e.message));},[tab,manage,featureQuery.data]);
+ useEffect(()=>{if(tab==='members'&&manage)void loadMembers();},[tab,manage,featureQuery.data]);
+ useEffect(()=>{
+  if(tab!=='content'||!manage||!featureEnabled('content'))return;
+  const controller=new AbortController();
+  setAvailableState('loading');
+  void request<{items:Collection[]}>('/collections','GET',undefined,controller.signal).then(data=>{
+   if(controller.signal.aborted)return;
+   setAvailable(data.items);
+   setAvailableState('ready');
+  }).catch(()=>{if(!controller.signal.aborted)setAvailableState('failed');});
+  return ()=>controller.abort();
+ },[tab,manage,featureQuery.data,refreshIndex,info.id]);
  const [collectionReadFailure,setCollectionReadFailure]=useState<{collectionId:string;targetItem?:string;retryRoute:boolean}>();
  const collectionRequests=useRef(new LatestRequest()).current;
  const [coursesLoading,setCoursesLoading]=useState(false),[collectionsLoaded,setCollectionsLoaded]=useState(false),[integratedCollections,setIntegratedCollections]=useState(false);
@@ -143,7 +156,16 @@ function MemberClassroom({classroom,userId,admin,onBack,initialTab,initialAssess
   onOpen={(collection,item)=>{if(navigation.check())void open(collection,item?.id);}}/>):<><div className="section-actions"><button className="text-button" disabled={associationBusy} onClick={e=>{if(!navigation.check())return;if(document.activeElement===e.currentTarget)collectionReturnFocus.current={id:selected.id,origin:e.currentTarget};closeCollection();}}>← 全部集合</button><strong>{selected.name}</strong></div><div>{manage&&<ClassCollectionSettings key={selected.id} classId={info.id} collection={selected} onBusyChange={setAssociationBusy} onSaved={value=>{setSelected(value);setCollections(previous=>previous.map(c=>c.id===value.id?value:c));void load();}} onUnlinked={()=>{setCollections(previous=>previous.filter(c=>c.id!==selected.id));closeCollection();void load();}}/>}</div><div className="learning-layout"><CourseCollectionNavigation key={selected.id} kind={selected.kind} items={courses} selectedId={course?.id} loading={coursesLoading}
  onSelect={c=>{if(c.id!==course?.id&&navigation.check()){setCourse(c);onDestinationChange?.({tab:'content',collectionId:selected.id,itemId:c.id});}}}
  onDirectoryChange={()=>{if(!navigation.check())return false;setCourse(null);onDestinationChange?.({tab:'content',collectionId:selected.id});return true;}}/><div>{course?<><LearningContent key={course.id} course={course} classId={info.id} collectionId={selected.id} allowExternalImages={selected.kind==='course'} allowDownload={selected.allow_download!==false} trackProgress={learningAsStudent}/>{featureEnabled('discussion')&&<Panel><Discussion classId={info.id} itemId={course.id} kind={selected.kind} userId={userId} manage={manage}/></Panel>}</>:<Panel><Empty>{selected.kind==='resource'?'从资料目录选择一项资料。':'从课程章节选择一节课程。'}</Empty></Panel>}</div></div></>}
- {manage&&!selected&&<><Panel title="创建课程专属集合"><p className="muted">仅属于当前教学班，不会出现在其他教学班的共享关联列表。随教学班回收和恢复，可在内容库编辑和发布。</p><form onSubmit={e=>{e.preventDefault();createExclusive();}}><div className="form-grid"><label>专属集合名称<input required maxLength={200} disabled={classMutationBusy} value={exclusiveForm.name} onChange={e=>setExclusiveForm(v=>({...v,name:e.target.value}))}/></label><label>专属集合类型<select disabled={classMutationBusy} value={exclusiveForm.kind} onChange={e=>setExclusiveForm(v=>({...v,kind:e.target.value as 'course'|'resource'}))}><option value="course">课程集</option><option value="resource">资料集</option></select></label></div><label>专属集合介绍<textarea rows={2} maxLength={4000} style={{resize:'vertical'}} disabled={classMutationBusy} value={exclusiveForm.description} onChange={e=>setExclusiveForm(v=>({...v,description:e.target.value}))}/></label><button type="submit" disabled={classMutationBusy||!exclusiveForm.name.trim()}><Plus size={16}/>{classMutationBusy?'正在创建…':'创建专属集合'}</button></form></Panel><Panel title="关联共享集合"><div className="inline-form"><select aria-label="共享集合" disabled={classMutationBusy||!linkableCollections.length} value={collectionId} onChange={e=>setCollectionId(e.target.value)}><option value="">选择共享集合</option>{linkableCollections.map(c=><option key={c.id} value={c.id}>{c.name} · {c.kind==='course'?'课程集':'资料集'}</option>)}</select><button disabled={classMutationBusy||!linkableCollections.some(c=>c.id===collectionId)} onClick={()=>void classMutation(async()=>{await request(`/classes/${info.id}/collections`,'POST',{collection_id:collectionId});setCollectionId('');await load();setNotice('共享集合已关联。');})}><Plus size={16}/>{classMutationBusy?'正在关联…':'关联'}</button></div></Panel></>}
+ {manage&&!selected&&<div className="collection-management">
+ <Panel><details><summary>创建课程专属集合</summary><p className="muted">仅属于当前教学班，不会出现在其他教学班的共享关联列表。随教学班回收和恢复，可在内容库编辑和发布。</p><form onSubmit={e=>{e.preventDefault();createExclusive();}}><div className="form-grid"><label>专属集合名称<input required maxLength={200} disabled={classMutationBusy} value={exclusiveForm.name} onChange={e=>setExclusiveForm(v=>({...v,name:e.target.value}))}/></label><label>专属集合类型<select disabled={classMutationBusy} value={exclusiveForm.kind} onChange={e=>setExclusiveForm(v=>({...v,kind:e.target.value as 'course'|'resource'}))}><option value="course">课程集</option><option value="resource">资料集</option></select></label></div><label>专属集合介绍<textarea rows={2} maxLength={4000} style={{resize:'vertical'}} disabled={classMutationBusy} value={exclusiveForm.description} onChange={e=>setExclusiveForm(v=>({...v,description:e.target.value}))}/></label><button type="submit" disabled={classMutationBusy||!exclusiveForm.name.trim()}><Plus size={16}/>{classMutationBusy?'正在创建…':'创建专属集合'}</button></form></details></Panel>
+ <Panel><details><summary>关联共享集合</summary>
+ <div className="inline-form">
+ {availableState==='loading'?<span role="status">正在读取共享集合…</span>:
+ availableState==='failed'?<span role="alert">无法读取共享集合，请重试。</span>:
+ !linkableCollections.length?<span className="muted" role="status">暂无可关联的共享集合。可在共享内容库创建集合后刷新。</span>:
+ <><select aria-label="共享集合" disabled={classMutationBusy} value={collectionId} onChange={e=>setCollectionId(e.target.value)}><option value="">选择共享集合</option>{linkableCollections.map(c=><option key={c.id} value={c.id}>{c.name} · {c.kind==='course'?'课程集':'资料集'}</option>)}</select><button disabled={classMutationBusy||!linkableCollections.some(c=>c.id===collectionId)} onClick={()=>void classMutation(async()=>{await request(`/classes/${info.id}/collections`,'POST',{collection_id:collectionId});setCollectionId('');await load();setNotice('共享集合已关联。');})}><Plus size={16}/>{classMutationBusy?'正在关联…':'关联'}</button></>}
+ <button type="button" className="secondary" disabled={availableState==='loading'||classMutationBusy} onClick={()=>setRefreshIndex(i=>i+1)}>刷新共享集合</button>
+ </div></details></Panel></div>}
  </>}
  {tab==='attendance'&&<Attendance key={info.id} classId={info.id} manage={manage}/>}
  {tab==='evaluation'&&<Evaluation key={info.id} classId={info.id} manage={manage} onDirtyChange={changeDirty}/>}

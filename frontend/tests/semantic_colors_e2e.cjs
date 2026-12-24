@@ -150,6 +150,15 @@ async function run(){
        normalMin:Math.min(...roles.map(r=>ratio(r.rgb,backgrounds[0]))),currentMin:Math.min(...roles.map(r=>ratio(r.rgb,backgrounds[1])))};
      });
      assert.equal(colors.scheme,scheme);
+     if(language==='java'){
+      const entrypoint=colors.roles.find(t=>t.role==='sc-code-static-method'&&t.text==='main');
+      const stringType=colors.roles.find(t=>t.role==='sc-code-type'&&t.text==='String');
+      const className=colors.roles.find(t=>t.role==='sc-code-class'&&t.text==='Counter');
+      assert(entrypoint,'Java entrypoint must be identified as a static method');
+      assert(stringType,'String in main(String[] args) must be identified as a type');
+      assert(className,'Java class declaration must be visible for the type-color comparison');
+      assert.equal(stringType.rgb,className.rgb,'String in the Java entrypoint must use the class-name foreground');
+     }
      const typographyKey=language+'-'+profile;
      const roleTypography=Object.entries(wanted).map(([role,symbol])=>[
       role,colors.roles.find(t=>t.role==='sc-code-'+role&&t.text===symbol).metrics,

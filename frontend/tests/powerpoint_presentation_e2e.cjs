@@ -53,17 +53,25 @@ async function sheet(page,show,number,plain=false){
  assert.match(await show.getByLabel('幻灯片页码').innerText(),new RegExp('^'+number+'\\s*/\\s*3$'));
  const metrics=await image.evaluate(canvas=>{
   const r=canvas.getBoundingClientRect(),dialog=canvas.closest('dialog').getBoundingClientRect();
+  const stage=canvas.closest('.sc-ppt-stage').getBoundingClientRect();
   const controls=canvas.closest('dialog').querySelector('.sc-ppt-controls').getBoundingClientRect();
   const pixel=[...canvas.getContext('2d').getImageData(Math.floor(canvas.width*.07),Math.floor(canvas.height*.07),1,1).data];
-  return {image:{x:r.left,y:r.top,w:r.width,h:r.height,b:r.bottom},dialog:{x:dialog.left,y:dialog.top,w:dialog.width,h:dialog.height},
-   controls:{x:controls.left,y:controls.top},pixel,view:{w:innerWidth,h:innerHeight},
+  return {image:{x:r.left,y:r.top,w:r.width,h:r.height,b:r.bottom,r:r.right},
+   dialog:{x:dialog.left,y:dialog.top,w:dialog.width,h:dialog.height},
+   stage:{x:stage.left,y:stage.top,w:stage.width,h:stage.height,b:stage.bottom,r:stage.right},
+   controls:{x:controls.left,y:controls.top,w:controls.width,h:controls.height,b:controls.bottom,r:controls.right},
+   pixel,view:{w:innerWidth,h:innerHeight},
    dpr:devicePixelRatio,fullscreen:document.fullscreenElement?.className||null};
  });
  const aspect=plain?pdfSizes[number-1][0]/pdfSizes[number-1][1]:16/9;
  assert(Math.abs(metrics.image.w/metrics.image.h-aspect)<.025,JSON.stringify(metrics));
- assert(metrics.image.x>=0&&metrics.image.y>=0&&metrics.image.x+metrics.image.w<=metrics.view.w+1&&metrics.image.b<=metrics.controls.y+1,JSON.stringify(metrics));
+ assert(metrics.image.x>=metrics.stage.x-1&&metrics.image.y>=metrics.stage.y-1
+  &&metrics.image.r<=metrics.stage.r+1&&metrics.image.b<=metrics.stage.b+1,JSON.stringify(metrics));
  assert(metrics.dialog.x>=-1&&metrics.dialog.y>=-1&&Math.abs(metrics.dialog.w-metrics.view.w)<2&&Math.abs(metrics.dialog.h-metrics.view.h)<2,JSON.stringify(metrics));
- assert(metrics.controls.x>=0&&metrics.controls.x<=25&&metrics.controls.y>=metrics.dialog.h-115,JSON.stringify(metrics));
+ assert(metrics.stage.x>=-1&&metrics.stage.y>=-1&&Math.abs(metrics.stage.w-metrics.view.w)<2
+  &&Math.abs(metrics.stage.h-metrics.view.h)<2,JSON.stringify(metrics));
+ assert(metrics.controls.x>=metrics.stage.x&&metrics.controls.x<=metrics.stage.x+25
+  &&metrics.controls.y>=metrics.dialog.h-115&&metrics.controls.r<=metrics.stage.r+1&&metrics.controls.b<=metrics.stage.b+1,JSON.stringify(metrics));
  assert(colors[number-1].every((component,i)=>Math.abs(component-metrics.pixel[i])<15),JSON.stringify(metrics));
  assert.equal(await show.locator('a,input,select,form').count(),0,'no original link, zoom, search or number input in presentation');
  assert.equal(await page.locator('dialog.sc-ppt-presentation[open]').count(),1);
@@ -114,15 +122,33 @@ async function testSize(browser,origin,width,plain){
   const start=await sheet(page,show,2,plain);
   if(artifacts)await page.screenshot({path:path.join(artifacts,`presentation-${plain?'pdf':'office'}-${width}-slide-2.png`)});
   assert.equal(await trigger.evaluate(e=>{e.focus();return e===document.activeElement;}),false,'ordinary preview cannot receive focus while presenting');
+   assert.equal(await trigger.getAttribute('aria-label'),'放映','icon-only launch button keeps its accessible name');
+   const controls=show.getByRole('group',{name:'幻灯片控制',exact:true});
+   const prev=show.getByRole('button',{name:'上一张幻灯片',exact:true});
+   const next=show.getByRole('button',{name:'下一张幻灯片',exact:true});
+   const exit=show.getByRole('button',{name:'退出放映',exact:true});
+   const full=show.getByRole('button',{name:fallback?'进入浏览器全屏':'退出浏览器全屏',exact:true});
+   for(const [button,label] of [[prev,'上一张幻灯片'],[next,'下一张幻灯片'],[exit,'退出放映'],
+    [full,fallback?'进入浏览器全屏':'退出浏览器全屏']]){
+    assert.equal(await button.getAttribute('aria-label'),label,'icon-only controls keep their accessible names');
+    const box=await button.boundingBox(),expected=small?44:32;
+    assert(Math.abs(box.width-expected)<1&&Math.abs(box.height-expected)<1,JSON.stringify({label,box,expected}));
+   }
+   if(!small){
+    await page.mouse.move(width/2,100);
+    const opacity=()=>controls.evaluate(element=>Number(getComputedStyle(element).opacity));
+    await until(async()=>Math.abs(await opacity()-.65)<.02,'floating controls remain translucent away from hover');
+    await controls.hover();
+    await until(async()=>(await opacity())>.98,'hover reveals floating controls');
+    await page.mouse.move(width/2,100);
+    await until(async()=>Math.abs(await opacity()-.65)<.02,'floating controls return to translucent state');
+   }
   if(!small){
    const scrollBefore=await page.evaluate(()=>window.scrollY);
    await page.mouse.move(width/2,150);await page.mouse.wheel(0,360);
    assert.equal(await page.evaluate(()=>window.scrollY),scrollBefore,'wheel does not scroll ordinary preview beneath the presenter');
    await sheet(page,show,2,plain);
   }
-  const next=show.getByRole('button',{name:'下一张幻灯片'});
-  const prev=show.getByRole('button',{name:'上一张幻灯片'});
-  assert(await next.evaluate(e=>{const r=e.getBoundingClientRect();return r.width>=44&&r.height>=44;}));
   if(small)await next.tap();else await page.keyboard.press('Space');
   await sheet(page,show,3,plain);assert(await next.isDisabled());
   await page.keyboard.press('ArrowLeft');await sheet(page,show,2,plain);

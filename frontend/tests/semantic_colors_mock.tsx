@@ -12,6 +12,7 @@ const snippets={
   'record Pair(int point) {}',
   'class Counter implements Contract {',
   '  static final int LIMIT = 3;',
+  '  public static void main(String[] args) {}',
   '  final Object fixed = new Object();',
   '  int value;',
   '  static int twice(int n) { return n + n; }',

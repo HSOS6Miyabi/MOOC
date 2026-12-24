@@ -9,6 +9,7 @@ const classroomId='fixture-class',ownershipLabel='课程专属 · 随教学班�
 const exclusive={id:'fixture-exclusive',name:'合成专属课程',kind:'course',description:'仅当前合成班',published:true,owner_id:'fixture-owner',exclusive_class_id:classroomId,allow_download:true};
 const shared={...exclusive,id:'fixture-shared',name:'合成共享课程',exclusive_class_id:null};
 const files={...shared,id:'fixture-shared-resource',name:'合成共享资料',kind:'resource'};
+const newlyAvailable={...shared,id:'fixture-shared-refresh',name:'刷新后可关联课程'};
 const assetId='00000000-0000-4000-8000-000000000101';
 const publishedItem={...item,id:'fixture-merged-lesson',title:'合成专属章节',blocks:[
  {id:'intro',kind:'markdown',markdown:'仅合成章节正文'},
@@ -16,7 +17,7 @@ const publishedItem={...item,id:'fixture-merged-lesson',title:'合成专属章�
 ]};
 async function collectionPresentation(browser,origin,width,theme){
  const mobile=width<500,ctx=await browser.newContext({viewport:{width,height:900},isMobile:mobile,hasTouch:mobile,colorScheme:theme,serviceWorkers:'block'});
- const page=await ctx.newPage(),reads=[],mutations=[],unexpected=[],errors=[];
+ const page=await ctx.newPage(),reads=[],mutations=[],unexpected=[],errors=[];let availableReads=0;
  page.on('pageerror',e=>errors.push(e.message));
  try{
   await ctx.routeWebSocket('**/*',ws=>{
@@ -32,7 +33,7 @@ async function collectionPresentation(browser,origin,width,theme){
    if(p==='/api/v1/classes/'+classroomId+'/features')return j({modules:[{id:'content',enabled:true}]});
    if(p==='/api/v1/classes/'+classroomId)return j({id:classroomId,name:'合成课堂',description:'',archived:false,owner_id:'fixture-owner',my_role:'teacher'});
    if(p==='/api/v1/classes/'+classroomId+'/collections')return j({items:[exclusive,shared,files]});
-   if(p==='/api/v1/collections')return j({items:[shared,files]});
+   if(p==='/api/v1/collections'){availableReads++;return j({items:availableReads===1?[shared,files]:[shared,files,newlyAvailable]});}
    if(p==='/api/v1/assets/'+assetId+'/metadata')return j({id:assetId,name:'合成原始说明.txt',state:'ready',media_type:'text/plain',size:23,metadata:{}});
    const m=/^\/api\/v1\/collections\/(fixture-exclusive|fixture-shared|fixture-shared-resource)\/items$/.exec(p);
    if(m){
@@ -48,9 +49,26 @@ async function collectionPresentation(browser,origin,width,theme){
   const sharedCard=page.locator('button.class-card').filter({hasText:shared.name});
   await sharedCard.getByText(sharedLabel,{exact:true}).waitFor();
   assert.equal(reads.length,0,'teacher collection overview does not automatically enter');
-  const create=page.getByRole('heading',{name:'创建课程专属集合',exact:true}),link=page.getByRole('heading',{name:'关联共享集合',exact:true});
-  const [cardAt,createAt,linkAt]=await Promise.all([dedicatedCard.boundingBox(),create.boundingBox(),link.boundingBox()]);
+  const create=page.locator('summary').filter({hasText:'创建课程专属集合'}),link=page.locator('summary').filter({hasText:'关联共享集合'});
+  const createDetails=create.locator('..'),linkDetails=link.locator('..');
+  assert.equal(await createDetails.evaluate(details=>details.open),false,'exclusive collection details start collapsed');
+  assert.equal(await linkDetails.evaluate(details=>details.open),false,'shared collection details start collapsed');
+  await create.focus();await page.keyboard.press('Enter');
+  assert.equal(await createDetails.evaluate(details=>details.open),true,'exclusive collection details open with the keyboard');
+  assert.equal(await linkDetails.evaluate(details=>details.open),false,'opening one detail leaves the other collapsed');
+  await link.click();
+  assert.equal(await linkDetails.evaluate(details=>details.open),true,'shared collection details open independently');
+  const [cardAt,createAt,linkAt]=await Promise.all([dedicatedCard.boundingBox(),createDetails.boundingBox(),linkDetails.boundingBox()]);
   assert(cardAt&&createAt&&linkAt&&cardAt.y+cardAt.height<=createAt.y&&createAt.y<linkAt.y);
+  await page.getByRole('status').filter({hasText:'暂无可关联的共享集合。'}).waitFor();
+  assert.equal(await page.getByLabel('共享集合',{exact:true}).count(),0,'no selector is shown when every available collection is already linked');
+  const refresh=page.getByRole('button',{name:'刷新共享集合',exact:true});
+  const availableRead=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v1/collections');
+  await refresh.click();await availableRead;assert.equal(availableReads,2,'refresh reads the shared collection directory again');
+  const sharedSelector=page.getByLabel('共享集合',{exact:true});
+  await sharedSelector.waitFor();
+  assert.equal(await sharedSelector.locator('option').filter({hasText:newlyAvailable.name}).count(),1,'a newly available shared collection becomes selectable after refresh');
+  assert.equal(await refresh.isEnabled(),true,'refresh is available again after the request completes');
   assert(await page.getByRole('button',{name:'创建专属集合',exact:true}).isDisabled(),'empty synthetic author form is not submitted');
   const integrate=page.getByRole('button',{name:'整合显示课程集',exact:true});
   await integrate.focus();await page.keyboard.press('Enter');

@@ -8,9 +8,7 @@
 .sc-ppt-presentation::backdrop { background:#111419; }
 html:has(.sc-ppt-presentation[open]) { overflow:hidden; }
 .sc-ppt-surface {
- box-sizing:border-box; display:grid; grid-template-rows:minmax(0,1fr) auto;
- gap:8px; inline-size:100%; block-size:100%; overflow:hidden;
- padding:max(8px,env(safe-area-inset-top)) max(8px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left));
+ box-sizing:border-box; position:relative; inline-size:100%; block-size:100%; overflow:hidden; padding:0;
  color:#f5f7fb; background:#111419; outline:none;
 }
 .sc-ppt-surface:fullscreen { inline-size:100%; block-size:100%; }
@@ -25,9 +23,15 @@ html:has(.sc-ppt-presentation[open]) { overflow:hidden; }
 .sc-ppt-stage :is(p,[role=alert]) { margin:0; padding:12px; text-align:center; }
 .sc-ppt-stage .sc-ppt-pending-caption { position:absolute; inset-block-start:8px; inset-inline-start:50%; transform:translateX(-50%); max-inline-size:calc(100% - 16px); padding:6px 10px; border-radius:6px; background:#242b36; color:#f5f7fb; pointer-events:none; }
 .sc-ppt-controls {
- justify-self:start; display:flex; align-items:center; flex-wrap:wrap; gap:3px;
- max-inline-size:100%; border-radius:9px;
- padding:3px; background:#242b36; border:1px solid #3e4857;
+ position:absolute; bottom:max(10px,env(safe-area-inset-bottom)); left:max(10px,env(safe-area-inset-left));
+ font-size:13px; opacity:.65; transition:opacity .18s;
+ display:flex; align-items:center; flex-wrap:wrap; gap:3px;
+ max-inline-size:calc(100% - 20px); border-radius:10px;
+ padding:2px; background:rgb(17 24 39 / 78%); color:white;
+}
+.sc-ppt-controls:is(:hover,:focus-within) { opacity:1; }
+@media (pointer:fine) {
+ .sc-ppt-surface .sc-ppt-controls button { inline-size:32px; block-size:32px; min-inline-size:32px; min-block-size:32px; padding:4px; }
 }
 .sc-ppt-surface button {
  display:inline-flex; gap:5px; align-items:center; justify-content:center;
@@ -44,5 +48,5 @@ html:has(.sc-ppt-presentation[open]) { overflow:hidden; }
  overflow:hidden; clip-path:inset(50%); white-space:nowrap; border:0;
 }
 @media (max-width:520px){
- .sc-ppt-present-button > span,.sc-ppt-controls button > span { display:none; }
+ .sc-ppt-present-button > span { display:none; }
 }

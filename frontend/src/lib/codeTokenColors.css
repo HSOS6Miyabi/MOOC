@@ -23,7 +23,7 @@
   --sc-interface: #665093;
   --sc-enum: #a34a1f;
   --sc-record: #574a28;
-  --sc-type: #40525e;
+  --sc-type: var(--sc-class);
   --sc-type-alias: #1f646c;
   --sc-primitive: #2152a5;
   --sc-type-parameter: #5f5b17;
@@ -83,7 +83,7 @@
   --sc-interface: #b9d7a3;
   --sc-enum: #2ad397;
   --sc-record: #4ec9b0;
-  --sc-type: #a9b7c6;
+  --sc-type: var(--sc-class);
   --sc-type-alias: #6ac9b8;
   --sc-primitive: #75cfff;
   --sc-type-parameter: #20999d;

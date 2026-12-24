@@ -817,7 +817,7 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 .intro .site-login-badge{align-self:flex-start;white-space:normal;overflow-wrap:anywhere;max-width:100%}
 .login-form h2,.login-form button,.nav-label{overflow-wrap:anywhere}
 .site-breadcrumb{min-width:0;overflow-wrap:anywhere}
-.site-tagline{max-width:40%;text-align:right;overflow-wrap:anywhere}
+.site-tagline{margin-inline-start:1rem;max-width:40%;text-align:right;overflow-wrap:anywhere}
 .site-footer{grid-column:1/-1;text-align:center;color:#64748b;font-size:12px;line-height:1.7;padding:18px 12px;margin-top:20px;border-top:1px solid #e5eaf2}
 .login>.site-footer{margin:0;background:#fff}
 .branding-image-control{display:flex;gap:12px;align-items:center;min-width:0}

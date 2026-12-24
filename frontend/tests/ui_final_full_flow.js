@@ -857,13 +857,14 @@ async (sourcePage, capture = async () => {}, captureDiagnostic = async () => {},
   check('confirmed tab navigation discards unsaved classroom settings', await classSettings.getByRole('textbox',{name:'介绍',exact:true}).inputValue()===originalDescription);
   await teacher.getByRole('tab',{name:'课程与资料'}).click();
   await teacher.getByRole('tab', { name: '课程与资料' }).click();
-  await teacher.locator('select').last().selectOption(result.ids.collectionId);
+  await teacher.locator('summary').filter({hasText:'关联共享集合'}).click();
+  await teacher.getByLabel('共享集合',{exact:true}).selectOption(result.ids.collectionId);
   await capture(teacher, '12-class-collection-link');
   const associationPromise = teacher.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/classes/${result.ids.classId}/collections`);
   await teacher.getByRole('button', { name: '关联', exact: true }).click();
   const associationResponse = await associationPromise;
   check('teacher associates the course collection with the class', associationResponse.status() === 200, { status: associationResponse.status() });
-  await teacher.locator('select').last().selectOption(result.ids.resourceCollectionId);
+  await teacher.getByLabel('共享集合',{exact:true}).selectOption(result.ids.resourceCollectionId);
   const resourceAssociationPromise = teacher.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/classes/${result.ids.classId}/collections`);
   await teacher.getByRole('button', { name: '关联', exact: true }).click();
   const resourceAssociationResponse = await resourceAssociationPromise;

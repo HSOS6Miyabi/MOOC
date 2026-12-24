@@ -258,11 +258,11 @@ function PowerPointPresentation({pdf,getPage,onReturn}:PdfPresentationState){
       <button ref={previousButton} type="button" aria-label="上一张幻灯片" title="上一张（←）" disabled={page<=1} onClick={()=>move(-1)}><ChevronLeft size={19} aria-hidden="true"/></button>
       <output aria-live="polite" aria-label="幻灯片页码">{page} / {pdf.numPages}</output>
       <button ref={nextButton} type="button" aria-label="下一张幻灯片" title="下一张（→ / 空格）" disabled={page>=pdf.numPages} onClick={()=>move(1)}><ChevronRight size={19} aria-hidden="true"/></button>
-      <button type="button" aria-label="退出放映" title="退出放映（Esc）" onClick={()=>stop(true)}><X size={17} aria-hidden="true"/><span>退出</span></button>
+      <button type="button" aria-label="退出放映" title="退出放映（Esc）" onClick={()=>stop(true)}><X size={17} aria-hidden="true"/></button>
       <button type="button" aria-label={fullscreen?'退出浏览器全屏':'进入浏览器全屏'} aria-pressed={fullscreen}
        title={otherFullscreen?'另一个查看器正在全屏':!supported?'此浏览器不支持原生全屏':fullscreen?'退出浏览器全屏':'进入浏览器全屏'}
        disabled={otherFullscreen||!supported} onClick={toggleFullscreen}>
-       {fullscreen?<Minimize2 size={17} aria-hidden="true"/>:<Maximize2 size={17} aria-hidden="true"/>}<span>{fullscreen?'退出全屏':'全屏'}</span>
+       {fullscreen?<Minimize2 size={17} aria-hidden="true"/>:<Maximize2 size={17} aria-hidden="true"/>}
       </button>
      </div>
     </>}

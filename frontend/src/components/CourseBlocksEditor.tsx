@@ -165,7 +165,7 @@ function CourseCodeToolbarMore({children}:{children:ReactNode}){
  </div>;
 }
 
-function SourceFiles({block,update,disabled,historyScope}:{block:Extract<AuthorCourseBlock,{kind:'code'}>;update:(next:AuthorCourseBlock)=>void;disabled:boolean;historyScope?:CourseBlockHistoryScope}){
+function SourceFiles({block,update,disabled,historyScope,titleField}:{titleField:ReactNode;block:Extract<AuthorCourseBlock,{kind:'code'}>;update:(next:AuthorCourseBlock)=>void;disabled:boolean;historyScope?:CourseBlockHistoryScope}){
  const {userId}=useContext(CurrentAvatarContext);
  const previousBlock=historyScope?.resetBlocks?.find(previous=>previous.kind==='code'&&previous.id===block.id);
  const baseline=useRef(previousBlock?.kind==='code'?previousBlock:block).current;
@@ -264,7 +264,13 @@ function SourceFiles({block,update,disabled,historyScope}:{block:Extract<AuthorC
   setSelected(restoredIndex);setRemoval({scope:removalScope,items:removed.slice(0,-1)});finishName(true);
  }
  const language=file?courseCodeSyntax(file,block.language):'plaintext';
- return <div ref={shell} className={'course-block-code'+(focused?' java-file-workspace java-editor-focus-mode':'')}
+ return <>
+  <div className="course-code-meta">{titleField}
+   {file&&!focused&&<label>入口文件（可选）<select value={block.entrypoint??''} disabled={disabled} onChange={e=>{setRemoval({scope:removalScope,items:removed.map(item=>({...item,restoreEntrypoint:false}))});update({...block,entrypoint:e.currentTarget.value||undefined});}}>
+    <option value="">未指定</option>{block.files.map(f=><option key={editorKey(f)} value={f.name}>{f.name}</option>)}
+   </select></label>}
+  </div>
+ <div ref={shell} className={'course-block-code'+(focused?' java-file-workspace java-editor-focus-mode':'')}
   role={focused?'dialog':undefined} aria-modal={focused||undefined} aria-label={focused?'代码编辑器全屏模式':undefined}
   onKeyDownCapture={event=>{
    if(!focused||event.key!=='Escape'||event.defaultPrevented||event.nativeEvent.isComposing||event.keyCode===229||
@@ -314,8 +320,8 @@ function SourceFiles({block,update,disabled,historyScope}:{block:Extract<AuthorC
     {file&&<EditorPreferencesButton codeLanguage={language!=='plaintext'} canEdit={!disabled} canRename={!disabled}/>}
    </CourseCodeToolbarMore>
   </div>
-  {file&&<div className="course-code-commands" data-editing={!!nameEdit||undefined}>
-   {nameEdit&&<div id={editorId} className="course-code-rename">
+  {file&&nameEdit&&<div className="course-code-commands" data-editing="true">
+   <div id={editorId} className="course-code-rename">
     <label>文件名<input key={nameEdit.index} autoFocus value={nameEdit.value} disabled={disabled}
      aria-invalid={!!error} aria-describedby={error?editorId+'-error':undefined}
      onChange={e=>{setNameEdit({...nameEdit,value:e.currentTarget.value});setError('');}}
@@ -324,10 +330,7 @@ function SourceFiles({block,update,disabled,historyScope}:{block:Extract<AuthorC
     <button type="button" className="secondary" disabled={disabled} onClick={rename}>{nameEdit.index<0?'创建':'保存'}</button>
     <button type="button" className="secondary" onClick={()=>finishName()}>取消</button>
     {error&&<small id={editorId+'-error'} className="error" role="alert">{error}</small>}
-   </div>}
-   {!focused&&<label>入口文件（可选）<select value={block.entrypoint??''} disabled={disabled} onChange={e=>{setRemoval({scope:removalScope,items:removed.map(item=>({...item,restoreEntrypoint:false}))});update({...block,entrypoint:e.currentTarget.value||undefined});}}>
-    <option value="">未指定</option>{block.files.map(f=><option key={editorKey(f)} value={f.name}>{f.name}</option>)}
-   </select></label>}
+   </div>
   </div>}
   {file&&<div ref={stage} className="java-workspace-editor-stage">
    <CodeEditor value={file.content} documentKey={editorKey(file)} filename={file.name} readOnly={disabled}
@@ -335,7 +338,7 @@ function SourceFiles({block,update,disabled,historyScope}:{block:Extract<AuthorC
     onChange={content=>{if(!disabled)update({...block,files:block.files.map((f,i)=>i===index?{...f,content}:f)});}}/>
   </div>}
   <small className="muted">读者可查看这组文件，不会在课程页面自动执行代码。</small>
- </div>;
+ </div></>;
 }
 
 function BlockVideo({block,update,active,disabled,onBusy,attachments}:{block:Extract<AuthorCourseBlock,{kind:'video'}>;update:(next:AuthorCourseBlock)=>void;active:boolean;disabled:boolean;onBusy:(busy:boolean)=>void;attachments:CourseDraftAttachments}){
@@ -417,12 +420,14 @@ export default function CourseBlocksEditor({historyScope,blocks,change,disabled,
    const Icon=icons[block.kind],name=block.title||BLOCK_LABEL[block.kind],expanded=opened.has(block.id),active=transfer===block.id;
    const onBusy=(value:boolean)=>{setTransfer(v=>value?block.id:v===block.id?null:v);onTransfer(value);};
    const next=(changes:Partial<AuthorCourseBlock>)=>update({...block,...changes} as AuthorCourseBlock);
+   const titleField=<label className="course-block-title">块标题（可选）<input value={block.title??''} maxLength={200} disabled={disabled}
+      onChange={e=>next({title:e.currentTarget.value})}/></label>;
    let body:ReactNode=null;
    if(visited.has(block.id)){
     if(block.kind==='markdown')body=<div inert={disabled}><Suspense fallback={<p role="status">正在载入正文编辑器…</p>}>
      <MarkdownEditor externalImages={externalImages} value={block.markdown} onChange={markdown=>update({...block,markdown})}/>
     </Suspense></div>;
-    else if(block.kind==='code')body=<SourceFiles block={block} update={update} disabled={disabled} historyScope={historyScope}/>;
+    else if(block.kind==='code')body=<SourceFiles titleField={titleField} block={block} update={update} disabled={disabled} historyScope={historyScope}/>;
     else if(block.kind==='video')body=<BlockVideo block={block} update={update} active={active} disabled={disabled} onBusy={onBusy} attachments={attachments}/>;
     else if(block.kind==='attachment')body=<>{block.asset_id&&<AssetReady attachments={attachments} key={block.asset_id} id={block.asset_id} label="附件" disabled={disabled} onRemove={()=>next({asset_id:undefined})}/> }
      <UploadBlockFile label={block.asset_id?'更换附件':'上传附件'} accept={COURSE_ATTACHMENT_ACCEPT} ordinaryAttachment disabled={disabled&&!active} onBusy={onBusy}
@@ -451,8 +456,7 @@ export default function CourseBlocksEditor({historyScope,blocks,change,disabled,
      </div>
     </div>
     <div id={'course-edit-'+block.id} className="course-block-body" hidden={!expanded}>
-     <label className="course-block-title">块标题（可选）<input value={block.title??''} maxLength={200} disabled={disabled}
-      onChange={e=>next({title:e.currentTarget.value})}/></label>
+     {block.kind!=='code'&&titleField}
      {body}
     </div>
    </li>;

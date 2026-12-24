@@ -353,7 +353,8 @@ async function checkReturnCollectionFocus(browser){
    const finalTarget=view==='without-focus'?contentTab:entry;
    await page.waitForFunction(el=>document.activeElement===el,await finalTarget.elementHandle());
    const dataCard=page.locator('.class-card').filter({hasText:resource.name});await dataCard.waitFor();
-   assert.equal(await page.getByRole('heading',{name:'创建课程专属集合',exact:true}).count(),teacher?1:0);
+   assert.equal(await page.locator('summary').filter({hasText:'创建课程专属集合'}).count(),teacher?1:0,
+    'the collapsed exclusive collection disclosure remains available to classroom managers');
    assert.deepEqual(reads.sort(),integrated?[first.id,first.id,second.id,second.id,second.id].sort():[target.id],
     'focus, auto-open and leaving must not add course reads beyond the existing rendering path');
    assert.deepEqual(writes,[]);assert.deepEqual(external,[]);assert.deepEqual(errors,[]);

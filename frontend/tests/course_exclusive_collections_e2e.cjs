@@ -30,8 +30,21 @@ async function main(){
   await context.addCookies([{name:'smartcourse_session',value:token.teacher,url:origin,httpOnly:true,sameSite:'Lax'}]);
   const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));
   await page.goto(origin);await page.locator('.shell').waitFor();await page.locator('.class-card').filter({hasText:className}).click();
-  const form=page.getByRole('heading',{name:'创建课程专属集合',exact:true});await form.waitFor();
-  const linkForm=page.getByRole('heading',{name:'关联共享集合',exact:true});
+  const formSummary=page.locator('summary').filter({hasText:'创建课程专属集合'});
+  const linkSummary=page.locator('summary').filter({hasText:'关联共享集合'});
+  const form=formSummary.locator('..'),linkForm=linkSummary.locator('..');
+  await formSummary.waitFor();await linkSummary.waitFor();
+  assert.equal(await form.evaluate(details=>details.open),false,'exclusive creation starts collapsed');
+  assert.equal(await linkForm.evaluate(details=>details.open),false,'shared linking starts collapsed');
+  await formSummary.focus();await page.keyboard.press('Enter');
+  assert.equal(await form.evaluate(details=>details.open),true,'exclusive creation opens from the keyboard');
+  assert.equal(await linkForm.evaluate(details=>details.open),false,'the second management panel remains collapsed');
+  await linkSummary.click();
+  assert.equal(await linkForm.evaluate(details=>details.open),true,'shared linking opens independently');
+  const refreshShared=page.getByRole('button',{name:'刷新共享集合',exact:true});
+  await page.waitForFunction(()=>Array.from(document.querySelectorAll('button')).some(button=>button.textContent?.includes('刷新共享集合')&&!button.disabled));
+  assert.equal(await refreshShared.isVisible(),true,'shared collection directory can be refreshed while its panel is open');
+  assert.equal(await refreshShared.isEnabled(),true);
   const sharedCard=page.locator('.class-card').filter({hasText:sharedName});await sharedCard.waitFor();
   const assertBelowCard=async card=>{
    const [tile,create,link]=await Promise.all([card.boundingBox(),form.boundingBox(),linkForm.boundingBox()]);
