@@ -200,22 +200,38 @@ export default memo(function JavaFileWorkspace({navigationView,history,historyDi
  }
  const tabStrip=useRef<HTMLDivElement>(null);
  const selectedTab=useRef<HTMLDivElement>(null);
+ const revealHorizontal=useCallback((strip:HTMLDivElement,target:HTMLElement)=>{
+  if(!strip.isConnected||!target.isConnected||!strip.contains(target)||strip.clientWidth<=0)return;
+  const area=strip.getBoundingClientRect(),bounds=target.getBoundingClientRect();
+  const left=area.left+strip.clientLeft,right=left+strip.clientWidth;
+  // An oversized target cannot be shown completely; keep its leading edge
+  // stable rather than alternating between two impossible alignments.
+  if(bounds.width>strip.clientWidth||bounds.left<left)strip.scrollLeft+=bounds.left-left;
+  else if(bounds.right>right)strip.scrollLeft+=bounds.right-right;
+ },[]);
  useLayoutEffect(()=>{
   const strip=tabStrip.current,tab=selectedTab.current;
   if(!strip||!tab)return;
-  const reveal=()=>{
-   const area=strip.getBoundingClientRect(),group=tab.getBoundingClientRect();
+  const revealActive=()=>{
    const activeButton=tab.querySelector<HTMLButtonElement>('button[aria-pressed=true]');
-   const bounds=group.width<=area.width||!activeButton?group:activeButton.getBoundingClientRect();
-   if(bounds.left<area.left)strip.scrollLeft+=bounds.left-area.left;
-   else if(bounds.right>area.right)strip.scrollLeft+=bounds.right-area.right;
+   revealHorizontal(strip,tab.getBoundingClientRect().width<=strip.clientWidth||!activeButton?tab:activeButton);
   };
-  reveal();
+  // Fresh selection/add/remove/undo still reveals its active group or primary.
+  revealActive();
   if(typeof ResizeObserver==='undefined')return;
-  const observer=new ResizeObserver(reveal);
+  const observer=new ResizeObserver(()=>{
+   const focused=document.activeElement;
+   const activeButton=tab.querySelector<HTMLButtonElement>('button[aria-pressed=true]');
+   // Keep an explicitly focused in-strip operation visible during resize.
+   // Do not pull it behind the active filename, or modify DOM focus.
+   if(focused instanceof HTMLButtonElement&&focused!==activeButton&&focused.isConnected&&strip.contains(focused)){
+    revealHorizontal(strip,focused);
+   }else revealActive();
+  });
   observer.observe(strip);
+  observer.observe(tab);
   return()=>observer.disconnect();
- },[active,index,file?.name,files.length]);
+ },[active,index,file?.name,files.length,revealHorizontal]);
  const current=useRef({files,index,onChange});
  current.current={files,index,onChange};
  const updateContent=useCallback((content:string)=>{
@@ -261,7 +277,7 @@ export default memo(function JavaFileWorkspace({navigationView,history,historyDi
   {file&&remote&&state?.conflict&&remote.role==='writer'&&<div role="alert">已保留本页草稿，另一个标签页有不同版本。 <button type="button" onClick={()=>remote.choose(file.name,true)}>保留本页草稿</button> <button type="button" onClick={()=>{const text=state.canonical;remote.choose(file.name,false);if(text!==null)updateContent(text)}}>采用已确认版本</button></div>}
 {removed.length>0&&!groupReadOnly&&<div className="notice section-actions" role="status"><span>已移除 {removed.at(-1)!.file.name}</span><button type="button" className="text-button" disabled={files.length>=limit||files.some(file=>conflicts(file.name,removed.at(-1)!.file.name))} onClick={undoRemovedFile}>撤销移除</button></div>}
   {(active||!readOnly||compactCollapsed&&files.length>0)&&<div className={compactCollapsed?'java-files-toolbar java-starter-collapsed':'java-files-toolbar'}>
-   {((active&&files.length>0)||!localReadOnly)&&<div className="code-tabs" ref={tabStrip} role="group" aria-label={courseFiles||jvmAnswerLanguage?'代码文件':language==='java'?'Java 文件':runtimes[language].name+' 文件'}>
+   {((active&&files.length>0)||!localReadOnly)&&<div className="code-tabs" ref={tabStrip} onFocusCapture={event=>{const strip=event.currentTarget,target=event.target;if(compactCollapsed||!active||!(target instanceof HTMLButtonElement))return;requestAnimationFrame(()=>{if(document.activeElement===target)revealHorizontal(strip,target);});}} role="group" aria-label={courseFiles||jvmAnswerLanguage?'代码文件':language==='java'?'Java 文件':runtimes[language].name+' 文件'}>
     {active&&files.map((item,i)=><div key={docId(item.name)} ref={index===i?selectedTab:undefined} className={index===i?'selected':''}>
      <button type="button" aria-pressed={index===i} aria-keyshortcuts={!localReadOnly&&allowRename?'F2':undefined} title={item.name} onClick={()=>{setPrompt(null);setError('');setSelected(i);}}
       onContextMenu={e=>{if(courseFiles?courseRenameContextAllowed(e,localReadOnly||!allowRename):!readOnly&&allowRename&&!e.defaultPrevented){e.preventDefault();startRename(item.name,e.currentTarget);}}}

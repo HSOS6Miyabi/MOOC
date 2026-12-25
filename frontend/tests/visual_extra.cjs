@@ -346,16 +346,52 @@ async function main(){
   await waitSource(source);
   editorPerformance.addElevenFilesMs=Math.round(performance.now()-switches);
   check('twelve Java files share one editor instance',await junit.locator('.code-tabs>div').count()===12&&await question.locator('.monaco-editor').count()===1&&await question.locator('.shared-code-editor').count()===1);
+  const javaTabs=junit.locator('.code-tabs');
+  const settleJavaTabs=()=>teacher.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  const buttonInsideStrip=button=>button.evaluate(el=>{
+   const strip=el.closest('.code-tabs'),outer=strip.getBoundingClientRect(),r=el.getBoundingClientRect(),left=outer.left+strip.clientLeft;
+   return r.width>0&&r.left>=left-1&&r.right<=left+strip.clientWidth+1;
+  });
+  const focusRetained=button=>button.evaluate(el=>document.activeElement===el);
+  const activeJavaTab=()=>javaTabs.locator('button[aria-pressed=true]');
+  const controlsFit=()=>activeJavaTab().evaluate(button=>{
+   const group=button.parentElement,b=group.getBoundingClientRect(),controls=Array.from(group.querySelectorAll(':scope>button'),item=>item.getBoundingClientRect());
+   return controls.length>=2&&controls.every((r,i)=>r.width>0&&r.left>=b.left-1&&r.right<=b.right+1&&(i===0||r.left>=controls[i-1].right-1));
+  });
   for(const width of [360,1440]){
    await teacher.setViewportSize({width,height:width===360?720:900});
    await geometry(teacher,'Java file tabs at '+width+'px');
    if(width===360){
+    const rename=junit.getByRole('button',{name:'重命名 MainTest12.java',exact:true});
     const remove=junit.getByRole('button',{name:'移除MainTest12.java',exact:true});
+    // A deliberately narrow strip cannot contain the entire selected group.
+    // Put each operation in focus without browser-assisted page scrolling;
+    // the focus and horizontal visibility must survive both viewport changes.
+    for(const [label,button] of [['rename',rename],['remove',remove]]){
+     const priorY=await teacher.evaluate(()=>window.scrollY);
+     await button.evaluate(el=>el.focus({preventScroll:true}));await settleJavaTabs();
+     check(label+' keyboard focus retains page position at 360px',await focusRetained(button)&&(await teacher.evaluate(()=>window.scrollY))===priorY);
+     check(label+' keyboard focus is visible at 360px',await buttonInsideStrip(button));
+     for(const resized of [390,360]){
+      await teacher.setViewportSize({width:resized,height:720});
+      await geometry(teacher,label+' focused Java tabs at '+resized+'px');
+      check(label+' remains the focused visible operation after resize to '+resized+'px',await focusRetained(button)&&await buttonInsideStrip(button));
+      check(label+' focus resizing does not change the active Java file',await junit.locator('.code-tabs button[aria-pressed=true] span').textContent()==='MainTest12.java');
+     }
+    }
     teacher.once('dialog',dialog=>dialog.accept());
-    await remove.focus();await teacher.keyboard.press('Enter');
+    await teacher.keyboard.press('Enter');
     check('removing the active Java file selects its neighbor',await junit.locator('.code-tabs button[aria-pressed=true] span').textContent()==='MainTest11.java');
-    await junit.getByRole('button',{name:'撤销移除'}).click();
+    await settleJavaTabs();
+    check('keyboard removal reveals the neighbor primary file button',await buttonInsideStrip(activeJavaTab())&&await controlsFit());
+    const undo=junit.getByRole('button',{name:'撤销移除',exact:true});
+    await undo.evaluate(el=>el.focus({preventScroll:true}));await teacher.keyboard.press('Enter');
     check('undo restores the active Java file',await junit.locator('.code-tabs button[aria-pressed=true] span').textContent()==='MainTest12.java');
+    await settleJavaTabs();
+    check('keyboard undo reveals the restored primary file button',await buttonInsideStrip(activeJavaTab())&&await controlsFit());
+   }else{
+    check('growing Java workspace to 1440px retains the restored active file',await junit.locator('.code-tabs button[aria-pressed=true] span').textContent()==='MainTest12.java');
+    check('growing Java workspace reveals the active button and intact controls',await buttonInsideStrip(activeJavaTab())&&await controlsFit());
    }
    check('the active Java file is visible at '+width+'px',await junit.locator('.code-tabs').evaluate(strip=>{
     const selected=strip.querySelector('[aria-pressed=true]').getBoundingClientRect(),bounds=strip.getBoundingClientRect();
