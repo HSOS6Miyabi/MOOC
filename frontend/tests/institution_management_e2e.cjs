@@ -88,7 +88,7 @@ async function main(){
  await snap(p,'02-identities');
  await p.getByRole('button',{name:'关闭',exact:true}).click();
  const anon=await open(null),a=anon.page;
- await a.getByLabel('用户名或邮箱',{exact:true}).waitFor({timeout:10000}).catch(async()=>{await a.getByRole('button',{name:'使用本地账号登录',exact:true}).click();});
+ await a.getByLabel('用户名或邮箱',{exact:true}).waitFor({timeout:10000}).catch(async()=>{await a.getByRole('tab',{name:'本地登录',exact:true}).click();});
  await a.getByLabel('用户名或邮箱',{exact:true}).fill(localName);
  await a.getByLabel('密码',{exact:true}).fill(password);
  await snap(a,'03-local-login');

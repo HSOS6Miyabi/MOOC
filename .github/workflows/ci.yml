@@ -2033,7 +2033,7 @@ jobs:
           trap 'rm -f -- "$prior"/*.sql "$current"/*.sql "$deployed"/*.sql; rmdir -- "$prior" "$current" "$deployed"' EXIT
           for migration in backend/migrations/*.sql; do
             version="$(basename -- "$migration" | cut -d_ -f1)"
-            if [[ "$version" == 20261221032200 || "$version" == 20261221032300 || "$version" == 20261221043301 || "$version" == 20261221220400 || "$version" == 20261222070100 ]]; then continue; fi
+            if [[ "$version" == 20261221032200 || "$version" == 20261221032300 || "$version" == 20261221043301 || "$version" == 20261221220400 || "$version" == 20261222070100 || "$version" == 20261225090000 ]]; then continue; fi
             cp -- "$migration" "$deployed/"
             if [[ "$version" != 20261221040010 && "$version" != 20261221040011 ]]; then
               cp -- "$migration" "$current/"
@@ -2052,7 +2052,7 @@ jobs:
           prior="$(mktemp -d)"
           trap 'rm -f -- "$prior"/*.sql; rmdir -- "$prior"' EXIT
           for migration in backend/migrations/*.sql; do
-            case "$(basename -- "$migration")" in 20261221220400_*|20261222070100_*) continue ;; esac
+            case "$(basename -- "$migration")" in 20261221220400_*|20261222070100_*|20261225090000_*) continue ;; esac
             cp -- "$migration" "$prior/"
           done
           SMARTCOURSE_EMAIL_CI_PG_URL="$DATABASE_URL" SMARTCOURSE_EXCLUSIVE_PRIOR_DIR="$prior" \

@@ -6,6 +6,7 @@ use uuid::Uuid;
 static FINAL: Migrator = sqlx::migrate!("./migrations");
 const EXCLUSIVE: i64 = 20_261_221_220_400;
 const ORDINARY_ATTACHMENTS: i64 = 20_261_222_070_100;
+const SESSION_REMEMBER: i64 = 20_261_225_090_000;
 type LedgerRow = (
     i64,
     bool,
@@ -69,8 +70,9 @@ async fn course_exclusive_old_shared_records_preserved() -> anyhow::Result<()> {
     assert_eq!(prior_versions.len(), 90);
     assert!(!prior_versions.contains(&EXCLUSIVE));
     assert!(!prior_versions.contains(&ORDINARY_ATTACHMENTS));
+    assert!(!prior_versions.contains(&SESSION_REMEMBER));
     let mut expected_final_versions = prior_versions.clone();
-    expected_final_versions.extend([EXCLUSIVE, ORDINARY_ATTACHMENTS]);
+    expected_final_versions.extend([EXCLUSIVE, ORDINARY_ATTACHMENTS, SESSION_REMEMBER]);
     expected_final_versions.sort_unstable();
     assert_eq!(
         FINAL.iter().map(|m| m.version).collect::<Vec<_>>(),
@@ -92,6 +94,13 @@ async fn course_exclusive_old_shared_records_preserved() -> anyhow::Result<()> {
         INSERT INTO collaborators(collection_id,user_id) VALUES ('00000000-0000-4000-8000-000000000021','00000000-0000-4000-8000-000000000002');
         INSERT INTO items(id,collection_id,title,kind,body_markdown) VALUES
         ('00000000-0000-4000-8000-000000000031','00000000-0000-4000-8000-000000000021','旧讲义','content','保留原文');").execute(&pool).await?;
+    // An actual historical fixture session, inserted before the new column
+    // exists, must retain identity, login method and expiry with default true.
+    sqlx::query("INSERT INTO sessions(token,user_id,expires_at,login_method) VALUES('remember-upgrade-fixture-session','00000000-0000-4000-8000-000000000001',now()+interval '1 hour','ldap')")
+        .execute(&pool).await?;
+    let prior_session: (Uuid, String, String) = sqlx::query_as(
+        "SELECT id,expires_at::text,login_method FROM sessions WHERE token='remember-upgrade-fixture-session'",
+    ).fetch_one(&pool).await?;
     let before = snapshot(&pool, false).await?;
     let ledger_before: Vec<LedgerRow> =
         sqlx::query_as("SELECT version,success,checksum,description,execution_time,installed_on FROM _sqlx_migrations ORDER BY version")
@@ -99,6 +108,14 @@ async fn course_exclusive_old_shared_records_preserved() -> anyhow::Result<()> {
             .await?;
     assert_eq!(ledger_before.len(), 90);
     FINAL.run(&pool).await?;
+    let (id, expiry, method, remembered): (Uuid, String, String, bool) = sqlx::query_as(
+        "SELECT id,expires_at::text,login_method,remember_login FROM sessions WHERE token='remember-upgrade-fixture-session'",
+    ).fetch_one(&pool).await?;
+    assert_eq!((id, expiry, method), prior_session);
+    assert!(
+        remembered,
+        "historical session must default to persistent mode"
+    );
     assert_eq!(snapshot(&pool, true).await?, before);
     let old: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM collections WHERE exclusive_class_id IS NULL AND NOT class_recycled",
@@ -110,20 +127,27 @@ async fn course_exclusive_old_shared_records_preserved() -> anyhow::Result<()> {
         sqlx::query_as("SELECT version,success,checksum,description,execution_time,installed_on FROM _sqlx_migrations ORDER BY version")
             .fetch_all(&pool)
             .await?;
-    assert_eq!(ledger_after.len(), 92);
-    assert_eq!(ledger_after.len(), ledger_before.len() + 2);
+    assert_eq!(ledger_after.len(), 93);
+    assert_eq!(ledger_after.len(), ledger_before.len() + 3);
     let retained: Vec<_> = ledger_after
         .iter()
-        .filter(|row| !matches!(row.0, EXCLUSIVE | ORDINARY_ATTACHMENTS))
+        .filter(|row| !matches!(row.0, EXCLUSIVE | ORDINARY_ATTACHMENTS | SESSION_REMEMBER))
         .cloned()
         .collect();
     assert_eq!(retained, ledger_before);
     let additions: Vec<_> = ledger_after
         .iter()
-        .filter(|row| matches!(row.0, EXCLUSIVE | ORDINARY_ATTACHMENTS))
+        .filter(|row| matches!(row.0, EXCLUSIVE | ORDINARY_ATTACHMENTS | SESSION_REMEMBER))
         .map(|row| (row.0, row.1))
         .collect();
-    assert_eq!(additions, [(EXCLUSIVE, true), (ORDINARY_ATTACHMENTS, true)]);
+    assert_eq!(
+        additions,
+        [
+            (EXCLUSIVE, true),
+            (ORDINARY_ATTACHMENTS, true),
+            (SESSION_REMEMBER, true)
+        ]
+    );
     FINAL.run(&pool).await?;
     assert_eq!(snapshot(&pool, true).await?, before);
     let repeated: Vec<LedgerRow> =

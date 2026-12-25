@@ -7,7 +7,7 @@ use crate::{
 };
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, Path, State},
+    extract::{DefaultBodyLimit, Path, Query, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     routing::{get, patch, post},
 };
@@ -149,7 +149,49 @@ async fn cleanup_challenges(connection: &mut PgConnection) -> Result<()> {
     Ok(())
 }
 
-async fn login_start(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Response> {
+#[derive(Deserialize)]
+struct LoginStart {
+    remember_login: Option<bool>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct LoginRememberState {
+    smartcourse_remember_login_v1: bool,
+    authentication: DiscoverableAuthentication,
+}
+
+fn encode_login_state(state: DiscoverableAuthentication, remember: Option<bool>) -> Result<Value> {
+    let value = match remember {
+        None => serde_json::to_value(state),
+        Some(remember) => serde_json::to_value(LoginRememberState {
+            smartcourse_remember_login_v1: remember,
+            authentication: state,
+        }),
+    };
+    Ok(value.map_err(anyhow::Error::from)?)
+}
+
+fn decode_login_state(value: Value) -> Result<(DiscoverableAuthentication, bool)> {
+    if value.get("smartcourse_remember_login_v1").is_some() {
+        let stored: LoginRememberState =
+            serde_json::from_value(value).map_err(|_| invalid_login())?;
+        Ok((stored.authentication, stored.smartcourse_remember_login_v1))
+    } else {
+        // A challenge started by an older client/server has the historical raw
+        // WebAuthn state. Never fall back from a malformed new envelope.
+        Ok((
+            serde_json::from_value(value).map_err(|_| invalid_login())?,
+            true,
+        ))
+    }
+}
+
+async fn login_start(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Query(query): Query<LoginStart>,
+) -> Result<Response> {
     let url = origin(&app, &headers, true)?;
     signed_out(&app, &headers).await?;
     let mut nonce = [0u8; 32];
@@ -182,7 +224,7 @@ async fn login_start(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<
     let id = Uuid::new_v4();
     sqlx::query("INSERT INTO login_passkey_challenges(id,kind,origin,browser_binding,state) VALUES($1,'login',$2,$3,$4)")
         .bind(id).bind(origin_key(&url)).bind(binding)
-        .bind(serde_json::to_value(state).map_err(anyhow::Error::from)?)
+        .bind(encode_login_state(state, query.remember_login)?)
         .execute(&mut *tx).await?;
     tx.commit().await?;
     let mut out = no_store();
@@ -263,7 +305,7 @@ async fn login_finish(
     .fetch_optional(&app.db)
     .await?
     .ok_or_else(invalid_login)?;
-    let state = serde_json::from_value(state).map_err(|_| invalid_login())?;
+    let (state, remember) = decode_login_state(state)?;
     let response = serde_json::from_value(body.credential).map_err(|_| invalid_login())?;
     let webauthn = mfa::webauthn(&app, &headers)?;
     let (user_id, candidate_id) = webauthn
@@ -310,6 +352,7 @@ async fn login_finish(
         &mut tx,
         policy.session_hours,
         Some(stored.id),
+        remember,
     )
     .await?;
     mfa::audit(&mut tx, user_id, "login_passkey_authenticated").await?;
@@ -713,6 +756,36 @@ mod tests {
         assert_ne!(browser_binding(&input).unwrap(), [7; 32]);
         assert!(browser_binding(&(input + "=")).is_none());
         assert!(browser_binding(&"~".repeat(43)).is_none());
+    }
+
+    #[test]
+    fn login_challenge_remember_envelope_preserves_legacy_and_rejects_invalid_wrapper() {
+        let origin = Url::parse("https://fixture.example.test").unwrap();
+        let webauthn = webauthn_rs::WebauthnBuilder::new("fixture.example.test", &origin)
+            .unwrap()
+            .build()
+            .unwrap();
+        for preference in [None, Some(false), Some(true)] {
+            let (_, state) = discoverable(&webauthn).unwrap();
+            let expected = serde_json::to_value(&state).unwrap();
+            let value = encode_login_state(state, preference).unwrap();
+            if preference.is_none() {
+                assert_eq!(value, expected);
+            }
+            let (actual, remember) = decode_login_state(value).unwrap();
+            assert_eq!(serde_json::to_value(actual).unwrap(), expected);
+            assert_eq!(remember, preference.unwrap_or(true));
+        }
+        assert!(
+            decode_login_state(json!({"smartcourse_remember_login_v1":null,"authentication":{}}))
+                .is_err()
+        );
+        assert!(
+            decode_login_state(
+                json!({"smartcourse_remember_login_v1":false,"authentication":{},"extra":true})
+            )
+            .is_err()
+        );
     }
 
     #[test]

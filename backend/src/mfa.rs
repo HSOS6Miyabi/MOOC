@@ -555,8 +555,8 @@ async fn promote(
             .execute(&mut *connection)
             .await?;
         let new_token = URL_SAFE_NO_PAD.encode(random::<32>()?);
-        let remaining: i64 = sqlx::query_scalar(
-            "UPDATE sessions SET token=$2,mfa_verified_at=now() WHERE token=$1 AND user_id=$3 RETURNING GREATEST(0,floor(extract(epoch FROM expires_at-clock_timestamp())))::bigint",
+        let (remaining, remember): (i64, bool) = sqlx::query_as(
+            "UPDATE sessions SET token=$2,mfa_verified_at=now() WHERE token=$1 AND user_id=$3 RETURNING GREATEST(0,floor(extract(epoch FROM expires_at-clock_timestamp())))::bigint,remember_login",
         )
         .bind(token)
         .bind(&new_token)
@@ -568,8 +568,13 @@ async fn promote(
         } else {
             ""
         };
-        headers.insert("set-cookie",HeaderValue::from_str(&format!("smartcourse_session={new_token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={remaining}{secure}"))
-            .map_err(|_| bad("会话创建失败"))?);
+        headers.insert(
+            "set-cookie",
+            HeaderValue::from_str(&crate::identity::browser_session_cookie(
+                &new_token, remaining, secure, remember,
+            ))
+            .map_err(|_| bad("会话创建失败"))?,
+        );
     } else {
         sqlx::query("UPDATE sessions SET mfa_verified_at=now() WHERE token=$1 AND user_id=$2")
             .bind(token)

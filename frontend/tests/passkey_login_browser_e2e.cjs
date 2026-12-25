@@ -72,9 +72,10 @@ async function profile(page){
   for(const width of [1440,390,320]){
    await page.setViewportSize({width,height:900});
    const group=page.getByRole('group',{name:'登录方式',exact:true});
-   const passwordMethod=group.getByRole('button',{name:'账号密码',exact:true});
+   const passwordMethod=group.getByRole('tab',{name:'本地登录',exact:true});
    const passkey=passkeyButton(page);
    await passkey.waitFor();
+   await group.locator('.login-passkey-button:not(:disabled)').waitFor();
    const [before,after]=await Promise.all([passwordMethod.boundingBox(),passkey.boundingBox()]);
    check('passkey is a single right-side login method '+width,!!before&&!!after&&
      after.x>=before.x+before.width-1&&Math.abs(before.y-after.y)<=1&&after.height>=44&&

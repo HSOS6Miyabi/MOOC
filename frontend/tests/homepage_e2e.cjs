@@ -21,7 +21,7 @@ async function run(engine,name,viewport,reducedMotion='no-preference'){
    const reply=(status,json)=>route.fulfill({status,json});
    switch(url.pathname){
     case '/api/v1/auth/branding':return reply(200,{});
-    case '/api/v1/auth/options':await optionsGate;return reply(200,{cas:true,ldap:true,cas_sources:[{id:'test',label:'校园统一认证'}]});
+    case '/api/v1/auth/options':await optionsGate;return reply(200,{cas:true,ldap:true,remember_login_supported:true,cas_sources:[{id:'test',label:'校园统一认证'}]});
     case '/api/v1/me':return authenticated?reply(200,{user:{id:'student-test',username:'student',display_name:'测试学生',platform_role:'student'}}):reply(401,{error:'未登录'});
     case '/api/v1/classes':return reply(200,{items:[]});
     case '/api/v1/features':return reply(200,{modules:['content','knowledge','discussion','assessments','statistics','insights','evaluation','assistant','teaching','construction','workspace','notifications','integrations','recycle','templates','reports'].map(id=>({id,enabled:true,site_enabled:true,class_enabled:true}))});
@@ -45,7 +45,7 @@ async function run(engine,name,viewport,reducedMotion='no-preference'){
   await page.waitForFunction(()=>{const img=document.querySelector('.login-brand-image');return img?.complete&&img.naturalWidth>0;});
   assert.equal(await page.locator('.login-brand-image').getAttribute('src'),'/smart-course-logo-dark.svg');
   assert.ok(await page.locator('.login-panel').evaluate(el=>el.getBoundingClientRect().top===0),'Login panel begins at the top of the viewport');
-  assert.ok(await page.getByRole('link',{name:'校园统一认证'}).evaluate(el=>el.getBoundingClientRect().top>document.querySelector('.landing-login-card button[type=submit]').getBoundingClientRect().bottom&&!!el.querySelector('.login-provider-mark svg')),'SSO follows the password form and displays a provider mark');
+  assert.ok(await page.getByRole('tabpanel',{name:'统一认证'}).getByRole('link',{name:'校园统一认证'}).evaluate(el=>!!el.querySelector('.login-provider-mark svg')),'SSO provider is inside the unified tab and displays a provider mark');
   await page.getByRole('link',{name:'返回首页'}).click();
   await page.waitForURL(origin+'/');
   const hero=page.locator('.landing-hero');
@@ -212,6 +212,7 @@ async function run(engine,name,viewport,reducedMotion='no-preference'){
   assert.ok(await page.getByRole('link',{name:'校园统一认证'}).isVisible());
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'No sign-in page horizontal overflow');
   await page.screenshot({path:path.join(out,'login-'+name+'.png'),animations:'disabled'});
+  const rememberLogin=page.getByRole('checkbox',{name:'记住登录',exact:true});assert.equal(await rememberLogin.isChecked(),false);await rememberLogin.check();
   await page.getByLabel('机构账号').fill('student');
   await page.getByLabel('密码',{exact:true}).fill('invalid');
   await page.getByRole('button',{name:'显示密码'}).click();
@@ -220,9 +221,11 @@ async function run(engine,name,viewport,reducedMotion='no-preference'){
   assert.equal(await page.getByLabel('密码',{exact:true}).getAttribute('type'),'password');
   await page.getByRole('button',{name:'进入教学空间'}).click();
   await page.getByText('账号或密码错误',{exact:true}).waitFor();
-  assert.deepEqual(loginBody,{username:'student',password:'invalid'});
-  await page.getByRole('button',{name:'使用本地账号登录'}).click();
-  assert.equal(await page.getByRole('button',{name:'使用本地账号登录'}).getAttribute('aria-pressed'),'true');
+  assert.deepEqual(loginBody,{username:'student',password:'invalid',remember_login:true});
+  await page.getByRole('tab',{name:'本地登录',exact:true}).click();
+  assert.equal(await page.getByRole('link',{name:'校园统一认证'}).count(),0,'Local tab has no SSO cards');
+  assert.equal(await page.getByText('或使用统一身份认证',{exact:true}).count(),0);
+  assert.equal(await page.getByRole('tab',{name:'本地登录',exact:true}) .getAttribute('aria-selected'),'true');
   assert.equal(await page.getByLabel('密码',{exact:true}).inputValue(),'');
   assert.equal(await page.getByLabel('用户名或邮箱',{exact:true}).getAttribute('placeholder'),'请输入用户名或邮箱');
   await page.getByLabel('用户名或邮箱',{exact:true}).fill('student');
@@ -231,15 +234,16 @@ async function run(engine,name,viewport,reducedMotion='no-preference'){
   await page.getByRole('button',{name:'进入教学空间'}).click();
   await localResponse;
   await page.getByText('账号或密码错误',{exact:true}).waitFor();
-  assert.deepEqual(localBody,{username:'student',password:'invalid-local-password'});
+  assert.deepEqual(localBody,{username:'student',password:'invalid-local-password',remember_login:true});
+  assert.equal(await rememberLogin.isChecked(),true);await rememberLogin.uncheck();
   await page.getByLabel('用户名或邮箱',{exact:true}).fill('admin');
   await page.getByLabel('密码',{exact:true}).fill('invalid-admin-password');
   const adminResponse=page.waitForResponse(r=>r.url().endsWith('/api/v1/auth/admin')&&r.request().method()==='POST');
   await page.getByRole('button',{name:'进入教学空间'}).click();
   await adminResponse;
   await page.getByText('账号或密码错误',{exact:true}).waitFor();
-  assert.deepEqual(adminBody,{token:'invalid-admin-password'});
-  await page.getByRole('button',{name:'使用机构账号登录'}).click();
+  assert.deepEqual(adminBody,{token:'invalid-admin-password',remember_login:false});
+  await page.getByRole('tab',{name:'统一认证',exact:true}).click();
   await page.goto(origin+'/#login');
   await page.waitForURL(origin+'/login');
   await page.getByLabel('机构账号').waitFor();
@@ -250,7 +254,7 @@ async function run(engine,name,viewport,reducedMotion='no-preference'){
   await page.getByRole('link',{name:'校园统一认证'}).waitFor();
   const href=new URL(await page.getByRole('link',{name:'校园统一认证'}).getAttribute('href'),origin);
   assert.equal(href.searchParams.get('return_to'),'/join/test-invitation');
-  assert.equal(href.searchParams.get('source'),'test');
+  assert.equal(href.searchParams.get('source'),'test');assert.equal(href.searchParams.get('remember_login'),'false');
   await page.getByLabel('机构账号').fill('student');
   await page.getByLabel('密码',{exact:true}).fill('valid-password');
   await page.getByRole('button',{name:'进入教学空间'}).click();
@@ -386,10 +390,135 @@ async function runLocalPasswordStates(){
  }finally{await browser.close();}
 }
 
+
+// CI-owned mock layout: WebAuthn start is intercepted before requesting credentials.
+async function runLoginMethodsLayout(){
+ const target=new URL(origin);assert.ok(['localhost','127.0.0.1','[::1]'].includes(target.hostname));
+ const browser=await chromium.launch({headless:true});
+ try{
+  for(const [width,supported] of [[375,true],[768,true],[1440,true],[375,false]]){
+   const context=await browser.newContext({viewport:{width,height:900}}),page=await context.newPage();
+   const starts=[],localWrites=[],unexpected=[];
+   await page.route('**/*',async route=>{
+    const req=route.request(),url=new URL(req.url()),method=req.method();
+    if(url.origin!==target.origin)return route.abort();
+    if(!url.pathname.startsWith('/api/v1/'))return ['GET','HEAD'].includes(method)?route.continue():route.abort();
+    const json=(status,value)=>route.fulfill({status,json:value});
+    if(url.pathname==='/api/v1/auth/passkey/start'&&method==='POST'){starts.push({query:url.searchParams.get('remember_login'),body:req.postDataJSON()});return json(400,{error:'合成通行密钥启动已拦截'});}
+    if(url.pathname==='/api/v1/auth/local'&&method==='POST'){localWrites.push(req.postDataJSON());return json(400,{error:'合成本地登录已拦截'});}
+    if(method!=='GET'){unexpected.push(method+' '+url.pathname);return json(404,{error:'禁止该合成请求'});}
+    if(url.pathname==='/api/v1/me')return json(401,{error:'未登录'});
+    if(url.pathname==='/api/v1/auth/branding')return json(200,{});
+    if(url.pathname==='/api/v1/auth/options')return json(200,{cas:true,cas_sources:[{id:'fixture',label:'校园统一认证'}],ldap:false,local:true,passkey_login:true,...(supported?{remember_login_supported:true}:{}),providers:[{id:'fixture-oidc',label:'合成 OIDC',protocol:'oidc'},{id:'fixture-oauth2',label:'合成 OAuth2',protocol:'oauth2'}]});
+    unexpected.push(method+' '+url.pathname);return json(404,{error:'未知合成请求'});
+   });
+   try{
+    await page.goto(target.origin+'/login');
+    const tabs=page.getByRole('tablist',{name:'账号登录方式'}),sso=tabs.getByRole('tab',{name:'统一认证',exact:true}),local=tabs.getByRole('tab',{name:'本地登录',exact:true});
+    const group=page.getByRole('group',{name:'登录方式',exact:true}),pass=group.getByRole('button',{name:'通行密钥',exact:true}),remember=page.getByRole('checkbox',{name:'记住登录',exact:true});
+    await page.getByRole('link',{name:'校园统一认证'}).waitFor();
+    assert.equal(await tabs.getByRole('tab').count(),2);assert.equal(await group.getByRole('button').count(),1);
+    assert.equal(await sso.getAttribute('aria-selected'),'true');
+    assert.equal(await page.getByRole('tabpanel',{name:'统一认证'}).getByRole('link',{name:'校园统一认证'}).count(),1);
+    assert.equal(await page.locator('input[name=username]').count(),0);
+    assert.ok(await remember.isVisible());assert.equal(await remember.isDisabled(),!supported);assert.equal(await remember.isChecked(),false);
+    const checkHref=async (name,expected)=>{const href=new URL(await page.getByRole('link',{name,exact:true}).getAttribute('href'),target.origin);assert.equal(href.searchParams.get('remember_login'),expected);return href;};
+    if(!supported){
+     assert.equal((await checkHref('校园统一认证',null)).searchParams.get('source'),'fixture');
+     await local.click();assert.equal(await remember.isDisabled(),true);
+     await page.getByLabel('用户名或邮箱',{exact:true}).fill('legacy@example.invalid');await page.getByLabel('密码',{exact:true}).fill('synthetic-only-password');
+     await page.getByRole('button',{name:'进入教学空间',exact:true}).click();await page.getByText('合成本地登录已拦截',{exact:true}).first().waitFor();
+     assert.deepEqual(localWrites,[{username:'legacy@example.invalid',password:'synthetic-only-password'}]);
+     await pass.click();await page.getByText('合成通行密钥启动已拦截',{exact:true}).first().waitFor();
+     assert.deepEqual(starts,[{query:null,body:{}}]);assert.deepEqual(unexpected,[]);continue;
+    }
+    assert.equal((await checkHref('校园统一认证','false')).searchParams.get('source'),'fixture');assert.ok((await checkHref('合成 OIDC','false')).pathname.endsWith('/oidc/fixture-oidc'));assert.ok((await checkHref('合成 OAuth2','false')).pathname.endsWith('/oauth2/fixture-oauth2'));
+    fs.mkdirSync(out,{recursive:true});await page.screenshot({path:path.join(out,'login-three-methods-unchecked-'+width+'.png'),animations:'disabled'});
+    await sso.focus();await page.keyboard.press('ArrowRight');assert.equal(await local.getAttribute('aria-selected'),'true');
+    assert.equal(await local.evaluate(el=>document.activeElement===el),true);
+    assert.equal(await page.getByRole('link',{name:'校园统一认证'}).count(),0);
+    assert.equal(await page.getByText('或使用统一身份认证',{exact:true}).count(),0);
+    await page.getByLabel('用户名或邮箱',{exact:true}).waitFor();
+    assert.equal(await page.getByRole('checkbox',{name:'记住登录',exact:true}).count(),1);
+    assert.equal(await remember.isChecked(),false);await page.keyboard.press('Tab');assert.equal(await pass.evaluate(el=>document.activeElement===el),true);await page.keyboard.press('Tab');assert.equal(await remember.evaluate(el=>document.activeElement===el&&el.matches(':focus-visible')),true);
+    assert.ok(await remember.evaluate(el=>{const style=getComputedStyle(el);return style.outlineStyle!=='none'&&parseFloat(style.outlineWidth)>=2&&el.closest('label').getBoundingClientRect().height>=44;}));await page.keyboard.press('Space');assert.equal(await remember.isChecked(),true);
+    await page.screenshot({path:path.join(out,'login-three-methods-focused-'+width+'.png'),animations:'disabled'});
+    await sso.click();assert.equal(await remember.isChecked(),true);await checkHref('校园统一认证','true');await checkHref('合成 OIDC','true');await checkHref('合成 OAuth2','true');await local.click();assert.equal(await remember.isChecked(),true);
+    const user=page.getByLabel('用户名或邮箱',{exact:true}),password=page.getByLabel('密码',{exact:true});await user.fill('fixture@example.invalid');await password.fill('synthetic-only-password');await page.getByRole('button',{name:'进入教学空间',exact:true}).click();await page.getByText('合成本地登录已拦截',{exact:true}).first().waitFor();assert.deepEqual(localWrites,[{username:'fixture@example.invalid',password:'synthetic-only-password',remember_login:true}]);
+    const bounds=await Promise.all([sso.boundingBox(),local.boundingBox(),pass.boundingBox()]);
+    assert.ok(bounds.every(b=>b&&b.height>=44));assert.ok(bounds[0].x<bounds[1].x&&bounds[1].x<bounds[2].x);
+    assert.ok(bounds.every(b=>Math.abs(b.y-bounds[0].y)<=1&&b.x+b.width<=width+1));
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    await pass.click();await page.getByText('合成通行密钥启动已拦截',{exact:true}).first().waitFor();
+    assert.deepEqual(starts,[{query:'true',body:{}}]);assert.equal(await local.getAttribute('aria-selected'),'true','Passkey action does not change tab');
+    assert.deepEqual(unexpected,[]);
+    fs.mkdirSync(out,{recursive:true});await page.screenshot({path:path.join(out,'login-three-methods-checked-'+width+'.png'),animations:'disabled'});
+   }finally{await context.close();}
+  }
+ }finally{await browser.close();}
+}
+
+
+// A cached positive options response may fail on foreground refetch.
+// Only explicit local fallback is permitted, and the institutional password is cleared.
+async function runCachedAuthOptionsFailure(){
+ const target=new URL(origin);assert.ok(['localhost','127.0.0.1','[::1]'].includes(target.hostname));
+ const browser=await chromium.launch({headless:true});
+ try{
+  const context=await browser.newContext({viewport:{width:375,height:720}}),page=await context.newPage();
+  let failOptions=false,failedReads=0;const writes=[],unexpected=[];
+  await page.route('**/*',async route=>{
+   const req=route.request(),url=new URL(req.url()),method=req.method();
+   if(url.origin!==target.origin)return route.abort();
+   if(!url.pathname.startsWith('/api/v1/'))return ['GET','HEAD'].includes(method)?route.continue():route.abort();
+   const json=(status,value)=>route.fulfill({status,json:value});
+   if(method!=='GET'){writes.push(method+' '+url.pathname);return json(400,{error:'禁止该合成请求'});}
+   if(url.pathname==='/api/v1/me')return json(401,{error:'未登录'});
+   if(url.pathname==='/api/v1/auth/branding')return json(200,{});
+   if(url.pathname==='/api/v1/auth/options'){
+    if(failOptions){failedReads++;return json(503,{error:'合成登录方式不可用'});}
+    return json(200,{cas:true,cas_sources:[{id:'fixture',label:'校园统一认证'}],ldap:true,local:true,passkey_login:true,remember_login_supported:true,providers:[]});
+   }
+   unexpected.push(method+' '+url.pathname);return json(404,{error:'未知合成请求'});
+  });
+  try{
+   await page.goto(target.origin+'/login');
+   const sso=page.getByRole('tab',{name:'统一认证',exact:true}),local=page.getByRole('tab',{name:'本地登录',exact:true}),pass=page.getByRole('button',{name:'通行密钥',exact:true}),remember=page.getByRole('checkbox',{name:'记住登录',exact:true});
+   await page.getByLabel('机构账号',{exact:true}).waitFor();
+   assert.equal(await sso.getAttribute('aria-selected'),'true');
+   await page.getByLabel('机构账号',{exact:true}).fill('fixture-institution');
+   await page.getByLabel('密码',{exact:true}).fill('synthetic-institution-only');
+   await remember.check();assert.equal(await remember.isChecked(),true);
+   failOptions=true;
+   // Simulate only the browser visibility notification used by TanStack Query.
+   await page.evaluate(()=>{
+    const prior=Object.getOwnPropertyDescriptor(document,'visibilityState');
+    try{
+     Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});window.dispatchEvent(new Event('visibilitychange'));
+     Object.defineProperty(document,'visibilityState',{configurable:true,value:'visible'});window.dispatchEvent(new Event('visibilitychange'));
+    }finally{if(prior)Object.defineProperty(document,'visibilityState',prior);else delete document.visibilityState;}
+   });
+   await page.getByText('暂时无法读取登录方式，请重试。',{exact:true}).first().waitFor({timeout:15000});
+   assert.ok(failedReads>=1,'Cached options actually refetched and failed');
+   assert.equal(await page.locator('input[name=password]').count(),0,'No implicit local password form on options failure');
+   assert.equal(await page.getByLabel('用户名或邮箱',{exact:true}).count(),0);
+   assert.equal(await page.getByRole('link',{name:'校园统一认证'}).count(),0);
+   assert.equal(await sso.isDisabled(),true);assert.equal(await pass.isDisabled(),true);assert.equal(await remember.isDisabled(),true);assert.equal(await remember.isChecked(),false);
+   assert.equal(await local.isEnabled(),true);assert.deepEqual(writes,[]);
+   await local.click();await page.getByLabel('用户名或邮箱',{exact:true}).waitFor();
+   assert.equal(await local.getAttribute('aria-selected'),'true');assert.equal(await page.getByLabel('密码',{exact:true}).inputValue(),'','Explicit fallback clears prior institutional password');
+   assert.equal(await remember.isDisabled(),true);assert.equal(await remember.isChecked(),false);
+   assert.deepEqual(writes,[]);assert.deepEqual(unexpected,[]);
+  }finally{await context.close();}
+ }finally{await browser.close();}
+}
+
 (async()=>{
  await run(chromium,'chromium-desktop',{width:1440,height:900});
  await run(chromium,'chromium-mobile',{width:390,height:720},'reduce');
  await run(firefox,'firefox-desktop',{width:1280,height:800},'reduce');
  await run(webkit,'webkit-mobile',{width:360,height:640},'reduce');
  await runLocalPasswordStates();
+ await runLoginMethodsLayout();
+ await runCachedAuthOptionsFailure();
 })().catch(e=>{console.error(e);process.exitCode=1;});

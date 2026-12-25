@@ -64,9 +64,9 @@ export async function activateLoginPasskey(id:string,signal?:AbortSignal){
  const start=await request<Challenge<Assertion>>(`${path}/start`,'POST',{},signal);
  await request(`${path}/finish`,'POST',{challenge_id:start.challenge_id,credential:await getCredential(start,signal,true)},signal);
 }
-export async function loginWithPasskey(signal?:AbortSignal){
+export async function loginWithPasskey(signal?:AbortSignal,rememberLogin?:boolean){
  requirePasskeySupport();
  const path='/auth/passkey';
- const start=await request<Challenge<Assertion>>(`${path}/start`,'POST',{},signal);
+ const start=await request<Challenge<Assertion>>(`${path}/start${rememberLogin===undefined?'':`?remember_login=${String(rememberLogin)}`}`,'POST',{},signal);
  await request(`${path}/finish`,'POST',{challenge_id:start.challenge_id,credential:await getCredential(start,signal,true)},signal);
 }

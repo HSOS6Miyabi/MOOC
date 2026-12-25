@@ -25,13 +25,25 @@
 .login-page .landing-login-card form{width:100%;max-width:none;margin:0}
 .login-page .landing-login-card h2{font-size:24px;line-height:1.4;font-weight:650;margin:0 0 7px;letter-spacing:-.025em;color:#f0f6ff;overflow-wrap:anywhere}
 .login-page .landing-login-card .muted{font-size:13px;line-height:1.7;color:#a8bfd4;margin-bottom:20px}
-.login-methods{display:flex;gap:4px;margin:0 0 24px;padding:4px;background:#0a1625;border:1px solid #344b60;border-radius:10px}
+.login-methods{display:flex;align-items:center;gap:4px;margin:0 0 10px;padding:4px;background:#0a1625;border:1px solid #344b60;border-radius:10px}
+.login-method-tabs{display:flex;gap:4px;flex:2 1 0;min-width:0}
 .login-page .landing-login-card .login-methods button{flex:1;min-width:0;width:auto;min-height:44px;padding:9px 6px;border:1px solid transparent;background:transparent;color:#a6bed3;border-radius:7px;font-size:13px;line-height:1.5;font-weight:500;white-space:normal;overflow-wrap:anywhere}
 .login-page .landing-login-card .login-methods .login-passkey-button{display:inline-flex;justify-content:center;align-items:center;gap:5px;white-space:nowrap;color:#cce9e7}
 .login-page .landing-login-card .login-methods .login-passkey-button svg{flex:none}
 .login-page .landing-login-card .login-methods .login-passkey-button:hover:not(:disabled){background:#20354a;color:#e1faf5}
-.login-page .landing-login-card .login-methods button[aria-pressed="true"]{background:#233b50;color:#e1faf5;border-color:#46716e;font-weight:650;box-shadow:0 3px 10px #0003}
+.login-page .landing-login-card .login-methods button[aria-selected="true"]{background:#233b50;color:#e1faf5;border-color:#46716e;font-weight:650;box-shadow:0 3px 10px #0003}
 .login-page .landing-login-card label{display:block;color:#d9e6f3;font-size:14px;font-weight:500;margin:0 0 20px}
+.login-page .landing-login-card .login-remember{display:flex;align-items:center;gap:10px;min-height:44px;margin:0 0 15px;padding:3px 2px;color:#d9e6f3;cursor:pointer}
+.login-page .landing-login-card .login-remember:has(input:disabled){cursor:default;opacity:.72}
+.login-page .landing-login-card .login-remember input[type=checkbox]{appearance:auto;flex:none;width:18px;height:18px;min-height:0;max-width:none;margin:0;padding:0;accent-color:var(--login-accent-color,#78e6d3);cursor:inherit}
+.login-page .landing-login-card .login-remember input[type=checkbox]:focus-visible{outline:2px solid var(--login-focus-color,#8be5d7);outline-offset:3px}
+.login-remember-title{display:block;font-size:13px;font-weight:600;line-height:1.4}
+.login-remember:has(input:checked) .login-remember-title{color:var(--login-accent-color,#78e6d3)}
+.login-remember small{display:block;margin-top:2px;font-size:11px;font-weight:400;color:#a8bfd4;line-height:1.4}
+.login-page .landing-login-card .login-methods button:focus-visible{outline:2px solid var(--login-focus-color,#8be5d7);outline-offset:2px}
+.login-page .landing-login-card [role=tabpanel][hidden]{display:none}
+.login-ldap-fields{margin-top:18px}
+@media(max-width:390px){.login-page .landing-login-card .login-methods button{padding-inline:3px;font-size:12px}.login-page .landing-login-card .login-methods .login-passkey-button{gap:3px}}
 .login-page .landing-login-card :is(input,select){width:100%;max-width:100%;min-height:48px;margin-top:9px;padding:12px 13px;border:1px solid #40566b;background:#0b1726;color:#f1f7ff;border-radius:9px;outline-color:#8be5d7;color-scheme:dark}
 .login-page .landing-login-card input::placeholder{color:#8ca3b9}
 .login-page .landing-login-card :is(input,select):focus{border-color:#88ddce}

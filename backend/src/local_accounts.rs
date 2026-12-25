@@ -346,6 +346,7 @@ async fn login(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Result<(HeaderMap, Json<Value>)> {
+    let remember = crate::identity::remember_login_from_body(&body)?.unwrap_or(true);
     let (alias, email) = local_login_input(body["username"].as_str().unwrap_or(""));
     if alias.is_none() && email.is_none() {
         return Err(crate::domain::invalid_login());
@@ -405,8 +406,15 @@ async fn login(
     .await?;
     let user: auth::User = sqlx::query_as("SELECT id,username,display_name,email,student_no,department,platform_role,avatar_asset_id FROM users WHERE id=$1")
         .bind(user_id).fetch_one(&mut *tx).await?;
-    let response =
-        crate::identity::session_on(&app, user, &headers, &mut tx, policy.session_hours).await?;
+    let response = crate::identity::session_on(
+        &app,
+        user,
+        &headers,
+        &mut tx,
+        policy.session_hours,
+        remember,
+    )
+    .await?;
     tx.commit().await?;
     Ok(response)
 }

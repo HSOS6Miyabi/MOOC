@@ -11,12 +11,14 @@ const UPGRADE: &str = "sc_ci_email_upgrade";
 const CURRENT_UPGRADE: &str = "sc_ci_email_current_upgrade";
 const DEPLOYED_UPGRADE: &str = "sc_ci_email_deployed_upgrade";
 const ORDINARY_ATTACHMENT_VERSION: i64 = 20_261_222_070_100;
-const COMBINED_ADDITIONS: [i64; 5] = [
+const SESSION_REMEMBER_VERSION: i64 = 20_261_225_090_000;
+const COMBINED_ADDITIONS: [i64; 6] = [
     20_261_221_032_200,
     20_261_221_032_300,
     20_261_221_043_301,
     20_261_221_220_400,
     ORDINARY_ATTACHMENT_VERSION,
+    SESSION_REMEMBER_VERSION,
 ];
 // Exact migration manifest from pre-product master 691502dbb2e6f70f50db45e738212bd7037747c4.
 const CURRENT_VERSIONS: &[i64] = &[
@@ -198,7 +200,7 @@ async fn combine_after_deployed(pool: &PgPool, actor: Uuid) -> anyhow::Result<()
     anyhow::ensure!(old.len() == 87, "expected exact deployed 87-row ledger");
     FINAL.run(pool).await?;
     let updated = ledger_rows(pool).await?;
-    anyhow::ensure!(updated.len() == 92, "expected complete 92-row ledger");
+    anyhow::ensure!(updated.len() == 93, "expected complete 93-row ledger");
     let retained: Vec<_> = updated
         .iter()
         .filter(|row| old.iter().any(|previous| previous.0 == row.0))
@@ -253,21 +255,45 @@ async fn profile_email_upgrade_and_fresh_timescale_parity() -> anyhow::Result<()
     let historical_combined_expected: Vec<_> = final_expected
         .iter()
         .copied()
-        .filter(|version| *version != ORDINARY_ATTACHMENT_VERSION)
+        .filter(|version| {
+            !matches!(
+                *version,
+                ORDINARY_ATTACHMENT_VERSION | SESSION_REMEMBER_VERSION
+            )
+        })
         .collect();
     let historical_combined_versions: Vec<_> = final_versions
         .iter()
         .copied()
-        .filter(|version| *version != ORDINARY_ATTACHMENT_VERSION)
+        .filter(|version| {
+            !matches!(
+                *version,
+                ORDINARY_ATTACHMENT_VERSION | SESSION_REMEMBER_VERSION
+            )
+        })
         .collect();
     anyhow::ensure!(
         historical_combined_expected.len() == 91
             && historical_combined_versions == historical_combined_expected,
         "historical combined 91-version manifest differs"
     );
+    let previous_expected: Vec<_> = final_expected
+        .iter()
+        .copied()
+        .filter(|version| *version != SESSION_REMEMBER_VERSION)
+        .collect();
+    let previous_versions: Vec<_> = final_versions
+        .iter()
+        .copied()
+        .filter(|version| *version != SESSION_REMEMBER_VERSION)
+        .collect();
     anyhow::ensure!(
-        final_expected.len() == 92 && final_versions == final_expected,
-        "combined 92-version manifest differs"
+        previous_expected.len() == 92 && previous_versions == previous_expected,
+        "historical 92-version manifest differs"
+    );
+    anyhow::ensure!(
+        final_expected.len() == 93 && final_versions == final_expected,
+        "combined 93-version manifest differs"
     );
     let prior_dir = env::var("SMARTCOURSE_EMAIL_CI_PRIOR_DIR")?;
     let prior = Migrator::new(Path::new(&prior_dir)).await?;

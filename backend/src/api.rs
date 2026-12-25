@@ -244,6 +244,7 @@ async fn login(
     Json(body): Json<Value>,
 ) -> Result<(HeaderMap, Json<Value>)> {
     check_origin(&app, &headers)?;
+    let remember = crate::identity::remember_login_from_body(&body)?.unwrap_or(true);
     let expected = std::env::var("ADMIN_TOKEN").unwrap_or_default();
     use hmac::{Hmac, Mac};
     use sha2::Sha256;
@@ -261,7 +262,7 @@ async fn login(
         return Err(crate::domain::invalid_login());
     }
     let user: auth::User=sqlx::query_as("SELECT id,username,display_name,email,student_no,department,platform_role,avatar_asset_id FROM users WHERE username='admin'").fetch_one(&app.db).await?;
-    crate::identity::session(&app, user, &headers).await
+    crate::identity::session(&app, user, &headers, remember).await
 }
 
 fn check_origin(app: &App, headers: &HeaderMap) -> Result<()> {

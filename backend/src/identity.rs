@@ -247,13 +247,76 @@ async fn options(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json
         options["appearances"] = Value::Object(appearances);
     }
     options["passkey_login"] = json!(crate::passkey_login::available(&app, &headers));
+    options["remember_login_supported"] = json!(true);
     Ok(Json(options))
+}
+
+// Omission preserves the historical persistent session. The preference is
+// never used as authentication authority or as a credential.
+pub(crate) fn remember_login_from_body(body: &Value) -> Result<Option<bool>> {
+    match body.get("remember_login") {
+        None => Ok(None),
+        Some(Value::Bool(value)) => Ok(Some(*value)),
+        _ => Err(bad("记住登录参数无效")),
+    }
+}
+
+// Only for server-generated random flow values, recorded unchanged in the
+// existing durable login-flow row and compared against the browser state.
+pub(crate) fn remember_state(random: String, remember: Option<bool>) -> String {
+    match remember {
+        None => random,
+        Some(true) => format!("r1_{random}"),
+        Some(false) => format!("r0_{random}"),
+    }
+}
+
+// Call only after the exact server-stored row has been consumed using its
+// original state, browser cookie, provider/revision, and expiry checks.
+pub(crate) fn remember_from_bound_state(state: &str, hex_len: usize) -> Result<bool> {
+    let (remember, random) = if let Some(value) = state.strip_prefix("r1_") {
+        (true, value)
+    } else if let Some(value) = state.strip_prefix("r0_") {
+        (false, value)
+    } else {
+        (true, state)
+    };
+    if random.len() != hex_len || !random.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(forbidden());
+    }
+    Ok(remember)
+}
+
+fn browser_session_hours(configured: i32, remember: bool) -> i32 {
+    if remember {
+        configured
+    } else {
+        configured.min(24)
+    }
+}
+
+pub(crate) fn browser_session_cookie(
+    token: &str,
+    max_age_seconds: i64,
+    secure: &str,
+    remember: bool,
+) -> String {
+    if remember {
+        format!(
+            "smartcourse_session={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age_seconds}{secure}"
+        )
+    } else {
+        // Session restore can retain a browser-session cookie; the server-side
+        // expiry remains authoritative and is capped for an explicit opt-out.
+        format!("smartcourse_session={token}; Path=/; HttpOnly; SameSite=Lax{secure}")
+    }
 }
 
 pub async fn session(
     app: &App,
     user: User,
     request_headers: &HeaderMap,
+    remember: bool,
 ) -> Result<(HeaderMap, Json<Value>)> {
     let policy = crate::security::load(app).await?;
     let mut connection = app.db.begin().await?;
@@ -263,6 +326,7 @@ pub async fn session(
         request_headers,
         &mut connection,
         policy.session_hours,
+        remember,
     )
     .await?;
     connection.commit().await?;
@@ -275,8 +339,18 @@ pub(crate) async fn session_on(
     request_headers: &HeaderMap,
     connection: &mut sqlx::PgConnection,
     session_hours: i32,
+    remember: bool,
 ) -> Result<(HeaderMap, Json<Value>)> {
-    session_with_login_key_on(app, user, request_headers, connection, session_hours, None).await
+    session_with_login_key_on(
+        app,
+        user,
+        request_headers,
+        connection,
+        session_hours,
+        None,
+        remember,
+    )
+    .await
 }
 
 pub(crate) async fn session_with_login_key_on(
@@ -286,7 +360,9 @@ pub(crate) async fn session_with_login_key_on(
     connection: &mut sqlx::PgConnection,
     session_hours: i32,
     login_passkey_id: Option<Uuid>,
+    remember: bool,
 ) -> Result<(HeaderMap, Json<Value>)> {
+    let session_hours = browser_session_hours(session_hours, remember);
     tracing::debug!(user_id=%user.id, stage="session_token", "creating authentication session");
     let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
     tracing::debug!(user_id=%user.id, stage="session_pool", pool_size=app.db.size(), pool_idle=app.db.num_idle(), "acquiring session database connection");
@@ -300,7 +376,7 @@ pub(crate) async fn session_with_login_key_on(
     }
     tracing::debug!(user_id=%user.id, stage="session_insert", "persisting authentication session");
     sqlx::query(
-        "INSERT INTO sessions(token,user_id,expires_at,ip,user_agent,login_method,primary_authenticated_at,login_passkey_id) VALUES($1,$2,now()+make_interval(hours=>$3),$4,$5,$6,now(),$7)",
+        "INSERT INTO sessions(token,user_id,expires_at,ip,user_agent,login_method,primary_authenticated_at,login_passkey_id,remember_login) VALUES($1,$2,now()+make_interval(hours=>$3),$4,$5,$6,now(),$7,$8)",
     )
     .bind(&token)
     .bind(user.id)
@@ -309,6 +385,7 @@ pub(crate) async fn session_with_login_key_on(
     .bind(crate::security::session_agent(request_headers))
     .bind(crate::security::session_method(request_headers))
     .bind(login_passkey_id)
+    .bind(remember)
     .execute(&mut *connection)
     .await?;
     tracing::debug!(user_id=%user.id, stage="session_cookie", "issuing authentication cookie");
@@ -320,9 +397,11 @@ pub(crate) async fn session_with_login_key_on(
     let mut headers = HeaderMap::new();
     headers.insert(
         "set-cookie",
-        HeaderValue::from_str(&format!(
-            "smartcourse_session={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={}{secure}",
-            session_hours * 3600
+        HeaderValue::from_str(&browser_session_cookie(
+            &token,
+            i64::from(session_hours) * 3600,
+            secure,
+            remember,
         ))
         .map_err(|_| bad("会话创建失败"))?,
     );
@@ -662,6 +741,7 @@ async fn ldap_login(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Result<(HeaderMap, Json<Value>)> {
+    let remember = remember_login_from_body(&body)?.unwrap_or(true);
     let username = crate::domain::required(&body, "username")?;
     if username == "admin" {
         return Err(forbidden());
@@ -686,13 +766,14 @@ async fn ldap_login(
         &config.text("IDENTITY_SYNC_MODE").to_ascii_lowercase(),
     )
     .await?;
-    session(&app, user, &headers).await
+    session(&app, user, &headers, remember).await
 }
 
 #[derive(Deserialize, Default)]
 struct CasStart {
     return_to: Option<String>,
     source: Option<String>,
+    remember_login: Option<bool>,
 }
 
 pub(crate) fn cas_return_to(value: Option<&str>) -> String {
@@ -751,7 +832,8 @@ async fn cas_start(
             })
     }
     .ok_or_else(|| bad("请选择有效的 CAS 认证源"))?;
-    let nonce = format!("{}-{}", Uuid::new_v4().simple(), config.identity_revision());
+    let random = remember_state(Uuid::new_v4().simple().to_string(), query.remember_login);
+    let nonce = format!("{random}-{}", config.identity_revision());
     let return_to = cas_return_to(query.return_to.as_deref());
     let suffix = if source.id == "default" {
         String::new()
@@ -830,6 +912,12 @@ async fn complete_cas(
      .fetch_optional(&app.db)
     .await?;
     let (service, return_to) = flow.ok_or_else(forbidden)?;
+    let random = query
+        .state
+        .split_once('-')
+        .map(|(part, _)| part)
+        .ok_or_else(forbidden)?;
+    let remember = remember_from_bound_state(random, 32)?;
     let return_to = cas_return_to(Some(&return_to));
     let sources = cas_sources(&config);
     let source = sources
@@ -890,7 +978,7 @@ async fn complete_cas(
         &config.text("IDENTITY_SYNC_MODE").to_ascii_lowercase(),
     )
     .await?;
-    let (headers, _) = session(app, user, headers).await?;
+    let (headers, _) = session(app, user, headers, remember).await?;
     Ok((headers, Redirect::to(&return_to)))
 }
 
@@ -980,6 +1068,51 @@ pub(crate) async fn test_cas(app: &App, config: &RuntimeSettings, source_id: Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remember_login_preserves_default_and_bounds_explicit_browser_session() {
+        assert_eq!(remember_login_from_body(&json!({})).unwrap(), None);
+        assert_eq!(
+            remember_login_from_body(&json!({"remember_login":true})).unwrap(),
+            Some(true)
+        );
+        assert_eq!(
+            remember_login_from_body(&json!({"remember_login":false})).unwrap(),
+            Some(false)
+        );
+        assert!(remember_login_from_body(&json!({"remember_login":"false"})).is_err());
+        assert!(remember_login_from_body(&json!({"remember_login":null})).is_err());
+        assert_eq!(browser_session_hours(720, true), 720);
+        assert_eq!(browser_session_hours(720, false), 24);
+        assert_eq!(browser_session_hours(8, false), 8);
+        assert_eq!(
+            browser_session_cookie("fixture", 2592000, "; Secure", true),
+            "smartcourse_session=fixture; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000; Secure"
+        );
+        assert_eq!(
+            browser_session_cookie("fixture", 86400, "; Secure", false),
+            "smartcourse_session=fixture; Path=/; HttpOnly; SameSite=Lax; Secure"
+        );
+        assert_eq!(
+            browser_session_cookie("fixture", 28800, "", false),
+            "smartcourse_session=fixture; Path=/; HttpOnly; SameSite=Lax"
+        );
+        for len in [32, 64] {
+            let random = "a".repeat(len);
+            for preference in [None, Some(true), Some(false)] {
+                let state = remember_state(random.clone(), preference);
+                assert_eq!(
+                    remember_from_bound_state(&state, len).unwrap(),
+                    preference.unwrap_or(true)
+                );
+                if preference.is_none() {
+                    assert_eq!(state, random);
+                }
+            }
+            assert!(remember_from_bound_state(&format!("r2_{random}"), len).is_err());
+            assert!(remember_from_bound_state(&format!("r0_{random}x"), len).is_err());
+        }
+    }
 
     #[test]
     fn casdoor_attributes_and_named_custom_fields() {

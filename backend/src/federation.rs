@@ -402,6 +402,7 @@ async fn ldap_login(
     if !source.enabled || source.protocol != "ldap" {
         return Err(forbidden());
     }
+    let remember = crate::identity::remember_login_from_body(&body)?.unwrap_or(true);
     let username = required(&body, "username")?;
     let password = body["password"].as_str().unwrap_or("");
     if username.len() > 200 || password.is_empty() || password.len() > 1024 {
@@ -431,7 +432,7 @@ async fn ldap_login(
     let user =
         crate::identity::upsert_account(&app, &account, &namespace, username, attrs, "refresh")
             .await?;
-    crate::identity::session(&app, user, &headers).await
+    crate::identity::session(&app, user, &headers, remember).await
 }
 
 fn random() -> String {
@@ -441,6 +442,7 @@ fn random() -> String {
 #[derive(Deserialize)]
 struct Start {
     return_to: Option<String>,
+    remember_login: Option<bool>,
 }
 
 async fn start(
@@ -476,7 +478,7 @@ async fn start(
         discovery(&http, &source.settings).await?
     };
     let mut url = authorization_endpoint(required(&info, "authorization_endpoint")?)?;
-    let state = random();
+    let state = crate::identity::remember_state(random(), query.remember_login);
     let nonce = random();
     let verifier = random();
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
@@ -677,6 +679,7 @@ async fn callback(
     }
     let (verifier, nonce, return_to): (String, String, String) = sqlx::query_as("DELETE FROM oidc_login_flows WHERE state=$1 AND provider_id=$2 AND revision=$3 AND expires_at>now() RETURNING verifier,nonce,return_to")
         .bind(&query.state).bind(id).bind(source.revision).fetch_optional(&app.db).await?.ok_or_else(forbidden)?;
+    let remember = crate::identity::remember_from_bound_state(&query.state, 64)?;
     let http = client()?;
     let oauth2 = source.protocol == "oauth2";
     let info = if oauth2 {
@@ -798,7 +801,7 @@ async fn callback(
             .execute(&app.db)
             .await?;
     }
-    let (headers, _) = crate::identity::session(&app, user, &headers).await?;
+    let (headers, _) = crate::identity::session(&app, user, &headers, remember).await?;
     Ok((
         headers,
         Redirect::to(&crate::identity::cas_return_to(Some(&return_to))),

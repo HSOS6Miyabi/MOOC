@@ -198,9 +198,9 @@ async function main(){
    await login.goto(config.origin+'/login');
    await login.getByLabel('机构账号').waitFor();
    await snap(login,'01-login');
-   await login.getByRole('button',{name:'使用本地账号登录'}).click();
+   await login.getByRole('tab',{name:'本地登录',exact:true}).click();
    await snap(login,'01b-local-account');
-   await login.getByRole('button',{name:'使用机构账号登录'}).click();
+   await login.getByRole('tab',{name:'统一认证',exact:true}).click();
    await login.getByLabel('机构账号').fill('ci-ui-ldap-user');
    await login.getByLabel('密码',{exact:true}).fill('invalid-password');
    await login.getByRole('button',{name:'进入教学空间'}).click();

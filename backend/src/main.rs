@@ -46,6 +46,7 @@ mod management;
 mod mcp;
 mod media;
 mod mfa;
+mod migration_check;
 mod notifications;
 mod openapi;
 mod origins;
@@ -118,7 +119,10 @@ async fn main() -> anyhow::Result<()> {
     if std::env::args().nth(1).as_deref() == Some("db-check") {
         return Ok(());
     }
-    sqlx::migrate!("./migrations").run(&db).await?;
+    if std::env::args().nth(1).as_deref() == Some("db-migration-check") {
+        return migration_check::check(&db).await;
+    }
+    migration_check::MIGRATOR.run(&db).await?;
     let storage = PathBuf::from(std::env::var("STORAGE_PATH").unwrap_or("storage".into()));
     let storage = storage::FileStorage::new(storage)
         .await?

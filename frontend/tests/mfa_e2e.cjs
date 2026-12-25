@@ -31,8 +31,10 @@ async function capture(page,name,focus){
  }
  await page.setViewportSize({width:1440,height:900});
 }
-async function login(page,context){
- const response=await api(context,'/auth/admin','POST',{token:admin});
+async function login(page,context,rememberLogin){
+ const body={token:admin};
+ if(rememberLogin!==undefined)body.remember_login=rememberLogin;
+ const response=await api(context,'/auth/admin','POST',body);
  await expectStatus(response,200,'primary authentication');
  await page.goto(origin);
 }
@@ -52,7 +54,8 @@ async function state(context){const r=await api(context,'/me/mfa');assert.equal(
   await login(page,context);
   await page.getByRole('heading',{name:'设置多因素认证'}).waitFor();
   const oldSession=await cookie(context);
-  const originalDevice=sql("SELECT id::text||':'||expires_at::text||':'||login_method FROM sessions WHERE token="+quoted(oldSession));
+  const originalDevice=sql("SELECT id::text||':'||expires_at::text||':'||login_method||':'||remember_login::text FROM sessions WHERE token="+quoted(oldSession));
+  check('omitted remember preference keeps persistent session mode',originalDevice.endsWith(':true'));
   check('security policy limits initial cookie duration',(await context.cookies(origin)).find(c=>c.name==='smartcourse_session').expires-Math.floor(Date.now()/1000)<=7201);
   const pending=await state(context);
   check('admin first-factor session restricted',pending.required&&!pending.verified&&pending.factors.length===0);
@@ -75,7 +78,7 @@ async function state(context){const r=await api(context,'/me/mfa');assert.equal(
   await expectStatus(await api(context,keyPath,'PATCH',{name:'拒绝'}, {Origin:'https://invalid.example'}),403,'passkey rename requires browser origin');
   check('authenticator generated credential',(await cdp.send('WebAuthn.getCredentials',{authenticatorId:auth.authenticatorId})).credentials.length===1);
   check('initial verification rotates session',await cookie(context)!==oldSession);
-  check('session rotation preserves device identity and original expiry',sql("SELECT id::text||':'||expires_at::text||':'||login_method FROM sessions WHERE token="+quoted(await cookie(context)))===originalDevice);
+  check('session rotation preserves device identity and original expiry',sql("SELECT id::text||':'||expires_at::text||':'||login_method||':'||remember_login::text FROM sessions WHERE token="+quoted(await cookie(context)))===originalDevice);
   check('rotated cookie respects configured session duration',(await context.cookies(origin)).find(c=>c.name==='smartcourse_session').expires-Math.floor(Date.now()/1000)<=7201);
   const loginRecords=await (await api(context,'/admin/security/records/logins?search=admin')).json();
   check('security center records first factor and verified passkey separately',loginRecords.items.some(x=>x.method==='admin'&&x.outcome==='success')&&loginRecords.items.some(x=>x.method==='mfa_passkey'&&x.outcome==='success'));
@@ -193,10 +196,17 @@ async function state(context){const r=await api(context,'/me/mfa');assert.equal(
   check('step-up resumes management operation exactly once',Number(sql('SELECT count(*) FROM classes WHERE name='+quoted(title)))===1);
   check('step-up rotates the session on privilege renewal',await cookie(context)!==session);
   await api(context,'/auth/logout','POST',{});
-  await login(page,context);await page.getByRole('heading',{name:'验证身份',exact:true}).waitFor();
+  await login(page,context,false);await page.getByRole('heading',{name:'验证身份',exact:true}).waitFor();
+  const browserSession=await cookie(context);
+  const browserDevice=sql("SELECT id::text||':'||expires_at::text||':'||remember_login::text FROM sessions WHERE token="+quoted(browserSession));
+  check('explicit false issues browser session cookie',browserDevice.endsWith(':false')&&(await context.cookies(origin)).find(c=>c.name==='smartcourse_session').expires===-1);
   const future=Math.floor(Date.now()/30000)+1;
   await expectStatus(await api(context,'/me/mfa/verify/totp','POST',{code:totp(secret,future)}),200,'valid TOTP verifies pending session');
   check('TOTP grants verified session',(await state(context)).verified);
+  check('MFA rotation preserves opted-out session mode and original expiry',
+    await cookie(context)!==browserSession
+    && sql("SELECT id::text||':'||expires_at::text||':'||remember_login::text FROM sessions WHERE token="+quoted(await cookie(context)))===browserDevice
+    && (await context.cookies(origin)).find(c=>c.name==='smartcourse_session').expires===-1);
   await api(context,'/auth/logout','POST',{});
   await login(page,context);await page.getByRole('heading',{name:'验证身份',exact:true}).waitFor();
   await page.getByRole('button',{name:'恢复码',exact:true}).click();

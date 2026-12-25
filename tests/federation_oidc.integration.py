@@ -249,15 +249,32 @@ def main():
         api(f"/admin/identity-providers/{source['id']}/test", "POST", {}, admin)
         api(f"/admin/identity-providers/{source['id']}", "PATCH", {"enabled": True}, admin)
 
-    def flow(realm, expected=303, wrong_cookie=False, details=False, split_cookies=False):
+    def flow(realm, expected=303, wrong_cookie=False, details=False, split_cookies=False,
+             remember_login=None, tamper_remember=False, callback_preference=None):
         pid = providers[realm]
         protocol = "oauth2" if realm.startswith("oauth") else "oidc"
-        headers, _ = api(f"/auth/{protocol}/{pid}?return_to=%2F", expected=303)
+        start = f"/auth/{protocol}/{pid}?return_to=%2F"
+        if remember_login is not None:
+            start += "&remember_login=" + str(remember_login).lower()
+        headers, _ = api(start, expected=303)
         flow_cookie = headers["Set-Cookie"].split(";", 1)[0]
         check("HttpOnly" in headers["Set-Cookie"] and "SameSite=Lax" in headers["Set-Cookie"], "OIDC state cookie protected")
         redirected, _ = call(headers["Location"], expected=303)
         location = urllib.parse.urlsplit(redirected["Location"])
         callback = ROOT + location.path + "?" + location.query
+        if tamper_remember:
+            # A forged cookie matching a modified preference prefix must still
+            # fail the server-recorded exact state lookup. Original row survives.
+            pairs = urllib.parse.parse_qsl(location.query, keep_blank_values=True)
+            original_state = next(value for key, value in pairs if key == "state")
+            assert original_state.startswith("r0_")
+            modified_state = "r1_" + original_state[3:]
+            altered = urllib.parse.urlencode(
+                [(key, modified_state if key == "state" else value) for key, value in pairs])
+            call(ROOT + location.path + "?" + altered,
+                 cookie=f"smartcourse_{protocol}={modified_state}", expected=403)
+        if callback_preference is not None:
+            callback += "&remember_login=" + str(callback_preference).lower()
         if wrong_cookie:
             call(callback, cookie=f"smartcourse_{protocol}=wrong", expected=403)
         if split_cookies:
@@ -266,7 +283,10 @@ def main():
             returned, _ = call(callback, cookie=flow_cookie, expected=expected)
         call(callback, cookie=flow_cookie, expected=403)
         if expected == 303:
-            cookie = returned["Set-Cookie"].split(";", 1)[0]
+            session_header = returned["Set-Cookie"]
+            check(("Max-Age=" in session_header) == (remember_login is not False),
+                  "remember preference from start controls session persistence")
+            cookie = session_header.split(";", 1)[0]
             _, result = api("/me", cookie=cookie)
             return (cookie, result) if details else result["user"]["id"]
         check(returned.get("Set-Cookie") is None, "invalid token cannot create a session")
@@ -285,6 +305,7 @@ def main():
     check(merged["user"]["id"] == first, "merged external identity resolves to retained account")
     verify_profile_completion(admin, flow, oidc_cookie)
     verify_local_email_initial_password(flow, providers["oauth"])
+    verify_remember_login_policy(flow, providers["oauth"])
     oauth_cookie, oauth_user = flow("oauth-post", details=True, split_cookies=True)
     check(oauth_user["user"]["id"] != first, "OAuth client_secret_post signs in to its own account")
     split_cookie_call(ROOT + "/api/v1/auth/logout", "POST", oauth_cookie, 204)
@@ -358,12 +379,15 @@ def verify_local_email_initial_password(flow, provider_id):
                    {"mode": "initial", "username": name, "password": password},
                    cookie, expected)
 
-    def login(identifier, password, expected=200, uid=None):
-        headers, result = api("/auth/local", "POST",
-                              {"username": identifier, "password": password},
-                              expected=expected)
+    def login(identifier, password, expected=200, uid=None, remember_login=None):
+        body = {"username": identifier, "password": password}
+        if remember_login is not None:
+            body["remember_login"] = remember_login
+        headers, result = api("/auth/local", "POST", body, expected=expected)
         if expected == 200:
             assert result["user"]["id"] == uid
+            check(("Max-Age=" in headers["Set-Cookie"]) == (remember_login is not False),
+                  "local login shares remember preference")
             return headers["Set-Cookie"].split(";", 1)[0]
         assert headers.get("Set-Cookie") is None
         return None
@@ -376,8 +400,8 @@ def verify_local_email_initial_password(flow, provider_id):
               and first["initial_password_state"] == "available", "fresh SSO initial capability")
         initialize(cookie_a, name_a, password_a)
         api("/me", cookie=cookie_a, expected=401)
-        login(name_a.upper(), password_a, uid=uid_a)
-        local_a = login(email_a.upper(), password_a, uid=uid_a)
+        login(name_a.upper(), password_a, uid=uid_a, remember_login=False)
+        local_a = login(email_a.upper(), password_a, uid=uid_a, remember_login=True)
         check(status(local_a)["initial_password_state"] == "existing", "local alias and unique verified email resolve same account")
 
         OAUTH_PROFILE["login"] = subject_a
@@ -476,6 +500,52 @@ def verify_local_email_initial_password(flow, provider_id):
               "concurrent initial password accepts exactly one")
         check(sql(f"SELECT count(*) FROM local_credentials WHERE user_id='{uid_c}'") == "1",
               "concurrent initial password leaves one credential")
+    finally:
+        OAUTH_PROFILE["login"] = old_profile
+
+
+def verify_remember_login_policy(flow, provider_id):
+    """Own CI only: compare server lifetime without reading session tokens."""
+    import uuid
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        print("SKIP remember/login TTL fixture outside isolated CI", flush=True)
+        return
+    db = urllib.parse.urlsplit(os.environ["DATABASE_URL"])
+    assert (ROOT == "http://127.0.0.1:18303"
+            and db.scheme in ("postgres", "postgresql")
+            and db.hostname == "127.0.0.1" and db.port == 5432
+            and db.path == "/smartcourse" and db.username == "smartcourse"
+            and not db.query and not db.fragment), "isolated CI fixture boundary required"
+    from integrations_http import sql
+    provider = str(uuid.UUID(provider_id))
+    configured = int(sql("SELECT COALESCE((SELECT (value->>'session_hours')::integer "
+                         "FROM system_settings WHERE key='security'),720)"))
+    assert 1 <= configured <= 2160
+    old_profile = OAUTH_PROFILE["login"]
+    nonce = secrets.token_hex(8)
+    try:
+        for label, preference in (("legacy", None), ("browser", False), ("persistent", True)):
+            subject = f"remember-fixture-{nonce}-{label}"
+            account = f"oidc:{provider}:{b64(subject.encode())}"
+            assert sql(f"SELECT count(*) FROM users WHERE username='{account}'") == "0"
+            OAUTH_PROFILE["login"] = subject
+            _, result = flow("oauth", details=True, remember_login=preference,
+                             tamper_remember=preference is False,
+                             callback_preference=(not preference) if preference is not None else None)
+            uid = str(uuid.UUID(result["user"]["id"]))
+            assert result["user"]["username"] == account
+            expected_hours = min(configured, 24) if preference is False else configured
+            binding = sql(f"SELECT EXTRACT(EPOCH FROM expires_at-primary_authenticated_at)::bigint::text "
+                          f"||':'||remember_login::text FROM sessions WHERE user_id='{uid}'")
+            expected_mode = "false" if preference is False else "true"
+            check(binding == f"{expected_hours * 3600}:{expected_mode}", "server expiry and persisted mode bound to start preference")
+        # Both federated protocols share the state binding and cookie issuer.
+        flow("first", remember_login=False, callback_preference=True)
+        for preference in (False, True):
+            headers, _ = api("/auth/admin", "POST",
+                             {"token": os.environ["ADMIN_TOKEN"], "remember_login": preference})
+            check(("Max-Age=" in headers["Set-Cookie"]) == preference,
+                  "emergency admin cookie uses same bounded persistence policy")
     finally:
         OAUTH_PROFILE["login"] = old_profile
 
