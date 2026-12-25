@@ -288,6 +288,7 @@ async function runLocalPasswordStates(){
  const browser=await chromium.launch({headless:true});
  const cases=[
   {name:'old-contract',username:'oidc:synthetic:opaque',student_no:'',credentials:{items:[]}},
+  {name:'legacy-plain',username:'qa-legacy-account',student_no:'',credentials:{items:[]}},
   {name:'reauth',username:'oidc:synthetic:opaque',student_no:'20260001',credentials:{items:[],can_set_initial_password:false,initial_password_state:'reauth_required'}},
   {name:'inconsistent',username:'oidc:synthetic:opaque',student_no:'',credentials:{items:[],can_set_initial_password:false,initial_password_state:'available'}},
   {name:'stale-initial',username:'oidc:synthetic:opaque',student_no:'20260001',credentials:{items:[],can_set_initial_password:true,initial_password_state:'available'}},
@@ -334,6 +335,7 @@ async function runLocalPasswordStates(){
     const account=page.locator('#workspace-navigation .profile');
     const secondary=account.locator('.identity-account');
     if(fixture.name==='existing')assert.match(await secondary.innerText(),/qa-student/);
+    else if(fixture.name==='legacy-plain')assert.equal(await secondary.locator('.identity-account-name').innerText(),'qa-legacy-account');
     else{
      assert.match(await secondary.innerText(),fixture.student_no?/20260001/:/未设置学工号/);
      assert.ok(!(await account.innerText()).includes('oidc:synthetic:opaque'),'No opaque SSO identifier rendered');
@@ -349,7 +351,7 @@ async function runLocalPasswordStates(){
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
     await page.setViewportSize({width:1440,height:900});
     const setup=page.getByRole('button',{name:'设置密码',exact:true}),change=page.getByRole('button',{name:'修改密码',exact:true}),current=page.getByLabel('当前密码',{exact:true});
-    if(['old-contract','reauth','inconsistent'].includes(fixture.name)){
+    if(['old-contract','legacy-plain','reauth','inconsistent'].includes(fixture.name)){
      assert.equal(await setup.count(),0);assert.equal(await change.count(),0);assert.equal(await current.count(),0);
      if(fixture.name==='reauth')await page.getByText(/请重新通过机构认证/).waitFor();
     }else{
@@ -360,13 +362,13 @@ async function runLocalPasswordStates(){
       assert.equal(await current.getAttribute('required'),'');
       await current.fill('Synthetic-current-2026!');
      }else{
-      await page.getByLabel('登录账号',{exact:true}).fill('bad@example.test');
+      await page.getByLabel('本地登录用户名',{exact:true}).fill('bad@example.test');
      }
      await page.getByLabel('新密码',{exact:true}).fill(pw);
      await page.getByLabel('确认新密码',{exact:true}).fill(pw);
      if(!existing){
       await setup.click();await page.getByText('请输入有效的本地用户名，不能使用邮箱。',{exact:true}).first().waitFor();assert.equal(writes.length,0);
-      await page.getByLabel('登录账号',{exact:true}).fill('qa-initial');
+      await page.getByLabel('本地登录用户名',{exact:true}).fill('qa-initial');
      }
      const posted=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/me/local-credentials/password'&&r.request().method()==='POST');
      await (existing?change:setup).click();await posted;
