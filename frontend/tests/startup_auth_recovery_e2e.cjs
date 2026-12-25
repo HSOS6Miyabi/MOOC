@@ -51,6 +51,7 @@ async function runCase(browser,origin,first){
   if(p==='/api/v1/me/email-preferences')return json(200,{system:{},personal:{},effective:{},smtp_enabled:false});
   if(p==='/api/v1/me/local-credentials')return json(200,{items:[]});
   if(p==='/api/v1/me/mfa')return json(200,{factors:[],passkey_available:false,totp_available:false,recovery_remaining:0});
+   if(p==='/api/v1/me/mfa/login-passkeys'&&method==='GET')return json(200,{keys:[],eligible:false,can_change:false});
   if(p==='/api/v1/access-events')return route.fulfill({status:204});
   errors.push('Unexpected API '+method+' '+p);return json(404,{error:'未找到请求'});
  });

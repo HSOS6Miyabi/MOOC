@@ -4,6 +4,7 @@ const fs=require('node:fs');
 const os=require('node:os');
 const path=require('node:path');
 const {createRequire}=require('node:module');
+const {pathToFileURL}=require('node:url');
 const root=path.resolve(process.env.SMARTCOURSE_FIXTURE_FRONTEND||path.join(__dirname,'..'));
 const fromFrontend=createRequire(path.join(root,'package.json'));
 const {chromium}=fromFrontend(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE||'playwright');
@@ -16,8 +17,8 @@ const loginForm=p=>p.locator('input[name="username"]');
 const profileTitle=p=>p.getByRole('heading',{name:'个人资料',exact:true});
 
 async function main(){
- const {createServer}=await import(fromFrontend.resolve('vite'));
- const {default:react}=await import(fromFrontend.resolve('@vitejs/plugin-react'));
+ const {createServer}=await import(pathToFileURL(fromFrontend.resolve('vite')).href);
+ const {default:react}=await import(pathToFileURL(fromFrontend.resolve('@vitejs/plugin-react')).href);
  const {randomUUID}=require('node:crypto');
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'sc-session-lifecycle-'));
  const sessions=new Set(),connections=new Set(),unexpected=[],failures=[];
@@ -99,13 +100,14 @@ async function main(){
    assert([...connections].filter(row=>row.id===id).length>=count,'live browser SSE registered');
   }
   async function anonymous(p){
-   await loginForm(p).waitFor();assert.equal(new URL(p.url()).pathname,'/login');
+   await p.getByRole('tab',{name:'本地登录',exact:true}).waitFor();assert.equal(new URL(p.url()).pathname,'/login');
    assert.equal(new URL(p.url()).search,'?view=profile');
    assert.equal(await profileTitle(p).count(),0);
   }
   async function login(p){
    await p.goto(origin+protectedPath,{waitUntil:'domcontentloaded'});
    await anonymous(p);
+    const localTab=p.getByRole('tab',{name:'本地登录',exact:true});await localTab.click();assert.equal(await localTab.getAttribute('aria-selected'),'true');await loginForm(p).waitFor();
    await loginForm(p).fill(loginName);
    await p.locator('#login-password').fill(loginPassword);
    await p.getByRole('button',{name:'进入教学空间',exact:true}).click();
