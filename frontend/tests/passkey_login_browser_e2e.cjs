@@ -72,7 +72,7 @@ async function profile(page){
   for(const width of [1440,390,320]){
    await page.setViewportSize({width,height:900});
    const group=page.getByRole('group',{name:'登录方式',exact:true});
-   const passwordMethod=group.getByRole('tab',{name:'本地登录',exact:true});
+   const passwordMethod=group.getByRole('tab',{name:'密码登录',exact:true});
    const passkey=passkeyButton(page);
    await passkey.waitFor();
    await group.locator('.login-passkey-button:not(:disabled)').waitFor();

@@ -34,6 +34,9 @@
 .login-page .landing-login-card .login-methods button[aria-selected="true"]{background:#233b50;color:#e1faf5;border-color:#46716e;font-weight:650;box-shadow:0 3px 10px #0003}
 .login-page .landing-login-card label{display:block;color:#d9e6f3;font-size:14px;font-weight:500;margin:0 0 20px}
 .login-page .landing-login-card .login-remember{display:flex;align-items:center;gap:10px;min-height:44px;margin:0 0 15px;padding:3px 2px;color:#d9e6f3;cursor:pointer}
+.login-page .landing-login-card #login-panel-unified .login-remember{margin:10px 0 0}
+.login-page .landing-login-card #login-panel-local .login-password-field{margin-bottom:4px}
+.login-page .landing-login-card #login-panel-local .login-remember{margin-bottom:12px}
 .login-page .landing-login-card .login-remember:has(input:disabled){cursor:default;opacity:.72}
 .login-page .landing-login-card .login-remember input[type=checkbox]{appearance:auto;flex:none;width:18px;height:18px;min-height:0;max-width:none;margin:0;padding:0;accent-color:var(--login-accent-color,#78e6d3);cursor:inherit}
 .login-page .landing-login-card .login-remember input[type=checkbox]:focus-visible{outline:2px solid var(--login-focus-color,#8be5d7);outline-offset:3px}

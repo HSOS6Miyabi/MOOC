@@ -100,14 +100,14 @@ async function main(){
    assert([...connections].filter(row=>row.id===id).length>=count,'live browser SSE registered');
   }
   async function anonymous(p){
-   await p.getByRole('tab',{name:'本地登录',exact:true}).waitFor();assert.equal(new URL(p.url()).pathname,'/login');
+   await p.getByRole('tab',{name:'密码登录',exact:true}).waitFor();assert.equal(new URL(p.url()).pathname,'/login');
    assert.equal(new URL(p.url()).search,'?view=profile');
    assert.equal(await profileTitle(p).count(),0);
   }
   async function login(p){
    await p.goto(origin+protectedPath,{waitUntil:'domcontentloaded'});
    await anonymous(p);
-    const localTab=p.getByRole('tab',{name:'本地登录',exact:true});await localTab.click();assert.equal(await localTab.getAttribute('aria-selected'),'true');await loginForm(p).waitFor();
+    const localTab=p.getByRole('tab',{name:'密码登录',exact:true});await localTab.click();assert.equal(await localTab.getAttribute('aria-selected'),'true');await loginForm(p).waitFor();
    await loginForm(p).fill(loginName);
    await p.locator('#login-password').fill(loginPassword);
    await p.getByRole('button',{name:'进入教学空间',exact:true}).click();

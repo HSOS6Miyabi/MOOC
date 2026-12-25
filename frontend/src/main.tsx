@@ -440,7 +440,9 @@ function App(){
   const Homepage=readyHomepage();
   return Homepage?<Homepage branding={branding}/>:<Suspense fallback={<WorkspaceStartup/>}><LazyHomepage branding={branding}/></Suspense>;
  }
- if(!user)return <LoginPage branding={branding} invited={!!casReturnTo}>
+ if(!user){
+  const rememberControl=<label className="login-remember"><input type="checkbox" name="remember" checked={rememberAvailable&&rememberLogin} disabled={!rememberAvailable||authOptionsPending||loginBusy||logoutBusy} onChange={event=>setRememberLogin(event.target.checked)} aria-labelledby="login-remember-title" aria-describedby="login-remember-help"/><span><span id="login-remember-title" className="login-remember-title">记住登录</span><small id="login-remember-help">{rememberAvailable?'仅建议在私人设备使用':'当前暂不可用'}</small></span></label>;
+  return <LoginPage branding={branding} invited={!!casReturnTo}>
   <form onSubmit={login}>
    <h2>{branding.login_form_title}</h2>
    {branding.login_form_description&&<p className="muted site-description">{branding.login_form_description}</p>}
@@ -454,12 +456,12 @@ function App(){
      if(target){event.preventDefault();selectLoginTab(target);document.getElementById('login-tab-'+target)?.focus();}
     }}>
      <button id="login-tab-unified" type="button" role="tab" aria-controls="login-panel-unified" aria-selected={currentLoginMode==='unified'&&!authOptionsFailed} tabIndex={currentLoginMode==='unified'&&!authOptionsFailed?0:-1} disabled={authOptionsPending||!unifiedAvailable||loginBusy||logoutBusy} onClick={()=>selectLoginTab('unified')}>统一认证</button>
-     <button id="login-tab-local" type="button" role="tab" aria-controls="login-panel-local" aria-selected={currentLoginMode==='local'&&!authOptionsFailed} tabIndex={currentLoginMode==='local'||authOptionsFailed?0:-1} disabled={authOptionsPending||loginBusy||logoutBusy} onClick={()=>selectLoginTab('local')}>本地登录</button>
+     <button id="login-tab-local" type="button" role="tab" aria-controls="login-panel-local" aria-selected={currentLoginMode==='local'&&!authOptionsFailed} tabIndex={currentLoginMode==='local'||authOptionsFailed?0:-1} disabled={authOptionsPending||loginBusy||logoutBusy} onClick={()=>selectLoginTab('local')}>密码登录</button>
     </div>
     <button type="button" className="login-passkey-button" disabled={authOptionsPending||optionsUnavailable||loginBusy||logoutBusy||!options.passkey_login||!supportsPasskey()} title={optionsUnavailable||!options.passkey_login||!supportsPasskey()?'当前站点或设备尚不支持通行密钥登录':undefined} onClick={event=>void passkeyLogin(event.currentTarget)}><KeyRound size={16} aria-hidden="true"/>通行密钥</button>
    </div>
-   <label className="login-remember"><input type="checkbox" name="remember" checked={rememberAvailable&&rememberLogin} disabled={!rememberAvailable||authOptionsPending||loginBusy||logoutBusy} onChange={event=>setRememberLogin(event.target.checked)} aria-labelledby="login-remember-title" aria-describedby="login-remember-help"/><span><span id="login-remember-title" className="login-remember-title">记住登录</span><small id="login-remember-help">{rememberAvailable?'仅建议在私人设备使用，登录有效期由系统策略决定':'当前暂不可用'}</small></span></label>
    {authOptionsPending?<p role="status" className="muted">正在读取登录方式…</p>:authOptionsFailed?<><ErrorMessage message="暂时无法读取登录方式，请重试。"/><button type="button" className="secondary" onClick={()=>void optionsQuery.refetch()}>重新读取登录方式</button></>:null}
+   {(authOptionsPending||authOptionsFailed)&&rememberControl}
    <div id="login-panel-unified" role="tabpanel" aria-labelledby="login-tab-unified" hidden={authOptionsPending||authOptionsFailed||currentLoginMode!=='unified'}>
     {!authOptionsPending&&!authOptionsFailed&&currentLoginMode==='unified'&&<>
      {(options.cas||oidcProviders.length>0)&&<div className="cas-source-list login-provider-list" aria-label="单点登录">
@@ -472,18 +474,21 @@ function App(){
       <LoginPasswordField key={'unified:'+activeLdapSource} value={password} onChange={setPassword} disabled={loginBusy||logoutBusy}/>
       <Button type="submit" disabled={loginBusy||logoutBusy}>{loginBusy?'正在登录…':branding.login_button}<ArrowRight size={16} aria-hidden="true"/></Button>
      </div>}
+     {rememberControl}
     </>}
    </div>
    <div id="login-panel-local" role="tabpanel" aria-labelledby="login-tab-local" hidden={authOptionsPending||authOptionsFailed||currentLoginMode!=='local'}>
     {!authOptionsPending&&!authOptionsFailed&&currentLoginMode==='local'&&<>
      <label>用户名或邮箱<input name="username" required disabled={loginBusy||logoutBusy} autoComplete="username" placeholder="请输入用户名或邮箱" value={username} onChange={e=>setUsername(e.target.value)}/></label>
      <LoginPasswordField key="local" value={password} onChange={setPassword} disabled={loginBusy||logoutBusy}/>
+     {rememberControl}
      <Button type="submit" disabled={loginBusy||logoutBusy}>{loginBusy?'正在登录…':branding.login_button}<ArrowRight size={16} aria-hidden="true"/></Button>
     </>}
    </div>
    <ErrorMessage message={error}/>{refreshIssue}
   </form>
  </LoginPage>;
+ }
  if(maintenance.mode==='blocked')return <div className="center"><div className="dialog"><ShieldCheck size={32}/><h2>系统维护中</h2><p>{maintenance.message}</p><ErrorMessage message={error}/>{refreshIssue}<div className="row-actions"><button type="button" disabled={logoutBusy} onClick={()=>void refresh(true)}>重新检查</button><button type="button" className="secondary" disabled={logoutBusy} onClick={()=>void logout()}>{logoutBusy?'正在退出…':'退出登录'}</button></div></div></div>;
  if(mfaPending)return <main className="mfa-entry"><div className="mfa-entry-brand"><BrandMark branding={branding}/></div><div className="mfa-entry-card"><ErrorMessage message={error}/>{refreshIssue}<MfaSecurity mode="login" onVerified={()=>void refresh(true)} onLogout={()=>void logout()}/></div><BrandFooter text={branding.footer}/></main>;
  const stepupDialog=stepup?<Modal title="确认身份" className="mfa-dialog" onDismiss={()=>finishStepup(false)}><div className="dialog"><MfaSecurity mode="stepup" onVerified={()=>finishStepup(true)}/><button type="button" className="secondary mfa-cancel" onClick={()=>finishStepup(false)}>取消操作</button></div></Modal>:null;

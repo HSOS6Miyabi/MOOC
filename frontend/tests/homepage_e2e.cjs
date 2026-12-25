@@ -5,6 +5,24 @@ const path=require('node:path');
 const {chromium,firefox,webkit}=require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE||'playwright');
 const origin=process.env.SMARTCOURSE_UI_ORIGIN||'http://localhost:5174';
 const out=process.env.SMARTCOURSE_VISUAL_DIR||'.local/ui-visual';
+// A single visible checkbox shares the preference across the two panels and
+// passkey. Check geometry independent of DOM wrapper and disabled state.
+async function checkRememberLayout(page,mode,{ldap=false,providers=[]}={}){
+ const remember=page.getByRole('checkbox',{name:'记住登录',exact:true});
+ assert.equal(await page.locator('input[type=checkbox][name=remember]:visible').count(),1,'Exactly one visible remember control');
+ assert.equal(await remember.count(),1);assert.ok(await remember.isVisible());
+ assert.equal(await page.getByText(/登录有效期由系统策略决定/).count(),0,'No redundant system-policy sentence');
+ const label=await remember.evaluate(el=>{const r=el.closest('label').getBoundingClientRect();return {top:r.top,bottom:r.bottom,height:r.height};});
+ const after=async locator=>{const r=await locator.boundingBox();assert.ok(r&&label.top>=r.y+r.height-2,'Remember control follows the preceding sign-in control');};
+ if(mode==='unified'){
+  for(const name of providers)await after(page.getByRole('link',{name,exact:true}));
+  if(ldap)await after(page.getByRole('button',{name:'进入教学空间',exact:true}));
+ }else if(mode==='password'){
+  await after(page.getByLabel('密码',{exact:true}));
+  const submit=await page.getByRole('button',{name:'进入教学空间',exact:true}).boundingBox();assert.ok(submit&&label.bottom<=submit.y+2,'Remember control appears above password submit');
+ }
+ return remember;
+}
 async function run(engine,name,viewport,reducedMotion='no-preference'){
  const browser=await engine.launch({headless:true,...(name==='chromium-desktop'?{args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']}: {})});
  try{
@@ -212,7 +230,7 @@ async function run(engine,name,viewport,reducedMotion='no-preference'){
   assert.ok(await page.getByRole('link',{name:'校园统一认证'}).isVisible());
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'No sign-in page horizontal overflow');
   await page.screenshot({path:path.join(out,'login-'+name+'.png'),animations:'disabled'});
-  const rememberLogin=page.getByRole('checkbox',{name:'记住登录',exact:true});assert.equal(await rememberLogin.isChecked(),false);await rememberLogin.check();
+  const rememberLogin=await checkRememberLayout(page,'unified',{ldap:true,providers:['校园统一认证']});assert.equal(await rememberLogin.isChecked(),false);await rememberLogin.check();
   await page.getByLabel('机构账号').fill('student');
   await page.getByLabel('密码',{exact:true}).fill('invalid');
   await page.getByRole('button',{name:'显示密码'}).click();
@@ -222,11 +240,11 @@ async function run(engine,name,viewport,reducedMotion='no-preference'){
   await page.getByRole('button',{name:'进入教学空间'}).click();
   await page.getByText('账号或密码错误',{exact:true}).waitFor();
   assert.deepEqual(loginBody,{username:'student',password:'invalid',remember_login:true});
-  await page.getByRole('tab',{name:'本地登录',exact:true}).click();
+  await page.getByRole('tab',{name:'密码登录',exact:true}).click();
   assert.equal(await page.getByRole('link',{name:'校园统一认证'}).count(),0,'Local tab has no SSO cards');
   assert.equal(await page.getByText('或使用统一身份认证',{exact:true}).count(),0);
-  assert.equal(await page.getByRole('tab',{name:'本地登录',exact:true}) .getAttribute('aria-selected'),'true');
-  assert.equal(await page.getByLabel('密码',{exact:true}).inputValue(),'');
+  assert.equal(await page.getByRole('tab',{name:'密码登录',exact:true}) .getAttribute('aria-selected'),'true');
+  assert.equal(await page.getByLabel('密码',{exact:true}).inputValue(),'');await checkRememberLayout(page,'password');
   assert.equal(await page.getByLabel('用户名或邮箱',{exact:true}).getAttribute('placeholder'),'请输入用户名或邮箱');
   await page.getByLabel('用户名或邮箱',{exact:true}).fill('student');
   await page.getByLabel('密码',{exact:true}).fill('invalid-local-password');
@@ -414,18 +432,18 @@ async function runLoginMethodsLayout(){
    });
    try{
     await page.goto(target.origin+'/login');
-    const tabs=page.getByRole('tablist',{name:'账号登录方式'}),sso=tabs.getByRole('tab',{name:'统一认证',exact:true}),local=tabs.getByRole('tab',{name:'本地登录',exact:true});
+    const tabs=page.getByRole('tablist',{name:'账号登录方式'}),sso=tabs.getByRole('tab',{name:'统一认证',exact:true}),local=tabs.getByRole('tab',{name:'密码登录',exact:true});
     const group=page.getByRole('group',{name:'登录方式',exact:true}),pass=group.getByRole('button',{name:'通行密钥',exact:true}),remember=page.getByRole('checkbox',{name:'记住登录',exact:true});
     await page.getByRole('link',{name:'校园统一认证'}).waitFor();
     assert.equal(await tabs.getByRole('tab').count(),2);assert.equal(await group.getByRole('button').count(),1);
     assert.equal(await sso.getAttribute('aria-selected'),'true');
     assert.equal(await page.getByRole('tabpanel',{name:'统一认证'}).getByRole('link',{name:'校园统一认证'}).count(),1);
     assert.equal(await page.locator('input[name=username]').count(),0);
-    assert.ok(await remember.isVisible());assert.equal(await remember.isDisabled(),!supported);assert.equal(await remember.isChecked(),false);
+    await checkRememberLayout(page,'unified',{providers:['校园统一认证','合成 OIDC','合成 OAuth2']});assert.equal(await remember.isDisabled(),!supported);assert.equal(await remember.isChecked(),false);
     const checkHref=async (name,expected)=>{const href=new URL(await page.getByRole('link',{name,exact:true}).getAttribute('href'),target.origin);assert.equal(href.searchParams.get('remember_login'),expected);return href;};
     if(!supported){
      assert.equal((await checkHref('校园统一认证',null)).searchParams.get('source'),'fixture');
-     await local.click();assert.equal(await remember.isDisabled(),true);
+     await local.click();await checkRememberLayout(page,'password');assert.equal(await remember.isDisabled(),true);
      await page.getByLabel('用户名或邮箱',{exact:true}).fill('legacy@example.invalid');await page.getByLabel('密码',{exact:true}).fill('synthetic-only-password');
      await page.getByRole('button',{name:'进入教学空间',exact:true}).click();await page.getByText('合成本地登录已拦截',{exact:true}).first().waitFor();
      assert.deepEqual(localWrites,[{username:'legacy@example.invalid',password:'synthetic-only-password'}]);
@@ -439,11 +457,15 @@ async function runLoginMethodsLayout(){
     assert.equal(await page.getByRole('link',{name:'校园统一认证'}).count(),0);
     assert.equal(await page.getByText('或使用统一身份认证',{exact:true}).count(),0);
     await page.getByLabel('用户名或邮箱',{exact:true}).waitFor();
-    assert.equal(await page.getByRole('checkbox',{name:'记住登录',exact:true}).count(),1);
-    assert.equal(await remember.isChecked(),false);await page.keyboard.press('Tab');assert.equal(await pass.evaluate(el=>document.activeElement===el),true);await page.keyboard.press('Tab');assert.equal(await remember.evaluate(el=>document.activeElement===el&&el.matches(':focus-visible')),true);
+    await checkRememberLayout(page,'password');
+    assert.equal(await remember.isChecked(),false);
+    for(const next of [pass,page.getByLabel('用户名或邮箱',{exact:true}),page.getByLabel('密码',{exact:true}),page.getByRole('button',{name:'显示密码',exact:true}),remember]){
+     await page.keyboard.press('Tab');assert.equal(await next.evaluate(el=>document.activeElement===el),true,'Password tab keyboard order');
+    }
+    assert.equal(await remember.evaluate(el=>document.activeElement===el&&el.matches(':focus-visible')),true);
     assert.ok(await remember.evaluate(el=>{const style=getComputedStyle(el);return style.outlineStyle!=='none'&&parseFloat(style.outlineWidth)>=2&&el.closest('label').getBoundingClientRect().height>=44;}));await page.keyboard.press('Space');assert.equal(await remember.isChecked(),true);
-    await page.screenshot({path:path.join(out,'login-three-methods-focused-'+width+'.png'),animations:'disabled'});
-    await sso.click();assert.equal(await remember.isChecked(),true);await checkHref('校园统一认证','true');await checkHref('合成 OIDC','true');await checkHref('合成 OAuth2','true');await local.click();assert.equal(await remember.isChecked(),true);
+    await page.screenshot({path:path.join(out,'login-three-methods-focused-'+width+'.png'),animations:'disabled'});await page.keyboard.press('Tab');assert.equal(await page.getByRole('button',{name:'进入教学空间',exact:true}).evaluate(el=>document.activeElement===el),true,'Remember precedes password submit in keyboard order');
+    await sso.click();await checkRememberLayout(page,'unified',{providers:['校园统一认证','合成 OIDC','合成 OAuth2']});assert.equal(await remember.isChecked(),true);await checkHref('校园统一认证','true');await checkHref('合成 OIDC','true');await checkHref('合成 OAuth2','true');await local.click();await checkRememberLayout(page,'password');assert.equal(await remember.isChecked(),true);
     const user=page.getByLabel('用户名或邮箱',{exact:true}),password=page.getByLabel('密码',{exact:true});await user.fill('fixture@example.invalid');await password.fill('synthetic-only-password');await page.getByRole('button',{name:'进入教学空间',exact:true}).click();await page.getByText('合成本地登录已拦截',{exact:true}).first().waitFor();assert.deepEqual(localWrites,[{username:'fixture@example.invalid',password:'synthetic-only-password',remember_login:true}]);
     const bounds=await Promise.all([sso.boundingBox(),local.boundingBox(),pass.boundingBox()]);
     assert.ok(bounds.every(b=>b&&b.height>=44));assert.ok(bounds[0].x<bounds[1].x&&bounds[1].x<bounds[2].x);
@@ -483,8 +505,9 @@ async function runCachedAuthOptionsFailure(){
   });
   try{
    await page.goto(target.origin+'/login');
-   const sso=page.getByRole('tab',{name:'统一认证',exact:true}),local=page.getByRole('tab',{name:'本地登录',exact:true}),pass=page.getByRole('button',{name:'通行密钥',exact:true}),remember=page.getByRole('checkbox',{name:'记住登录',exact:true});
+   const sso=page.getByRole('tab',{name:'统一认证',exact:true}),local=page.getByRole('tab',{name:'密码登录',exact:true}),pass=page.getByRole('button',{name:'通行密钥',exact:true}),remember=page.getByRole('checkbox',{name:'记住登录',exact:true});
    await page.getByLabel('机构账号',{exact:true}).waitFor();
+   await checkRememberLayout(page,'unified',{ldap:true,providers:['校园统一认证']});
    assert.equal(await sso.getAttribute('aria-selected'),'true');
    await page.getByLabel('机构账号',{exact:true}).fill('fixture-institution');
    await page.getByLabel('密码',{exact:true}).fill('synthetic-institution-only');
@@ -503,11 +526,11 @@ async function runCachedAuthOptionsFailure(){
    assert.equal(await page.locator('input[name=password]').count(),0,'No implicit local password form on options failure');
    assert.equal(await page.getByLabel('用户名或邮箱',{exact:true}).count(),0);
    assert.equal(await page.getByRole('link',{name:'校园统一认证'}).count(),0);
-   assert.equal(await sso.isDisabled(),true);assert.equal(await pass.isDisabled(),true);assert.equal(await remember.isDisabled(),true);assert.equal(await remember.isChecked(),false);
+   await checkRememberLayout(page,'unavailable');assert.equal(await sso.isDisabled(),true);assert.equal(await pass.isDisabled(),true);assert.equal(await remember.isDisabled(),true);assert.equal(await remember.isChecked(),false);
    assert.equal(await local.isEnabled(),true);assert.deepEqual(writes,[]);
    await local.click();await page.getByLabel('用户名或邮箱',{exact:true}).waitFor();
    assert.equal(await local.getAttribute('aria-selected'),'true');assert.equal(await page.getByLabel('密码',{exact:true}).inputValue(),'','Explicit fallback clears prior institutional password');
-   assert.equal(await remember.isDisabled(),true);assert.equal(await remember.isChecked(),false);
+   await checkRememberLayout(page,'password');assert.equal(await remember.isDisabled(),true);assert.equal(await remember.isChecked(),false);
    assert.deepEqual(writes,[]);assert.deepEqual(unexpected,[]);
   }finally{await context.close();}
  }finally{await browser.close();}
