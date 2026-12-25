@@ -149,7 +149,7 @@ function App(){
  const refreshGeneration=useRef(0),activeUserId=useRef<string|null>(null),refreshing=useRef<AbortController|null>(null);
  const casReturnTo=/^\/join\/[a-zA-Z0-9-]+$/.test(location.pathname)?location.pathname:null;
  function casLoginHref(source?:string){const params=new URLSearchParams();if(source)params.set('source',source);if(casReturnTo)params.set('return_to',casReturnTo);addRemember(params);return '/api/v1/auth/cas'+(params.size?'?'+params.toString():'');}
- const optionsQuery=useQuery({queryKey:['auth-options'],enabled:!user,queryFn:()=>request<{cas:boolean;ldap:boolean;local?:boolean;passkey_login?:boolean;remember_login_supported?:boolean;providers?:{id:string;label:string;protocol:'ldap'|'oidc'|'saml'|'oauth2'}[];cas_sources?:{id:string;label:string}[];appearances?:SsoAppearances}>('/auth/options'),staleTime:0,refetchOnMount:'always',retry:1});
+ const optionsQuery=useQuery({queryKey:['auth-options'],enabled:!user,queryFn:()=>request<{cas:boolean;ldap:boolean;local?:boolean;passkey_login?:boolean;remember_login_supported?:boolean;providers?:{id:string;label:string;protocol:'ldap'|'oidc'|'saml'|'oauth2'}[];cas_sources?:{id:string;label:string}[];appearances?:SsoAppearances}>('/auth/options'),staleTime:0,refetchOnMount:'always',refetchOnWindowFocus:true,retry:1});
  const options=optionsQuery.data??{cas:false,ldap:false};
  const ldapProviders=(options.providers??[]).filter(p=>p.protocol==='ldap');
  const ldapAvailable=options.ldap||ldapProviders.length>0;
