@@ -33,6 +33,21 @@ async function checkFilePanel(page,toolbar,output,width){
  const newTab=toolbar.getByRole('button',{name:'src/Helper.java',exact:true});
  await newTab.waitFor();assert.equal(await newTab.getAttribute('aria-pressed'),'true');
  await page.waitForFunction(()=>document.activeElement?.getAttribute('title')==='src/Helper.java');
+ // A narrow scroll strip must not cap the file group below its own controls.
+ const groupFits=await newTab.evaluate(el=>{
+  const group=el.parentElement.getBoundingClientRect(),children=Array.from(el.parentElement.querySelectorAll(':scope>button'),button=>button.getBoundingClientRect());
+  return children.every((r,i)=>r.left>=group.left-1&&r.right<=group.right+1&&(i===0||r.left>=children[i-1].right-1));
+ });
+ assert(groupFits,'File, rename and remove controls remain inside their own tab group');
+ if(width<500){
+  await workspace.locator('.cm-content').fill('class Helper {}');
+  const remove=toolbar.getByRole('button',{name:'移除src/Helper.java',exact:true});
+  await page.evaluate(()=>{const original=window.confirm;window.__cancelledHelperRemoval=0;window.confirm=()=>{window.__cancelledHelperRemoval++;window.confirm=original;return false;};});
+  await remove.click();
+  assert.equal(await page.evaluate(()=>window.__cancelledHelperRemoval),1,'A real pointer click reaches the remove control');
+  assert.equal(await newTab.count(),1,'Cancel retains the file');
+  assert((await workspace.locator('.cm-content').innerText()).includes('class Helper {}'));
+ }
 }
 async function checkStudent(browser,base,w,output,jobStreams){
  const touch=w<500,page=await browser.newPage({viewport:{width:w,height:780},isMobile:touch,hasTouch:touch});

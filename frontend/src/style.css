@@ -322,7 +322,8 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 .java-editor-focus-mode>.java-workspace-editor-stage{flex:1;min-height:0;min-width:0}
 .java-editor-focus-mode .code-resizer{display:none}
 .java-file-workspace .code-tabs{max-width:100%;overflow-x:auto;overscroll-behavior-x:contain}
-.java-file-workspace .code-tabs>div{flex:none;max-width:100%}
+.java-file-workspace .code-tabs>div{flex:none;max-width:none}
+@media(max-width:760px){.workspace .java-file-workspace .code-tabs button{scroll-margin-top:64px}}
 .java-file-workspace .code-tabs button{display:flex;align-items:center;gap:6px;min-width:0;max-width:260px}
 .java-file-workspace .code-tabs button svg{flex:none}
 .java-file-workspace .code-tabs button span{overflow:hidden;text-overflow:ellipsis}
