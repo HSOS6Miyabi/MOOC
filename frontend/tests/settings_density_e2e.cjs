@@ -48,8 +48,9 @@ async function install(page,origin){
    assert.equal(data.protocol,'oauth2');
    assert.equal(data.settings.authorization_endpoint,'https://identity.example.test/authorize');
    assert.equal(data.settings.client_secret,'fixture-only');
+   assert.equal(data.settings.student_no_field,'username');
    calls.push('federation-create');
-   federation=[{id:'synthetic-oauth',protocol:data.protocol,label:data.label,enabled:false,settings:{client_secret_configured:true},callback_url:origin+'/synthetic-callback'}];
+   federation=[{id:'synthetic-oauth',protocol:data.protocol,label:data.label,enabled:false,settings:{client_secret_configured:true,student_no_field:data.settings.student_no_field},callback_url:origin+'/synthetic-callback'}];
    return done({ok:true},201);
   }
   if(name==='/admin/storage'&&method==='GET')return done({...storage,providers});
@@ -99,8 +100,14 @@ async function audit(browser,origin,width){
   await label(oauth,'用户信息端点').fill('https://identity.example.test/userinfo');
   await label(oauth,'客户端 ID').fill('fixture-client');
   await label(oauth,'客户端密钥').fill('fixture-only');
+  assert.equal(await label(oauth,'学号或工号属性').inputValue(),'');
+  await label(oauth,'学号或工号属性').fill('username');
   await oauthSave.press('Enter');
   await page.getByText('认证源已保存。请测试连接后启用。',{exact:true}).waitFor();
+  await named(page.getByRole('region',{name:'认证源列表'}),'button','编辑').click();
+  const existing=named(page,'dialog','编辑认证源');await existing.waitFor();
+  assert.equal(await label(existing,'学号或工号属性').inputValue(),'username');
+  await named(existing,'button','取消').click();
   await category(page,'运行配置分类','站点与品牌',1);
   await page.locator('#runtime-SITE_NAME').waitFor();
   const branding=await subnav(page,'站点与品牌分类');

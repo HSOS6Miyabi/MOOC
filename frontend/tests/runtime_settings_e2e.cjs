@@ -113,6 +113,7 @@ async function main(){
  await providerDialog.getByLabel('用户信息端点',{exact:true}).fill('https://identity.example.test/userinfo');
  await providerDialog.getByLabel('客户端 ID',{exact:true}).fill('ui-client');
  await providerDialog.getByLabel('客户端密钥',{exact:true}).fill(secret);
+ check(await providerDialog.getByLabel('学号或工号属性',{exact:true}).inputValue()==='','OAuth student number mapping defaults to opt-out');
  await page.setViewportSize({width:320,height:720});
  const bounds=await providerDialog.evaluate(dialog=>{
   const controls=[...dialog.querySelectorAll('input,select,button')].map(e=>e.getBoundingClientRect());
@@ -126,7 +127,16 @@ async function main(){
  const provider=(await api('admin','/admin/identity-providers')).items.find(p=>p.label===providerLabel);
  check(provider&&provider.protocol==='oauth2'&&!provider.enabled&&provider.settings.client_secret_configured&&!('client_secret' in provider.settings),'OAuth provider UI persists configuration securely');
  check(provider.callback_url.endsWith('/api/v1/auth/oauth2/'+provider.id+'/callback'),'OAuth callback URL matches provider');
+ check(!provider.settings.student_no_field,'OAuth provider keeps student number mapping opt-out until configured');
  await page.setViewportSize({width:1440,height:900});
+ await page.getByRole('row').filter({hasText:providerLabel}).getByRole('button',{name:'编辑',exact:true}).click();
+ const editProvider=page.getByRole('dialog',{name:'编辑认证源',exact:true});
+ await editProvider.getByLabel('学号或工号属性',{exact:true}).fill('username');
+ check(await editProvider.getByLabel('客户端密钥',{exact:true}).inputValue()==='','OAuth existing secret is not displayed');
+ await editProvider.getByRole('button',{name:'保存认证源',exact:true}).click();
+ await editProvider.waitFor({state:'hidden'});
+ const updatedProvider=(await api('admin','/admin/identity-providers')).items.find(p=>p.id===provider.id);
+ check(updatedProvider&&updatedProvider.callback_url===provider.callback_url&&updatedProvider.settings.student_no_field==='username'&&updatedProvider.settings.client_secret_configured&&!('client_secret' in updatedProvider.settings),'OAuth student number mapping updates in place while preserving callback and configured secret');
  await page.getByRole('button',{name:'LDAP 目录认证',exact:true}).click();
  const password=page.locator(setting('LDAP_BIND_PASSWORD'));
  check(await password.inputValue()===''&&await password.getAttribute('type')==='password','LDAP password not displayed');

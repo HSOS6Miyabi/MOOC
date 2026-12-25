@@ -127,6 +127,7 @@ fn validate_settings(protocol: &str, settings: &Value) -> Result<()> {
                 "username_field",
                 "name_field",
                 "email_field",
+                "student_no_field",
                 "scope",
             ] {
                 if let Some(value) = settings.get(key) {
@@ -638,6 +639,14 @@ fn oauth2_identity(settings: &Value, profile: &Value) -> Result<IdentityFields> 
     {
         attrs.insert("mail".to_owned(), vec![email.to_owned()]);
     }
+    if let Some(student_no) = mapped_claim(settings, profile, "student_no_field", "")
+        .and_then(Value::as_str)
+        .filter(|s| !s.chars().any(char::is_control))
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.chars().count() <= 200)
+    {
+        attrs.insert("employeeNumber".to_owned(), vec![student_no.to_owned()]);
+    }
     Ok((subject, username, attrs))
 }
 
@@ -811,6 +820,77 @@ mod tests {
         assert!(!attrs.contains_key("mail"));
         assert!(oauth2_identity(&settings, &json!({"login":"student"})).is_err());
         assert!(oauth2_identity(&settings, &json!({"account":{"id":true}})).is_err());
+    }
+
+    #[test]
+    fn oauth2_student_number_is_opt_in_and_preserves_string_identity() {
+        let profile = json!({
+            "id":"0012345", "username":"0012345", "displayName":"测试用户",
+            "email":"student@example.invalid", "email_verified":false
+        });
+        let (subject, username, attrs) = oauth2_identity(
+            &json!({"name_field":"displayName","student_no_field":"username"}),
+            &profile,
+        )
+        .unwrap();
+        assert_eq!(subject, "0012345");
+        assert_eq!(username, "0012345");
+        assert_eq!(attrs["displayName"], vec!["测试用户".to_owned()]);
+        assert_eq!(attrs["employeeNumber"], vec!["0012345".to_owned()]);
+
+        for setting in [
+            json!({}),
+            json!({"student_no_field":""}),
+            json!({"student_no_field":"absent"}),
+        ] {
+            let (_, _, attrs) = oauth2_identity(&setting, &profile).unwrap();
+            assert!(!attrs.contains_key("employeeNumber"));
+        }
+        let settings = json!({"student_no_field":"/attributes/number"});
+        let profile = json!({"id":"stable", "attributes":{"number":" 0007 "}});
+        let (subject, _, attrs) = oauth2_identity(&settings, &profile).unwrap();
+        assert_eq!(subject, "stable");
+        assert_eq!(attrs["employeeNumber"], vec!["0007".to_owned()]);
+        for value in [
+            json!(""),
+            json!(" "),
+            json!("bad\nnumber"),
+            json!(7),
+            json!(null),
+            json!("x".repeat(201)),
+        ] {
+            let (_, _, attrs) = oauth2_identity(
+                &settings,
+                &json!({"id":"stable","attributes":{"number":value}}),
+            )
+            .unwrap();
+            assert!(!attrs.contains_key("employeeNumber"));
+        }
+    }
+
+    #[test]
+    fn oauth2_student_number_mapping_uses_existing_validation_bounds() {
+        let mut settings = json!({
+            "authorization_endpoint":"https://identity.example.invalid/authorize",
+            "token_endpoint":"https://identity.example.invalid/token",
+            "userinfo_endpoint":"https://identity.example.invalid/userinfo",
+            "client_id":"synthetic","client_secret":"synthetic",
+            "subject_field":"id"
+        });
+        assert!(validate_settings("oauth2", &settings).is_ok());
+        for value in [json!(""), json!("username"), json!("/attributes/number")] {
+            settings["student_no_field"] = value;
+            assert!(validate_settings("oauth2", &settings).is_ok());
+        }
+        for value in [
+            json!(true),
+            json!(null),
+            json!("x".repeat(1025)),
+            json!("bad\nfield"),
+        ] {
+            settings["student_no_field"] = value;
+            assert!(validate_settings("oauth2", &settings).is_err());
+        }
     }
 
     #[test]
