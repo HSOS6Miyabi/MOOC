@@ -204,7 +204,9 @@ export default memo(function JavaFileWorkspace({navigationView,history,historyDi
   const strip=tabStrip.current,tab=selectedTab.current;
   if(!strip||!tab)return;
   const reveal=()=>{
-   const area=strip.getBoundingClientRect(),bounds=tab.getBoundingClientRect();
+   const area=strip.getBoundingClientRect(),group=tab.getBoundingClientRect();
+   const activeButton=tab.querySelector<HTMLButtonElement>('button[aria-pressed=true]');
+   const bounds=group.width<=area.width||!activeButton?group:activeButton.getBoundingClientRect();
    if(bounds.left<area.left)strip.scrollLeft+=bounds.left-area.left;
    else if(bounds.right>area.right)strip.scrollLeft+=bounds.right-area.right;
   };
