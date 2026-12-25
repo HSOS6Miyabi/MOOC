@@ -101,7 +101,12 @@ async function collectionPresentation(browser,origin,width,theme){
   await resourceEntry.click();
   await page.getByRole('button',{name:'← 全部集合',exact:true}).waitFor();
   const selectedResources=page.getByRole('navigation',{name:'资料目录',exact:true});
-  await selectedResources.getByRole('button',{name:'打开目录 实验讲义',exact:true}).click();
+  const selectedFolder=selectedResources.getByRole('button',{name:'打开目录 实验讲义',exact:true});
+  const returnButton=page.getByRole('button',{name:'← 全部集合',exact:true});
+  // A pending resource-directory focus callback must not steal the user's next keyboard focus.
+  await selectedFolder.evaluate(folder=>{folder.focus();folder.click();const back=[...document.querySelectorAll('button')].find(button=>button.textContent?.trim()==='← 全部集合');if(!back)throw new Error('missing collection return');back.focus();});
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  assert(await returnButton.evaluate(button=>document.activeElement===button),'directory focus must not override the next focused control');
   await selectedResources.getByRole('button',{name:'合成目录资料',exact:true}).waitFor();
   await page.getByRole('button',{name:'← 全部集合',exact:true}).press('Enter');
   await chapter.waitFor();await s.getByText('暂无课程章节',{exact:true}).waitFor();

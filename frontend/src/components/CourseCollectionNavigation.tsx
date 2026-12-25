@@ -64,7 +64,7 @@ function ResourceDirectories({items,selectedId,loading,onSelect,onDirectoryChang
  useEffect(()=>{if(selectedPath!==undefined)setLocation(selectedPath);},[selectedPath]);
  function browse(path:string){
   if(path===open.path||!onDirectoryChange())return;
-  setLocation(path);requestAnimationFrame(()=>listing.current?.focus({preventScroll:true}));
+  const origin=document.activeElement;setLocation(path);requestAnimationFrame(()=>{if(document.activeElement===origin||document.activeElement===document.body)listing.current?.focus({preventScroll:true});});
  }
  const parts=pathParts(open.path);
  return <nav className="course-list course-resource-index" aria-label="资料目录">
