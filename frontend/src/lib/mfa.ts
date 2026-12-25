@@ -1,4 +1,4 @@
-import {request} from './api';
+import {request,type ApiRequestPath} from './api';
 
 export type MfaSession={required:boolean;verified:boolean;fresh:boolean};
 export type MfaFactor={id:string;kind:'totp'|'passkey';name:string;created_at:string;last_used_at:string|null};
@@ -67,6 +67,7 @@ export async function activateLoginPasskey(id:string,signal?:AbortSignal){
 export async function loginWithPasskey(signal?:AbortSignal,rememberLogin?:boolean){
  requirePasskeySupport();
  const path='/auth/passkey';
- const start=await request<Challenge<Assertion>>(`${path}/start${rememberLogin===undefined?'':`?remember_login=${String(rememberLogin)}`}`,'POST',{},signal);
+ const startPath:ApiRequestPath=rememberLogin===undefined?'/auth/passkey/start':`/auth/passkey/start?remember_login=${rememberLogin}`;
+ const start=await request<Challenge<Assertion>>(startPath,'POST',{},signal);
  await request(`${path}/finish`,'POST',{challenge_id:start.challenge_id,credential:await getCredential(start,signal,true)},signal);
 }
