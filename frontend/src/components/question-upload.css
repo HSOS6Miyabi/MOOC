@@ -14,7 +14,7 @@
 
 /* Only the collapsed teacher starter-source workspace opts into this toolbar. */
 .java-file-workspace>.java-files-toolbar.java-starter-collapsed{justify-content:flex-start;gap:8px;padding:0;background:transparent;border-radius:0}
-.java-file-workspace>.java-files-toolbar.java-starter-collapsed>.code-tabs{flex:0 1 auto;min-width:0;max-width:100%;padding:0;margin:0;background:transparent;border:0;overflow:visible}
+.java-file-workspace>.java-files-toolbar.java-starter-collapsed>.code-tabs{flex:0 1 auto;min-width:0;max-width:100%;padding:0;margin:0;background:transparent;border:0;overflow:visible;container-type:normal}
 .java-file-workspace>.java-starter-collapsed :is(.java-new-file,.java-starter-edit){flex:0 1 auto;min-width:44px;min-height:44px;width:auto;max-width:100%;padding:8px 12px;white-space:normal;overflow-wrap:anywhere;font-size:14px;font-weight:600;line-height:1.35;border-radius:8px}
 .java-file-workspace>.java-starter-collapsed .java-new-file{border:1px solid var(--workspace-theme-border,#dce4ef);background:var(--workspace-theme-raised,#f5f8ff);color:var(--workspace-theme-text,#244c70)}
 .java-file-workspace>.java-starter-collapsed .java-new-file:hover:not(:disabled){background:var(--workspace-theme-active,#e7efff)}
