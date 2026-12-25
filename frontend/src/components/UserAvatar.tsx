@@ -15,10 +15,10 @@ function AvatarImage({name,assetId,size=32,eager=false}:AvatarIdentity){
  </span>;
 }
 
-export type UserIdentityProps=AvatarIdentity&{username?:string|null;detail?:string|null;className?:string;prefix?:string};
+export type UserIdentityProps=AvatarIdentity&{username?:string|null;displayAccount?:string;detail?:string|null;className?:string;prefix?:string};
 export function loginName(username:string){return username.replace(/^local:/,"");}
-export function UserIdentityText({name,username,detail,size=32,prefix}:UserIdentityProps){
- const account=loginName(username?.trim()||''),realName=name?.trim()||'',primary=realName||account||'未知用户';
+export function UserIdentityText({name,username,displayAccount,detail,size=32,prefix}:UserIdentityProps){
+ const account=displayAccount===undefined?loginName(username?.trim()||''):displayAccount.trim(),realName=name?.trim()||'',primary=realName||account||'未知用户';
  const secondary=[realName?account:'',detail?.trim()].filter(Boolean).join(' · ');
  const nameSize=size<=24?12:size<32?13:size<48?14:16;
  const accountSize=size<=26?10:size<48?11:12;
@@ -28,9 +28,9 @@ export function UserIdentityText({name,username,detail,size=32,prefix}:UserIdent
   {secondary&&<span className="identity-account" title={secondary}>{realName&&account&&<span className="identity-account-name">{account}</span>}{realName&&account&&detail?.trim()&&' · '}{detail?.trim()&&<span className="identity-detail">{detail.trim()}</span>}</span>}
  </span>;
 }
-export function UserIdentity({name,username,assetId,size=32,eager=false,detail,className='',prefix}:UserIdentityProps){
+export function UserIdentity({name,username,displayAccount,assetId,size=32,eager=false,detail,className='',prefix}:UserIdentityProps){
  return <span className={['user-identity','compact-user-identity',className].filter(Boolean).join(' ')} data-identity-username={username||undefined}>
-  <UserAvatar name={name?.trim()||username} assetId={assetId} size={size} eager={eager}/>
-  <UserIdentityText name={name} username={username} size={size} detail={detail} prefix={prefix}/>
+  <UserAvatar name={name?.trim()||(displayAccount===undefined?username:displayAccount)} assetId={assetId} size={size} eager={eager}/>
+  <UserIdentityText name={name} username={username} displayAccount={displayAccount} size={size} detail={detail} prefix={prefix}/>
  </span>;
 }

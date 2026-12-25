@@ -284,6 +284,7 @@ def main():
     oidc_cookie, merged = flow("second", details=True)
     check(merged["user"]["id"] == first, "merged external identity resolves to retained account")
     verify_profile_completion(admin, flow, oidc_cookie)
+    verify_local_email_initial_password(flow, providers["oauth"])
     oauth_cookie, oauth_user = flow("oauth-post", details=True, split_cookies=True)
     check(oauth_user["user"]["id"] != first, "OAuth client_secret_post signs in to its own account")
     split_cookie_call(ROOT + "/api/v1/auth/logout", "POST", oauth_cookie, 204)
@@ -296,6 +297,187 @@ def main():
     for pid in providers.values():
         api(f"/admin/identity-providers/{pid}", "PATCH", {"enabled": False}, admin)
     print(f"PASS {checks} federation and profile completion checks", flush=True)
+
+
+def verify_local_email_initial_password(flow, provider_id):
+    """Actual HTTP/SQL acceptance only in the existing disposable CI fixture."""
+    import uuid
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        print("SKIP local password/email fixture outside isolated CI", flush=True)
+        return
+    db = urllib.parse.urlsplit(os.environ["DATABASE_URL"])
+    assert (ROOT == "http://127.0.0.1:18303"
+            and db.scheme in ("postgres", "postgresql")
+            and db.hostname == "127.0.0.1" and db.port == 5432
+            and db.path == "/smartcourse" and db.username == "smartcourse"
+            and not db.query and not db.fragment), "isolated CI fixture boundary required"
+    from integrations_http import sql
+
+    provider = str(uuid.UUID(provider_id))
+    nonce = secrets.token_hex(8)
+    old_profile = OAUTH_PROFILE["login"]
+    password_a = "fixture-password-A-" + nonce
+    password_b = "fixture-password-B-" + nonce
+    password_new = "fixture-password-new-" + nonce
+    email_a = f"password-a-{nonce}@example.test"
+    email_b = f"password-b-{nonce}@example.test"
+    email_c = f"password-c-{nonce}@example.test"
+    legacy_alias = f"legacy-{nonce}@example.test"
+    name_a = f"fixture-a-{nonce}"
+    name_b = f"fixture-b-{nonce}"
+
+    def account(suffix):
+        subject = f"password-fixture-{nonce}-{suffix}"
+        expected = f"oidc:{provider}:{b64(subject.encode())}"
+        # The random namespace must be demonstrably fresh, never adopted.
+        assert sql(f"SELECT count(*) FROM users WHERE username='{expected}'") == "0"
+        OAUTH_PROFILE["login"] = subject
+        cookie, result = flow("oauth", details=True)
+        user = result["user"]
+        uid = str(uuid.UUID(user["id"]))
+        assert user["username"] == expected
+        assert sql(f"SELECT count(*) FROM users WHERE id='{uid}' AND username='{expected}'") == "1"
+        return subject, expected, uid, cookie
+
+    def set_email(account_name, uid, address, verified):
+        assert address in (email_a, email_b, email_c)
+        updates = ("BEGIN; "
+                   f"UPDATE users SET email='{address}',email_verified_at=NULL "
+                   f"WHERE id='{uid}' AND username='{account_name}' RETURNING id::text; ")
+        if verified:
+            updates += (f"UPDATE users SET email_verified_at=now() WHERE id='{uid}' "
+                        f"AND username='{account_name}' AND email='{address}' RETURNING id::text; ")
+        updates += "COMMIT;"
+        assert sql(updates).splitlines() == ([uid, uid] if verified else [uid])
+
+    def status(cookie):
+        return api("/me/local-credentials", cookie=cookie)[1]
+
+    def initialize(cookie, name, password, expected=200):
+        return api("/me/local-credentials/password", "POST",
+                   {"mode": "initial", "username": name, "password": password},
+                   cookie, expected)
+
+    def login(identifier, password, expected=200, uid=None):
+        headers, result = api("/auth/local", "POST",
+                              {"username": identifier, "password": password},
+                              expected=expected)
+        if expected == 200:
+            assert result["user"]["id"] == uid
+            return headers["Set-Cookie"].split(";", 1)[0]
+        assert headers.get("Set-Cookie") is None
+        return None
+
+    try:
+        subject_a, account_a, uid_a, cookie_a = account("a")
+        set_email(account_a, uid_a, email_a, True)
+        first = status(cookie_a)
+        check(first["items"] == [] and first["can_set_initial_password"]
+              and first["initial_password_state"] == "available", "fresh SSO initial capability")
+        initialize(cookie_a, name_a, password_a)
+        api("/me", cookie=cookie_a, expected=401)
+        login(name_a.upper(), password_a, uid=uid_a)
+        local_a = login(email_a.upper(), password_a, uid=uid_a)
+        check(status(local_a)["initial_password_state"] == "existing", "local alias and unique verified email resolve same account")
+
+        OAUTH_PROFILE["login"] = subject_a
+        sso_again, same = flow("oauth", details=True)
+        check(same["user"]["id"] == uid_a, "local enrollment never remaps SSO identity")
+        initialize(sso_again, "fixture-second-" + nonce, password_a, expected=403)
+        api("/me/local-credentials/password", "POST",
+            {"username": name_a, "password": password_new}, local_a, 403)
+        api("/me/local-credentials/password", "POST",
+            {"username": name_a, "current_password": "wrong-fixture-password", "password": password_new},
+            local_a, 403)
+        api("/me/local-credentials/password", "POST",
+            {"username": name_a, "current_password": password_a, "password": password_new}, local_a)
+        api("/me", cookie=local_a, expected=401)
+        login(email_a, password_a, expected=403)
+        login(email_a, password_new, uid=uid_a)
+
+        subject_b, account_b, uid_b, cookie_b = account("b")
+        set_email(account_b, uid_b, email_b, True)
+        # Only the newly generated fixture's session freshness is adjusted.
+        assert sql(f"UPDATE sessions SET primary_authenticated_at=now()-interval '11 minutes' "
+                   f"WHERE user_id='{uid_b}' AND login_method='oauth2' AND expires_at>now() "
+                   f"RETURNING user_id::text") == uid_b
+        stale = status(cookie_b)
+        check(not stale["can_set_initial_password"] and stale["initial_password_state"] == "reauth_required",
+              "stale primary authentication requires action reauth, not global session expiry")
+        initialize(cookie_b, name_b, password_b, expected=400)
+        api("/me", cookie=cookie_b)
+        OAUTH_PROFILE["login"] = subject_b
+        fresh_b, same_b = flow("oauth", details=True)
+        check(same_b["user"]["id"] == uid_b, "same SSO after reauthentication")
+        initialize(fresh_b, name_a, password_b, expected=400)
+        initialize(fresh_b, name_b, password_b)
+        set_email(account_b, uid_b, email_b, False)
+        login(email_b, password_b, expected=403)
+        login(name_b, password_b, uid=uid_b)
+
+        set_email(account_b, uid_b, email_a, True)
+        login(email_a, password_new, expected=403)
+        login(email_a, password_b, expected=403)
+        login(name_a, password_new, uid=uid_a)
+        login(name_b, password_b, uid=uid_b)
+        # Disabling one verified owner must not silently resolve a collision.
+        assert sql(f"UPDATE users SET enabled=false WHERE id='{uid_b}' AND username='{account_b}' RETURNING id::text") == uid_b
+        login(email_a, password_new, expected=403)
+        assert sql(f"UPDATE users SET enabled=true WHERE id='{uid_b}' AND username='{account_b}' RETURNING id::text") == uid_b
+        set_email(account_b, uid_b, email_b, True)
+
+        # Locked credential is shared by its username and verified email lookup.
+        assert sql(f"UPDATE local_credentials SET locked_until=now()+interval '10 minutes' "
+                   f"WHERE user_id='{uid_a}' AND login_name='{name_a}' RETURNING user_id::text") == uid_a
+        login(name_a, password_new, expected=403)
+        login(email_a, password_new, expected=403)
+
+        # Fixture-only legacy aliases are seeded without reading a hash out of the DB.
+        assert sql(f"INSERT INTO local_credentials(login_name,user_id,password_hash) "
+                   f"SELECT '{legacy_alias}',user_id,password_hash FROM local_credentials "
+                   f"WHERE user_id='{uid_b}' AND login_name='{name_b}' RETURNING user_id::text") == uid_b
+        login(legacy_alias.upper(), password_b, uid=uid_b)
+        login(email_b, password_b, expected=403)  # multiple credentials are ambiguous for email-only login
+        assert sql(f"INSERT INTO local_credentials(login_name,user_id,password_hash) "
+                   f"SELECT '{email_a}',user_id,password_hash FROM local_credentials "
+                   f"WHERE user_id='{uid_b}' AND login_name='{name_b}' RETURNING user_id::text") == uid_b
+        login(email_a, password_b, expected=403)  # exact legacy alias versus another verified user
+        login(name_b, password_b, uid=uid_b)
+
+        # Two competing initial requests using a single new SSO session may create
+        # only one password, even if each reached the handler before revocation.
+        _, account_c, uid_c, cookie_c = account("c")
+        set_email(account_c, uid_c, email_c, True)
+        results = []
+        lock = threading.Lock()
+
+        def competing(label):
+            body = json.dumps({"mode": "initial", "username": f"fixture-c-{nonce}-{label}",
+                               "password": "fixture-password-C-" + nonce}).encode()
+            req = urllib.request.Request(ROOT + "/api/v1/me/local-credentials/password",
+                                         data=body, method="POST", headers={"Origin": ORIGIN,
+                                         "Cookie": cookie_c, "Content-Type": "application/json"})
+            try:
+                response = urllib.request.build_opener(NoRedirect()).open(req, timeout=25)
+            except urllib.error.HTTPError as exc:
+                response = exc
+            with response:
+                response.read()
+                with lock:
+                    results.append(response.status)
+
+        threads = [threading.Thread(target=competing, args=(label,)) for label in ("one", "two")]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(30)
+        check(all(not thread.is_alive() for thread in threads) and len(results) == 2
+              and results.count(200) == 1 and all(code in (200, 401, 403) for code in results),
+              "concurrent initial password accepts exactly one")
+        check(sql(f"SELECT count(*) FROM local_credentials WHERE user_id='{uid_c}'") == "1",
+              "concurrent initial password leaves one credential")
+    finally:
+        OAUTH_PROFILE["login"] = old_profile
 
 
 def verify_profile_completion(admin, flow, oidc_cookie):

@@ -41,8 +41,12 @@ button.workspace-account-trigger:hover,.workspace-account-popover button:hover{
 .workspace-account-popover[hidden]{display:none}
 .workspace-account-popover button{justify-content:flex-start;min-height:44px;padding:8px;color:inherit;background:transparent}
 .workspace-account-popover button svg{flex:none}
+ .desktop-header-actions{display:none}
+@media(min-width:761px){
+ .desktop-header-actions{display:flex;align-items:center;gap:8px;flex:none;margin-inline-start:auto}
+ .desktop-header-actions .desktop-ai-entry:not(:empty){margin-left:0}
+}
 @media(max-width:760px){
- #workspace-navigation .desktop-theme-switch{display:none}
  button.workspace-account-trigger{width:44px}
  .mobile-topbar .brand{min-width:0;flex:1 1 auto}
 }

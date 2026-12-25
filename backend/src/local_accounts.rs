@@ -50,6 +50,82 @@ fn login_name(raw: &str) -> Result<String> {
     Ok(name)
 }
 
+// The public login request still uses "username". Only a syntactically valid,
+// uniquely verified profile email may add a second lookup path.
+fn local_login_input(raw: &str) -> (Option<String>, Option<String>) {
+    let alias = login_name(raw).ok();
+    let email = raw.trim();
+    let email = crate::mail::address(email).then(|| email.to_ascii_lowercase());
+    (alias, email)
+}
+
+type LoginCandidate = (Uuid, String);
+
+// An exact legacy local alias remains valid unless it conflicts with a verified
+// email identity. Email-only lookup is intentionally unavailable when it cannot
+// unambiguously resolve a single local credential.
+fn select_login_candidate(
+    direct: Option<LoginCandidate>,
+    verified: &[Uuid],
+    email_credentials: &[LoginCandidate],
+) -> Option<LoginCandidate> {
+    match verified {
+        [] => direct,
+        [user] => match direct {
+            Some(candidate) if candidate.0 == *user => Some(candidate),
+            Some(_) => None,
+            None => match email_credentials {
+                [candidate] if candidate.0 == *user => Some(candidate.clone()),
+                _ => None,
+            },
+        },
+        _ => None,
+    }
+}
+
+async fn resolve_login_candidate(
+    connection: &mut sqlx::PgConnection,
+    alias: Option<&str>,
+    email: Option<&str>,
+) -> Result<Option<LoginCandidate>> {
+    let direct = if let Some(name) = alias {
+        sqlx::query_as::<_, LoginCandidate>(
+            "SELECT user_id,login_name FROM local_credentials WHERE login_name=$1",
+        )
+        .bind(name)
+        .fetch_optional(&mut *connection)
+        .await?
+    } else {
+        None
+    };
+    let Some(email) = email else {
+        return Ok(direct);
+    };
+    // Include disabled verified owners for ambiguity detection; an unverified
+    // profile address alone grants no local login authority.
+    let verified: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM users WHERE email_verified_at IS NOT NULL AND lower(email COLLATE \"C\")=$1 ORDER BY id LIMIT 2",
+    )
+    .bind(email)
+    .fetch_all(&mut *connection)
+    .await?;
+    let email_credentials = if direct.is_none() && verified.len() == 1 {
+        sqlx::query_as::<_, LoginCandidate>(
+            "SELECT user_id,login_name FROM local_credentials WHERE user_id=$1 ORDER BY login_name LIMIT 2",
+        )
+        .bind(verified[0])
+        .fetch_all(connection)
+        .await?
+    } else {
+        Vec::new()
+    };
+    Ok(select_login_candidate(
+        direct,
+        &verified,
+        &email_credentials,
+    ))
+}
+
 fn new_password(body: &Value) -> Result<String> {
     let password = body["password"].as_str().unwrap_or("");
     if password.chars().count() < 12 || password.len() > 1024 {
@@ -135,6 +211,68 @@ async fn list(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Va
     Ok(Json(json!({"items":rows})))
 }
 
+#[derive(sqlx::FromRow)]
+struct InitialPasswordContext {
+    eligible: bool,
+    sso_session: bool,
+    primary_recent: bool,
+    fresh_mfa: bool,
+    requires_fresh_mfa: bool,
+}
+
+fn initial_password_state(
+    credential_exists: bool,
+    context: Option<&InitialPasswordContext>,
+) -> &'static str {
+    if credential_exists {
+        return "existing";
+    }
+    let Some(context) = context.filter(|ctx| ctx.eligible) else {
+        return "not_available";
+    };
+    if !context.sso_session
+        || !(context.primary_recent || context.fresh_mfa)
+        || (context.requires_fresh_mfa && !context.fresh_mfa)
+    {
+        return "reauth_required";
+    }
+    "available"
+}
+
+const INITIAL_PASSWORD_CONTEXT_SQL: &str =
+    "SELECT (u.username<>'admin' AND
+        (u.external_id IS NOT NULL OR EXISTS(
+         SELECT 1 FROM identity_aliases a WHERE a.user_id=u.id AND a.identity_source<>'local'))) AS eligible,
+      COALESCE(s.login_method IN ('cas','ldap','oidc','oauth2'),false) AS sso_session,
+      COALESCE(s.primary_authenticated_at>now()-interval '10 minutes' AND s.primary_authenticated_at<=now(),false) AS primary_recent,
+      COALESCE(s.mfa_verified_at>now()-interval '10 minutes' AND s.mfa_verified_at<=now()
+        AND EXISTS(SELECT 1 FROM mfa_factors f WHERE f.user_id=u.id),false) AS fresh_mfa,
+      (u.platform_role='admin' OR COALESCE(cardinality(authorization_codes(u.id)),0)>0
+        OR EXISTS(SELECT 1 FROM mfa_factors f WHERE f.user_id=u.id)) AS requires_fresh_mfa
+      FROM sessions s JOIN users u ON u.id=s.user_id
+      WHERE s.token=$1 AND s.user_id=$2 AND s.expires_at>now() AND u.enabled";
+
+async fn initial_password_context(
+    connection: &mut sqlx::PgConnection,
+    headers: &HeaderMap,
+    user_id: Uuid,
+    lock_session: bool,
+) -> Result<Option<InitialPasswordContext>> {
+    if headers.contains_key("authorization") || auth::session_token(headers).is_empty() {
+        return Ok(None);
+    }
+    let sql = if lock_session {
+        format!("{INITIAL_PASSWORD_CONTEXT_SQL} FOR UPDATE OF s")
+    } else {
+        INITIAL_PASSWORD_CONTEXT_SQL.to_owned()
+    };
+    Ok(sqlx::query_as::<_, InitialPasswordContext>(&sql)
+        .bind(auth::session_token(headers))
+        .bind(user_id)
+        .fetch_optional(connection)
+        .await?)
+}
+
 async fn own_credentials(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     let names: Vec<String> = sqlx::query_scalar(
@@ -143,7 +281,16 @@ async fn own_credentials(State(app): State<Arc<App>>, headers: HeaderMap) -> Res
     .bind(user.id)
     .fetch_all(&app.db)
     .await?;
-    Ok(Json(json!({"items":names})))
+    let state = if names.is_empty() {
+        let mut connection = app.db.acquire().await?;
+        let context = initial_password_context(&mut connection, &headers, user.id, false).await?;
+        initial_password_state(false, context.as_ref())
+    } else {
+        "existing"
+    };
+    Ok(Json(
+        json!({"items":names,"can_set_initial_password":state=="available","initial_password_state":state}),
+    ))
 }
 
 async fn create(
@@ -199,8 +346,10 @@ async fn login(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Result<(HeaderMap, Json<Value>)> {
-    let name = login_name(body["username"].as_str().unwrap_or(""))
-        .map_err(|_| crate::domain::invalid_login())?;
+    let (alias, email) = local_login_input(body["username"].as_str().unwrap_or(""));
+    if alias.is_none() && email.is_none() {
+        return Err(crate::domain::invalid_login());
+    }
     let password = body["password"].as_str().unwrap_or("");
     if password.is_empty() || password.len() > 1024 {
         return Err(crate::domain::invalid_login());
@@ -208,20 +357,27 @@ async fn login(
     let permit = password_permit()?;
     let policy = crate::security::load(&app).await?;
     let mut tx = app.db.begin().await?;
-    let candidate: Option<Uuid> =
-        sqlx::query_scalar("SELECT user_id FROM local_credentials WHERE login_name=$1")
-            .bind(&name)
+    // The email and local alias must be resolved in one consistent snapshot.
+    // No retry or fallback to a different account on a concurrent change.
+    if email.is_some() {
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
+            .execute(&mut *tx)
+            .await?;
+    }
+    let Some((candidate, name)) =
+        resolve_login_candidate(&mut tx, alias.as_deref(), email.as_deref()).await?
+    else {
+        tx.rollback().await?;
+        let _ = password_work_reserved(password.to_owned(), None, permit).await?;
+        return Err(crate::domain::invalid_login());
+    };
+    let enabled: Option<bool> =
+        sqlx::query_scalar("SELECT enabled FROM users WHERE id=$1 FOR UPDATE")
+            .bind(candidate)
             .fetch_optional(&mut *tx)
             .await?;
-    if let Some(user_id) = candidate {
-        let enabled: Option<bool> =
-            sqlx::query_scalar("SELECT enabled FROM users WHERE id=$1 FOR UPDATE")
-                .bind(user_id)
-                .fetch_optional(&mut *tx)
-                .await?;
-        if enabled != Some(true) {
-            return Err(crate::domain::invalid_login());
-        }
+    if enabled != Some(true) {
+        return Err(crate::domain::invalid_login());
     }
     let row: Option<(Uuid, String, bool)> = sqlx::query_as("SELECT user_id,password_hash,COALESCE(locked_until>now(),false) FROM local_credentials WHERE login_name=$1 FOR UPDATE")
         .bind(&name).fetch_optional(&mut *tx).await?;
@@ -230,7 +386,7 @@ async fn login(
         let _ = password_work_reserved(password.to_owned(), None, permit).await?;
         return Err(crate::domain::invalid_login());
     };
-    if locked || candidate != Some(user_id) {
+    if locked || candidate != user_id {
         return Err(crate::domain::invalid_login());
     }
     let (valid, _) =
@@ -301,6 +457,84 @@ async fn reset(
     Ok(Json(json!({"ok":true})))
 }
 
+fn initial_login_name(raw: &str) -> Result<String> {
+    let name = login_name(raw)?;
+    // Keep email alias resolution separate from newly chosen local login handles.
+    // Exact historical local aliases containing @ continue to be supported.
+    if name.contains('@') {
+        return Err(bad(
+            "首次设置本地密码请使用不含 @ 的用户名；已验证且唯一的电子邮箱可用于登录",
+        ));
+    }
+    Ok(name)
+}
+
+async fn initialize_password(
+    app: &App,
+    headers: &HeaderMap,
+    actor: &auth::User,
+    body: &Value,
+) -> Result<Json<Value>> {
+    if headers.contains_key("authorization")
+        || app.allowed_origins.browser_origin(headers).is_none()
+        || !body["current_password"].as_str().unwrap_or("").is_empty()
+    {
+        return Err(forbidden());
+    }
+    crate::mfa::origin(app, headers)?;
+    let name = initial_login_name(required(body, "username")?)?;
+    let replacement = new_password(body)?;
+    let permit = password_permit()?;
+    let mut tx = app.db.begin().await?;
+    // Match the existing account namespace mutation and merge lock ordering.
+    sqlx::query("SELECT pg_advisory_xact_lock(1935897187, 32)")
+        .execute(&mut *tx)
+        .await?;
+    let enabled: Option<bool> =
+        sqlx::query_scalar("SELECT enabled FROM users WHERE id=$1 FOR UPDATE")
+            .bind(actor.id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    if enabled != Some(true) {
+        return Err(forbidden());
+    }
+    let exists: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM local_credentials WHERE user_id=$1)")
+            .bind(actor.id)
+            .fetch_one(&mut *tx)
+            .await?;
+    let context = initial_password_context(&mut tx, headers, actor.id, true).await?;
+    match initial_password_state(exists, context.as_ref()) {
+        "available" => {}
+        "reauth_required" => return Err(bad("请重新完成单点登录或所需的多因素认证后设置本地密码")),
+        _ => return Err(forbidden()),
+    }
+    // Do not create a new user or reuse/remap an existing federated identity.
+    // The local alias is linked only to this locked, authenticated account.
+    let account = format!("local:{name}");
+    let collision: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM users WHERE username=$1 AND id<>$2)
+          OR EXISTS(SELECT 1 FROM identity_aliases WHERE account_name=$1 AND user_id<>$2)",
+    )
+    .bind(&account)
+    .bind(actor.id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if collision {
+        return Err(bad("账号已存在"));
+    }
+    let (_, hash) = password_work_reserved(replacement, None, permit).await?;
+    let inserted = sqlx::query("INSERT INTO local_credentials(login_name,user_id,password_hash) VALUES($1,$2,$3) ON CONFLICT(login_name) DO NOTHING")
+        .bind(&name).bind(actor.id).bind(hash).execute(&mut *tx).await?;
+    if inserted.rows_affected() != 1 {
+        return Err(bad("账号已存在"));
+    }
+    revoke_access(&mut tx, actor.id).await?;
+    audit(&mut tx, actor.id, "local_password_initialized", json!({})).await?;
+    tx.commit().await?;
+    Ok(Json(json!({"ok":true})))
+}
+
 async fn change(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
@@ -309,6 +543,12 @@ async fn change(
     let actor = auth::current(&app, &headers).await?;
     if headers.contains_key("authorization") {
         return Err(forbidden());
+    }
+    if let Some(mode) = body.get("mode") {
+        if mode.as_str() == Some("initial") {
+            return initialize_password(&app, &headers, &actor, &body).await;
+        }
+        return Err(bad("密码操作模式无效"));
     }
     let name = login_name(required(&body, "username")?)?;
     let previous = body["current_password"].as_str().unwrap_or("");
@@ -549,6 +789,86 @@ mod tests {
         assert_eq!(login_name(" Alice.1 ").unwrap(), "alice.1");
         assert!(login_name("admin").is_err());
         assert!(login_name("cas:other").is_err());
+    }
+
+    #[test]
+    fn verified_email_login_collision_policy_preserves_legacy_aliases() {
+        let a = Uuid::from_u128(1);
+        let b = Uuid::from_u128(2);
+        let alias_a = (a, "alice".to_owned());
+        let alias_b = (b, "bob".to_owned());
+        assert_eq!(
+            local_login_input(" Alice.1 "),
+            (Some("alice.1".into()), None)
+        );
+        assert_eq!(
+            local_login_input("A+Tag@Example.test"),
+            (None, Some("a+tag@example.test".into()))
+        );
+        assert_eq!(
+            select_login_candidate(Some(alias_a.clone()), &[], &[]),
+            Some(alias_a.clone())
+        );
+        assert_eq!(
+            select_login_candidate(None, &[a], &[alias_a.clone()]),
+            Some(alias_a.clone())
+        );
+        assert_eq!(
+            select_login_candidate(Some(alias_a.clone()), &[a], &[]),
+            Some(alias_a.clone())
+        );
+        assert!(select_login_candidate(Some(alias_a.clone()), &[b], &[alias_b.clone()]).is_none());
+        assert!(select_login_candidate(Some(alias_a.clone()), &[a, b], &[]).is_none());
+        assert!(
+            select_login_candidate(None, &[a], &[alias_a.clone(), (a, "other".into())]).is_none()
+        );
+        assert!(select_login_candidate(None, &[], &[alias_a.clone()]).is_none());
+        assert!(select_login_candidate(None, &[a], &[]).is_none());
+        assert!(select_login_candidate(None, &[a], &[alias_b]).is_none());
+    }
+
+    #[test]
+    fn initial_local_password_requires_current_sso_authority_and_no_existing_credential() {
+        let mut context = InitialPasswordContext {
+            eligible: true,
+            sso_session: true,
+            primary_recent: true,
+            fresh_mfa: false,
+            requires_fresh_mfa: false,
+        };
+        assert_eq!(initial_password_state(false, Some(&context)), "available");
+        assert_eq!(initial_password_state(true, Some(&context)), "existing");
+        assert_eq!(initial_password_state(false, None), "not_available");
+        context.primary_recent = false;
+        assert_eq!(
+            initial_password_state(false, Some(&context)),
+            "reauth_required"
+        );
+        context.fresh_mfa = true;
+        assert_eq!(initial_password_state(false, Some(&context)), "available");
+        context.sso_session = false;
+        assert_eq!(
+            initial_password_state(false, Some(&context)),
+            "reauth_required"
+        );
+        context.sso_session = true;
+        context.primary_recent = true;
+        context.requires_fresh_mfa = true;
+        context.fresh_mfa = false;
+        assert_eq!(
+            initial_password_state(false, Some(&context)),
+            "reauth_required"
+        );
+        context.fresh_mfa = true;
+        assert_eq!(initial_password_state(false, Some(&context)), "available");
+        context.eligible = false;
+        assert_eq!(
+            initial_password_state(false, Some(&context)),
+            "not_available"
+        );
+        assert!(initial_login_name("alice.1").is_ok());
+        assert!(initial_login_name("alice@example.test").is_err());
+        assert!(initial_login_name("admin").is_err());
     }
 
     #[tokio::test]

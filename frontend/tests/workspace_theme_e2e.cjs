@@ -52,7 +52,7 @@ function routes(page,base,{exam=false,signedIn=true,onLogout=()=>{}}={}){
 
 function themeInput(page,mobile){
  return mobile?page.locator('.mobile-topbar').getByRole('combobox',{name:'全站主题',exact:true})
-  :page.locator('#workspace-navigation .profile').getByRole('button',{name:/^全站主题：/});
+  :page.locator('.workspace > header .desktop-header-actions').getByRole('button',{name:/^全站主题：/});
 }
 function controlMode(control){
  return control.evaluate(node=>node instanceof HTMLSelectElement?node.value:node.dataset.themeMode);

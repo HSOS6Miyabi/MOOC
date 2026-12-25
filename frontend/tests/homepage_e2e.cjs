@@ -224,14 +224,15 @@ async function run(engine,name,viewport,reducedMotion='no-preference'){
   await page.getByRole('button',{name:'使用本地账号登录'}).click();
   assert.equal(await page.getByRole('button',{name:'使用本地账号登录'}).getAttribute('aria-pressed'),'true');
   assert.equal(await page.getByLabel('密码',{exact:true}).inputValue(),'');
-  await page.getByLabel('本地账号',{exact:true}).fill('student');
+  assert.equal(await page.getByLabel('用户名或邮箱',{exact:true}).getAttribute('placeholder'),'请输入用户名或邮箱');
+  await page.getByLabel('用户名或邮箱',{exact:true}).fill('student');
   await page.getByLabel('密码',{exact:true}).fill('invalid-local-password');
   const localResponse=page.waitForResponse(r=>r.url().endsWith('/api/v1/auth/local')&&r.request().method()==='POST');
   await page.getByRole('button',{name:'进入教学空间'}).click();
   await localResponse;
   await page.getByText('账号或密码错误',{exact:true}).waitFor();
   assert.deepEqual(localBody,{username:'student',password:'invalid-local-password'});
-  await page.getByLabel('本地账号',{exact:true}).fill('admin');
+  await page.getByLabel('用户名或邮箱',{exact:true}).fill('admin');
   await page.getByLabel('密码',{exact:true}).fill('invalid-admin-password');
   const adminResponse=page.waitForResponse(r=>r.url().endsWith('/api/v1/auth/admin')&&r.request().method()==='POST');
   await page.getByRole('button',{name:'进入教学空间'}).click();
@@ -279,9 +280,114 @@ async function run(engine,name,viewport,reducedMotion='no-preference'){
   console.log('Homepage passed: '+name);
  }finally{await browser.close();}
 }
+
+// CI-owned, fully intercepted synthetic profile states. No real login or backend writes.
+async function runLocalPasswordStates(){
+ const target=new URL(origin);
+ assert.ok(['127.0.0.1','localhost','[::1]'].includes(target.hostname),'Synthetic password UI fixture must use loopback');
+ const browser=await chromium.launch({headless:true});
+ const cases=[
+  {name:'old-contract',username:'oidc:synthetic:opaque',student_no:'',credentials:{items:[]}},
+  {name:'reauth',username:'oidc:synthetic:opaque',student_no:'20260001',credentials:{items:[],can_set_initial_password:false,initial_password_state:'reauth_required'}},
+  {name:'inconsistent',username:'oidc:synthetic:opaque',student_no:'',credentials:{items:[],can_set_initial_password:false,initial_password_state:'available'}},
+  {name:'stale-initial',username:'oidc:synthetic:opaque',student_no:'20260001',credentials:{items:[],can_set_initial_password:true,initial_password_state:'available'}},
+  {name:'initial-success',username:'oidc:synthetic:opaque',student_no:'20260001',credentials:{items:[],can_set_initial_password:true,initial_password_state:'available'}},
+  {name:'existing',username:'local:qa-student',student_no:'unused',credentials:{items:['qa-student'],can_set_initial_password:true,initial_password_state:'available'}}
+ ];
+ try{
+  for(const fixture of cases){
+   const context=await browser.newContext({viewport:{width:1440,height:900}}),page=await context.newPage();
+   const user={id:'fixture-user',username:fixture.username,student_no:fixture.student_no,display_name:'合成测试学生',platform_role:'student'};
+   const profile={...user,email:'',department:'',phone:'',bio:'',identity_source:fixture.name==='existing'?'local':'oidc:synthetic'};
+   const writes=[],unexpected=[],errors=[];let authenticated=true;
+   page.on('pageerror',error=>errors.push(error.message));
+   await page.route('**/*',async route=>{
+    const req=route.request(),url=new URL(req.url()),method=req.method();
+    const reply=(status,json)=>route.fulfill({status,json});
+    if(url.origin!==target.origin)return route.abort();
+    const p=url.pathname;
+    if(!p.startsWith('/api/v1/'))return ['GET','HEAD'].includes(method)?route.continue():route.abort();
+    if(p==='/api/v1/me/local-credentials/password'&&method==='POST'){
+     writes.push(req.postDataJSON());
+     if(fixture.name==='initial-success'){authenticated=false;return reply(200,{ok:true});}
+     return reply(409,{error:'合成授权已失效'});
+    }
+    if(method!=='GET'){unexpected.push(method+' '+p);return reply(404,{error:'不允许该合成请求'});}
+    if(p==='/api/v1/me')return authenticated?reply(200,{user,mfa:null,maintenance_mode:'off'}):reply(401,{error:'未登录'});
+    if(p==='/api/v1/auth/branding')return reply(200,{});
+    if(p==='/api/v1/auth/options')return reply(200,{local:true,cas:false,ldap:false,providers:[]});
+    if(p==='/api/v1/me/profile')return reply(200,profile);
+    if(p==='/api/v1/me/local-credentials')return reply(200,fixture.credentials);
+    if(p==='/api/v1/me/email-preferences')return reply(200,{system:{},personal:{},effective:{},smtp_enabled:false});
+    if(p==='/api/v1/me/mfa')return reply(200,{factors:[],passkey_available:false,totp_available:false,recovery_remaining:0});
+    if(p==='/api/v1/me/mfa/login-passkeys')return reply(200,{keys:[],eligible:false,can_change:false});
+    if(p==='/api/v1/classes')return reply(200,{items:[]});
+    if(p==='/api/v1/features')return reply(200,{modules:[]});
+    if(p==='/api/v1/access-events')return route.fulfill({status:204});
+    return reply(200,{items:[]});
+   });
+   try{
+    const loaded=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/me/local-credentials'&&r.request().method()==='GET');
+    await page.goto(target.origin+'/?view=profile');
+    await loaded;await page.getByRole('heading',{name:'个人资料',exact:true}).waitFor();
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    const account=page.locator('#workspace-navigation .profile');
+    const secondary=account.locator('.identity-account');
+    if(fixture.name==='existing')assert.match(await secondary.innerText(),/qa-student/);
+    else{
+     assert.match(await secondary.innerText(),fixture.student_no?/20260001/:/未设置学工号/);
+     assert.ok(!(await account.innerText()).includes('oidc:synthetic:opaque'),'No opaque SSO identifier rendered');
+     assert.ok(!(await secondary.getAttribute('title')).includes('oidc:synthetic:opaque'),'No opaque SSO identifier in display title');
+    }
+    assert.equal(await account.locator('.user-identity').getAttribute('data-identity-username'),fixture.username,'Canonical identity stays unchanged');
+    assert.equal(await account.getByRole('button',{name:/^全站主题：/}).count(),0);
+    const theme=page.locator('.workspace > header .desktop-header-actions').getByRole('button',{name:/^全站主题：/});
+    assert.ok(await theme.isVisible());assert.ok(await theme.evaluate(node=>node.getBoundingClientRect().width>=44&&node.getBoundingClientRect().height>=44));
+    await page.setViewportSize({width:390,height:720});
+    assert.ok(await page.locator('.mobile-topbar').getByRole('combobox',{name:'全站主题',exact:true}).isVisible());
+    assert.equal(await theme.isVisible(),false);
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    await page.setViewportSize({width:1440,height:900});
+    const setup=page.getByRole('button',{name:'设置密码',exact:true}),change=page.getByRole('button',{name:'修改密码',exact:true}),current=page.getByLabel('当前密码',{exact:true});
+    if(['old-contract','reauth','inconsistent'].includes(fixture.name)){
+     assert.equal(await setup.count(),0);assert.equal(await change.count(),0);assert.equal(await current.count(),0);
+     if(fixture.name==='reauth')await page.getByText(/请重新通过机构认证/).waitFor();
+    }else{
+     const existing=fixture.name==='existing',pw='Synthetic-password-2026!';
+     await (existing?change:setup).waitFor();
+     assert.equal(await current.count(),existing?1:0);
+     if(existing){
+      assert.equal(await current.getAttribute('required'),'');
+      await current.fill('Synthetic-current-2026!');
+     }else{
+      await page.getByLabel('登录账号',{exact:true}).fill('bad@example.test');
+     }
+     await page.getByLabel('新密码',{exact:true}).fill(pw);
+     await page.getByLabel('确认新密码',{exact:true}).fill(pw);
+     if(!existing){
+      await setup.click();await page.getByText('请输入有效的本地用户名，不能使用邮箱。',{exact:true}).first().waitFor();assert.equal(writes.length,0);
+      await page.getByLabel('登录账号',{exact:true}).fill('qa-initial');
+     }
+     const posted=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/me/local-credentials/password'&&r.request().method()==='POST');
+     await (existing?change:setup).click();await posted;
+     assert.deepEqual(writes,existing?[{username:'qa-student',current_password:'Synthetic-current-2026!',password:pw}]:[{mode:'initial',username:'qa-initial',password:pw}]);
+     if(fixture.name==='initial-success'){
+      await page.waitForURL(target.origin+'/');assert.equal(authenticated,false);
+     }else{
+      await page.getByText('合成授权已失效',{exact:true}).first().waitFor();
+      assert.equal(page.url(),target.origin+'/?view=profile');assert.equal(authenticated,true);
+     }
+    }
+    assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
+   }finally{await context.close();}
+  }
+ }finally{await browser.close();}
+}
+
 (async()=>{
  await run(chromium,'chromium-desktop',{width:1440,height:900});
  await run(chromium,'chromium-mobile',{width:390,height:720},'reduce');
  await run(firefox,'firefox-desktop',{width:1280,height:800},'reduce');
  await run(webkit,'webkit-mobile',{width:360,height:640},'reduce');
+ await runLocalPasswordStates();
 })().catch(e=>{console.error(e);process.exitCode=1;});

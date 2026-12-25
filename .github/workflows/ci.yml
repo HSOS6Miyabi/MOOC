@@ -1016,6 +1016,11 @@ jobs:
           SMARTCOURSE_UI_ORIGIN: http://localhost:5174
           SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual
         run: node frontend/tests/homepage_e2e.cjs
+      - name: Verify MFA enrollment freshness wording and responsive spacing
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_MFA_LAYOUT_ORIGIN: http://127.0.0.1:5174
+        run: node frontend/tests/mfa_enrollment_layout_e2e.cjs
       - name: Verify recycle bin recovery and responsive layout
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright

@@ -137,7 +137,7 @@ export default function MfaSecurity({mode,onVerified,onChanged,onLogout}:Props){
   {mode!=='manage'&&<div className="mfa-heading"><ShieldCheck size={30} aria-hidden="true"/><div><h2>{mode==='login'?(enrolled?'验证身份':'设置多因素认证'):'确认管理操作'}</h2><p className="muted">{mode==='login'?'完成验证后即可进入教学平台。':'此操作需要最近 10 分钟内完成的身份验证。'}</p></div></div>}
   {mode==='manage'&&<div className="mfa-status"><ShieldCheck size={22} aria-hidden="true"/><div><strong>{enrolled?'已启用多因素认证':'尚未登记认证方式'}</strong><p className="muted">{status.required?'当前账号必须完成多因素认证。':'可绑定通行密钥或登记动态验证码以保护账号。'}</p></div></div>}
   <ErrorMessage message={error}/>{notice&&<p role="status" className="notice">{notice}</p>}
-  {expired?<div className="mfa-block"><p>登录验证已过期，请退出并重新登录后继续。</p>{onLogout&&<button onClick={onLogout}>重新登录</button>}</div>:
+  {expired?<div className="mfa-block"><p>{enrolled?'为保护账号，请重新登录并完成身份验证后继续。':'首次登记认证方式需要在登录后的 10 分钟内完成；请重新登录后继续。'}</p>{onLogout&&<button onClick={onLogout}>重新登录</button>}</div>:
   needsVerification?<form className="mfa-block" onSubmit={verify}>
    <h3>选择验证方式</h3>
    <div className="mfa-methods" role="group" aria-label="验证方式">

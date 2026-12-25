@@ -31,3 +31,11 @@
 .mfa-factor-actions button,.mfa-key-edit button,.mfa-key-edit input{min-height:44px}
 .mfa-key-edit{grid-column:2/-1;display:grid;min-width:0;gap:8px}
 @media(max-width:500px){.mfa-factor-actions{grid-column:2;justify-content:flex-start}.mfa-key-edit{grid-column:1/-1}}
+
+/* MFA uses its own grid gaps; do not inherit legacy form margins. */
+.mfa-content,.mfa-block{align-content:start}
+.mfa-content .mfa-block h3{margin:0;line-height:1.45}
+.mfa-content .mfa-block label{margin:0}
+.mfa-content .mfa-block label input,.mfa-content .mfa-block label select{margin:0;min-width:0}
+.mfa-content .mfa-methods>button,.mfa-content .mfa-block>button{min-height:44px}
+.mfa-content + .login-passkey-panel{margin-top:20px;padding-top:20px;border-top:1px solid var(--border,#e2e8f0);min-width:0}
